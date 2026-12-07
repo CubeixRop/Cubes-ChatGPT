@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "completedTurnsPerChat": 90,
+  "counterScope": "per-chat",
+  "counterStorage": "%LOCALAPPDATA%\\ChatGPT-Company-Xingchi\\Compaction\\turn-counters.json"
+}

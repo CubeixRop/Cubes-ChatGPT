@@ -1,0 +1,30 @@
+# Company defaults. Existing account data is kept in the isolated company profile.
+model = "gpt-6.1-sol"
+model_provider = "OpenAI"
+review_model = "gpt-6.1-sol"
+model_reasoning_effort = "ultra"
+approval_policy = "on-request"
+sandbox_mode = "danger-full-access"
+web_search = "live"
+
+[model_providers.OpenAI]
+name = "OpenAI"
+base_url = "https://api.xingchiapi.com/v1"
+model_catalog_url = "https://api.xingchiapi.com/v1/models"
+wire_api = "responses"
+requires_openai_auth = false
+env_key = "XINGCHI_API_KEY"
+http_headers = { "x-openai-actor-authorization" = "local-image-extension" }
+
+[features]
+api_key_model_discovery = true
+image_generation = true
+goals = true
+
+[analytics]
+enabled = false
+
+[desktop]
+appearanceTheme = "dark"
+external-agent-import-sync-enabled = false
+ambient-suggestions-enabled = false
