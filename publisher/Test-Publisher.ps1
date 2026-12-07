@@ -71,7 +71,87 @@ function New-TestZip {
     } finally { $zip.Dispose() }
 }
 
+function Reset-ReleaseLookupMock {
+    $script:lookupCalls = New-Object 'Collections.Generic.List[string]'
+    $script:lookupTagResponse = $null
+    $script:lookupPages = @{}
+    $script:lookupFailurePage = 0
+    $script:lookupBase = 'https://api.github.com/repos/ExampleCo/company-chat'
+}
+
+function Invoke-CompanyGitHub {
+    param([string]$Method, [string]$Url, $Body, [switch]$AllowNotFound)
+    if ($Method -cne 'GET') { throw 'Offline release lookup mock forbids every network mutation.' }
+    $script:lookupCalls.Add($Url)
+    if ($Url -ceq ($script:lookupBase + '/releases/tags/v1.1.0')) {
+        if (-not $AllowNotFound) { throw 'Tag lookup must allow 404.' }
+        return $script:lookupTagResponse
+    }
+    if ($AllowNotFound) { throw 'Release list errors must never be treated as not found.' }
+    $pagePrefix = $script:lookupBase + '/releases?per_page=100&page='
+    if (-not $Url.StartsWith($pagePrefix,[StringComparison]::Ordinal)) { throw 'Unexpected mocked lookup URL.' }
+    $page = [int]$Url.Substring($pagePrefix.Length)
+    if ($script:lookupFailurePage -eq $page) { throw 'Mock release list request failed.' }
+    if (-not $script:lookupPages.ContainsKey($page)) { return @() }
+    return $script:lookupPages[$page]
+}
+
 try {
+    # Lookup tests call only the GET-only in-memory mock above. They never
+    # construct an HTTP client, request a token, or access production keys.
+    $draft = [pscustomobject]@{ id=[long]472773421;tag_name='v1.1.0';draft=$true;assets=@();upload_url='https://uploads.github.com/repos/ExampleCo/company-chat/releases/472773421/assets{?name,label}' }
+    $published = [pscustomobject]@{ id=[long]472773422;tag_name='v1.1.0';draft=$false;assets=@() }
+    Reset-ReleaseLookupMock
+    $script:lookupTagResponse = $draft
+    $found = Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets
+    Assert-Test ($found.id -eq $draft.id -and $script:lookupCalls.Count -eq 1) 'Exact tag lookup reuses the existing draft.'
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' } 'draft already exists' 'Existing drafts require explicit asset replacement.'
+    $script:lookupTagResponse = $published
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'already published' 'Published tag lookup remains immutable.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @($draft)
+    $found = Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets
+    Assert-Test ($found.id -eq $draft.id -and $script:lookupCalls.Count -eq 2) 'Tag 404 finds and reuses an untagged draft through the release list.'
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' } 'draft already exists' 'Untagged drafts still require explicit replacement.'
+    Reset-ReleaseLookupMock
+    $fullPage = @(1..100 | ForEach-Object { [pscustomobject]@{id=[long]$_;tag_name=('v9.0.'+$_);draft=$true} })
+    $script:lookupPages[1] = $fullPage
+    $script:lookupPages[2] = @($draft)
+    $found = Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets
+    Assert-Test ($found.id -eq $draft.id -and $script:lookupCalls.Count -eq 3) 'Draft lookup paginates beyond 100 releases.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @($draft) + $fullPage[0..98]
+    $script:lookupPages[2] = @([pscustomobject]@{id=[long]999;tag_name='v1.1.0';draft=$true})
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'Multiple releases' 'Distinct matching drafts on later pages fail closed.'
+    Assert-Test ($script:lookupCalls.Count -eq 3) 'Lookup continues through full pages after its first match.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @($draft) + $fullPage[0..98]
+    $script:lookupPages[2] = @($draft)
+    $found = Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets
+    Assert-Test ($found.id -eq $draft.id) 'The same release ID repeated across pages is not an ambiguous draft.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = $fullPage
+    $found = Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets
+    Assert-Test ($null -eq $found -and $script:lookupCalls.Count -eq 3) 'A full page followed by an empty page terminates as no existing release.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @([pscustomobject]@{id=[long]99;tag_name='V1.1.0';draft=$true})
+    Assert-Test ($null -eq (Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets)) 'Only an exact case-sensitive tag match is reused.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @($published)
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'already published' 'Published release found through fallback remains immutable.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @([pscustomobject]@{id=[long]99;tag_name='v1.1.0';draft='false'})
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'unexpected release' 'Malformed draft status fails closed.'
+    Reset-ReleaseLookupMock
+    $script:lookupPages[1] = @([pscustomobject]@{id='99';tag_name='v1.1.0';draft=$true})
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'invalid matching release' 'Malformed release IDs fail closed.'
+    Reset-ReleaseLookupMock
+    $script:lookupFailurePage = 1
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'Mock release list request failed' 'Release list errors propagate instead of permitting a new draft.'
+    Reset-ReleaseLookupMock
+    $script:lookupTagResponse = [pscustomobject]@{id=[long]99;tag_name='v2.0.0';draft=$true}
+    Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'unexpected release' 'Unexpected direct tag response fails closed.'
+
     $keyPath = Join-Path $testRoot 'test-key.dpapi'
     $publicPath = Join-Path $testRoot 'test-public.xml'
     & (Join-Path $PSScriptRoot 'Initialize-ReleaseSigning.ps1') -SigningKeyPath $keyPath -PublicKeyPath $publicPath

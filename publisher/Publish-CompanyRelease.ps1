@@ -132,10 +132,8 @@ try {
     $client.DefaultRequestHeaders.Accept.ParseAdd('application/vnd.github+json')
     $client.DefaultRequestHeaders.Add('X-GitHub-Api-Version', '2022-11-28')
     $apiBase = 'https://api.github.com/repos/' + $Repository
-    $release = Invoke-CompanyGitHub -Method GET -Url ($apiBase + '/releases/tags/' + [uri]::EscapeDataString($tag)) -AllowNotFound
+    $release = Get-CompanyReusableDraft -ApiBase $apiBase -Tag $tag -ReplaceExistingDraftAssets:$ReplaceExistingDraftAssets
     if ($null -ne $release) {
-        if (-not $release.draft) { throw 'This version is already published. Build a new version; published releases are never replaced.' }
-        if (-not $ReplaceExistingDraftAssets) { throw 'A draft already exists for this version. Choose a new version or explicitly pass -ReplaceExistingDraftAssets.' }
         foreach ($asset in @($release.assets)) {
             if ($asset.name -in @($assetName, 'company-update.json')) {
                 Invoke-CompanyGitHub -Method DELETE -Url ($apiBase + '/releases/assets/' + $asset.id) | Out-Null

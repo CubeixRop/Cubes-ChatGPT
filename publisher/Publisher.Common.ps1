@@ -111,6 +111,42 @@ function Test-CompanyManifestInteger {
     return ($Value -is [int] -or $Value -is [long])
 }
 
+function Get-CompanyReusableDraft {
+    param(
+        [Parameter(Mandatory = $true)][string]$ApiBase,
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [switch]$ReplaceExistingDraftAssets
+    )
+    # GitHub's tag endpoint can return 404 for an untagged draft, even to
+    # the authenticated publisher. Search the full authenticated release list
+    # before deciding a new release is safe to create.
+    $release = Invoke-CompanyGitHub -Method GET -Url ($ApiBase + '/releases/tags/' + [uri]::EscapeDataString($Tag)) -AllowNotFound
+    if ($null -eq $release) {
+        $matches = New-Object 'System.Collections.Generic.Dictionary[long,System.Object]'
+        $page = 1
+        do {
+            if ($page -gt 1000) { throw 'Release lookup exceeded the pagination limit; no new draft was created.' }
+            $items = @(Invoke-CompanyGitHub -Method GET -Url ($ApiBase + '/releases?per_page=100&page=' + $page))
+            if ($items.Count -gt 100) { throw 'GitHub returned an unexpected release page; no new draft was created.' }
+            foreach ($item in $items) {
+                if ($null -ne $item -and $item.PSObject.Properties.Name -ccontains 'tag_name' -and $item.tag_name -ceq $Tag) {
+                    if ($null -eq $item.PSObject.Properties['id'] -or -not (Test-CompanyManifestInteger $item.id) -or $item.id -le 0) { throw 'GitHub returned an invalid matching release; no new draft was created.' }
+                    $matches[[long]$item.id] = $item
+                    if ($matches.Count -gt 1) { throw 'Multiple releases have this exact tag. Resolve the ambiguous drafts in GitHub before retrying; no release was changed.' }
+                }
+            }
+            $page++
+        } while ($items.Count -eq 100)
+        if ($matches.Count -eq 1) { $release = @($matches.Values)[0] }
+    }
+    if ($null -ne $release) {
+        if ($null -eq $release.PSObject.Properties['tag_name'] -or $release.tag_name -cne $Tag -or $null -eq $release.PSObject.Properties['draft'] -or $release.draft -isnot [bool] -or $null -eq $release.PSObject.Properties['id'] -or -not (Test-CompanyManifestInteger $release.id) -or $release.id -le 0) { throw 'GitHub returned an unexpected release; no release was changed.' }
+        if (-not $release.draft) { throw 'This version is already published. Build a new version; published releases are never replaced.' }
+        if (-not $ReplaceExistingDraftAssets) { throw 'A draft already exists for this version. Choose a new version or explicitly pass -ReplaceExistingDraftAssets.' }
+    }
+    return $release
+}
+
 function Assert-CompanyPackageManifest {
     param($Archive, [string]$Version)
     $prefix = 'ChatGPT-Company/'
