@@ -8,6 +8,8 @@ GET STARTED
    Extract the ENTIRE ZIP to a short local path such as C:\CompanyChat.
    Follow your IT team's policy if Windows prevents running company scripts.
 3. Open ChatGPT-Company and double-click START-CHATGPT.cmd.
+   The first launch prepares a private runtime copy before the app opens.
+   Allow a few minutes and about 1.2 GB of extra free local disk space.
 4. Enter your own provider API key at the hidden prompt on first launch.
    A GitHub token is NOT a chat API key. Do not enter one here.
    Close this company app, then use CHANGE-API-KEY.cmd to replace the saved key.
@@ -70,5 +72,8 @@ LIMITS
   require the separately installed app. Git/SSH may need setup in its Home.
 - Keep all extracted files together. Long Windows paths can prevent extraction;
   use a short folder and an extractor that supports long paths.
+- The private runtime uses about 1.13 GB (1.05 GiB) in the company data folder,
+  in addition to the extracted package and downloaded update versions. The first
+  launch or a runtime update copies these files; later starts verify/repair them.
 - Live provider completion and a second-PC installation were not tested.
   Third-party notices remain in app\resources.

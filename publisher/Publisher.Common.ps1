@@ -96,6 +96,76 @@ function Read-CompanyZipText {
     }
 }
 
+function Assert-CompanyManifestObject {
+    param($Value, [string[]]$Required, [string[]]$Optional = @())
+    if ($null -eq $Value -or $Value -isnot [pscustomobject]) { throw 'Package manifest must contain JSON objects.' }
+    $names = @($Value.PSObject.Properties.Name)
+    foreach ($name in $Required) { if ($names -cnotcontains $name) { throw ('Package manifest is missing ' + $name + '.') } }
+    foreach ($name in $names) {
+        if ($Required -cnotcontains $name -and $Optional -cnotcontains $name) { throw ('Package manifest has an unsupported field: ' + $name + '.') }
+    }
+}
+
+function Test-CompanyManifestInteger {
+    param($Value)
+    return ($Value -is [int] -or $Value -is [long])
+}
+
+function Assert-CompanyPackageManifest {
+    param($Archive, [string]$Version)
+    $prefix = 'ChatGPT-Company/'
+    $manifestEntry = $Archive.GetEntry($prefix + 'PACKAGE-MANIFEST.json')
+    if ($null -eq $manifestEntry) { throw 'ZIP must contain PACKAGE-MANIFEST.json; regenerate it after all package changes and before creating the ZIP.' }
+    $manifest = Read-CompanyZipText -Entry $manifestEntry -MaximumBytes 33554432 | ConvertFrom-Json -ErrorAction Stop
+    Assert-CompanyManifestObject $manifest @('files') @('schema','package','version','app_version','primary_runtime_version','privacy')
+    if ($manifest.PSObject.Properties.Name -ccontains 'schema') {
+        if (-not (Test-CompanyManifestInteger $manifest.schema) -or $manifest.schema -ne 1) { throw 'Package manifest schema must be 1.' }
+    }
+    if ($manifest.PSObject.Properties.Name -ccontains 'version') {
+        if ($manifest.version -isnot [string] -or $manifest.version -cne $Version) { throw 'Package manifest version does not match this release; regenerate PACKAGE-MANIFEST.json.' }
+    }
+    if ($manifest.PSObject.Properties.Name -ccontains 'package') {
+        if ($manifest.package -cne 'ChatGPT-Company') { throw 'Package manifest package does not match ChatGPT-Company.' }
+    }
+    if ($manifest.PSObject.Properties.Name -ccontains 'privacy') {
+        Assert-CompanyManifestObject $manifest.privacy @('profile_data_included','api_key_included','github_token_included')
+        foreach ($field in @('profile_data_included','api_key_included','github_token_included')) {
+            if ($manifest.privacy.$field -isnot [bool] -or $manifest.privacy.$field) { throw 'Package manifest privacy fields must be false; audit and remove private data before publishing.' }
+        }
+    }
+    if ($manifest.files -isnot [array] -or $manifest.files.Count -eq 0 -or $manifest.files.Count -gt 50000) { throw 'Package manifest files must be a nonempty inventory of at most 50000 files.' }
+    $actual = New-Object 'System.Collections.Generic.Dictionary[string,System.Object]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Archive.Entries) {
+        if ($entry.FullName.EndsWith('/')) { continue }
+        $relative = $entry.FullName.Substring($prefix.Length)
+        if ($relative -cne 'PACKAGE-MANIFEST.json') { $actual.Add($relative, $entry) }
+    }
+    $listed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $manifest.files) {
+        Assert-CompanyManifestObject $item @('path','bytes','sha256')
+        $path = $item.path
+        if ($path -isnot [string] -or [string]::IsNullOrWhiteSpace($path) -or $path.Contains('\') -or $path.Contains(':') -or $path -match '[\x00-\x1f<>"|?*]' -or $path.Length -gt 30000) { throw 'Package manifest contains an unsafe relative path.' }
+        foreach ($part in $path.Split('/')) {
+            if ($part -in @('', '.', '..') -or $part.EndsWith('.') -or $part.EndsWith(' ') -or $part -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)') { throw 'Package manifest contains an unsafe relative path.' }
+        }
+        if ($path -ieq 'PACKAGE-MANIFEST.json' -or -not $listed.Add($path)) { throw 'Package manifest contains duplicate paths or lists itself.' }
+        if (-not (Test-CompanyManifestInteger $item.bytes) -or $item.bytes -lt 0 -or $item.bytes -gt 6442450944) { throw 'Package manifest contains an invalid byte length.' }
+        if ($item.sha256 -isnot [string] -or $item.sha256 -cnotmatch '^[a-fA-F0-9]{64}$') { throw 'Package manifest contains an invalid SHA256 hash.' }
+        if (-not $actual.ContainsKey($path)) { throw 'Package manifest inventory does not match the ZIP files.' }
+        $entry = $actual[$path]
+        if ($entry.Length -ne $item.bytes) { throw 'Package manifest byte length does not match a ZIP file; regenerate PACKAGE-MANIFEST.json.' }
+        $stream = $entry.Open()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose(); $stream.Dispose() }
+        if ($hash -ine $item.sha256) { throw 'Package manifest SHA256 does not match a ZIP file; regenerate PACKAGE-MANIFEST.json.' }
+    }
+    if ($listed.Count -ne $actual.Count) { throw 'Package manifest inventory does not match the ZIP files; regenerate PACKAGE-MANIFEST.json.' }
+    foreach ($required in @('app/ChatGPT.exe','primary-runtime/runtime.json','Start-Company.ps1','Company-Update.ps1','update-settings.json','release-public-key.xml')) {
+        if (-not $listed.Contains($required)) { throw ('Package manifest is missing a required application file: ' + $required + '.') }
+    }
+}
+
 function Assert-CompanyZipSettings {
     param(
         [Parameter(Mandatory = $true)][string]$ZipPath,
@@ -111,14 +181,20 @@ function Assert-CompanyZipSettings {
         $paths = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         $settingsEntry = $null
         $publicEntry = $null
+        if ($archive.Entries.Count -gt 50000) { throw 'Release ZIP exceeds the updater entry limit.' }
+        $expandedBytes = [long]0
         foreach ($entry in $archive.Entries) {
-            $name = $entry.FullName.Replace('\', '/')
-            if (-not $paths.Add($name)) { throw 'ZIP contains duplicate entry paths.' }
+            $name = $entry.FullName
+            if ($name.Contains('\') -or $name.EndsWith('//')) { throw 'Every ZIP entry must use safe forward-slash paths under the root folder.' }
+            if (-not $paths.Add($name.TrimEnd('/'))) { throw 'ZIP contains duplicate entry paths.' }
             $segments = $name.TrimEnd('/').Split('/')
             if ($segments[0] -cne 'ChatGPT-Company' -or $name.Contains(':') -or $segments -contains '..' -or $segments -contains '.' -or $segments -contains '') {
                 throw 'Every ZIP entry must be safely contained in the ChatGPT-Company root folder.'
             }
             if ((($entry.ExternalAttributes -shr 16) -band 61440) -eq 40960) { throw 'Release ZIP must contain regular files, not symbolic links.' }
+            if (($entry.ExternalAttributes -band 1024) -ne 0) { throw 'Release ZIP must not contain reparse points.' }
+            $expandedBytes += $entry.Length
+            if ($expandedBytes -gt 6442450944) { throw 'Release ZIP exceeds the updater expanded size limit.' }
             if ($name -ceq 'ChatGPT-Company/update-settings.json') { $settingsEntry = $entry }
             if ($name -ceq 'ChatGPT-Company/release-public-key.xml') { $publicEntry = $entry }
         }
@@ -136,6 +212,7 @@ function Assert-CompanyZipSettings {
         if ($publicKey.ToXmlString($false) -cne $SigningKey.ToXmlString($false)) {
             throw 'ZIP updater public key does not match the publisher signing key.'
         }
+        Assert-CompanyPackageManifest -Archive $archive -Version $Version
     } finally {
         if ($null -ne $publicKey) { $publicKey.Dispose() }
         $archive.Dispose()

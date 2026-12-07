@@ -28,14 +28,41 @@ function Assert-Rejected {
 }
 
 function New-TestZip {
-    param([string]$Path, [string]$PublicXml, [string]$PinnedVersion = '1.1.0', [string]$PinnedRepository = 'ExampleCo/company-chat', [string]$RootName = 'ChatGPT-Company')
+    param([string]$Path, [string]$PublicXml, [string]$PinnedVersion = '1.1.0', [string]$PinnedRepository = 'ExampleCo/company-chat', [string]$RootName = 'ChatGPT-Company', [string]$ManifestMode = 'valid')
     $zip = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
-        $files = @{
+        $files = [ordered]@{
             'update-settings.json' = (@{ schema = 1; repository = $PinnedRepository; version = $PinnedVersion; checkIntervalHours = 6 } | ConvertTo-Json -Compress)
             'release-public-key.xml' = $PublicXml
             'README.txt' = 'Small offline publisher test. No application data.'
+            'app/ChatGPT.exe' = 'FAKE EXECUTABLE FIXTURE. NEVER RUN.'
+            'primary-runtime/runtime.json' = '{}'
+            'Start-Company.ps1' = '# fake offline fixture launcher'
+            'Company-Update.ps1' = '# fake offline fixture updater'
         }
+        if ($ManifestMode -eq 'missing-required') { $files.Remove('Start-Company.ps1') }
+        $inventory = @()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            foreach ($name in $files.Keys) {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($files[$name])
+                $inventory += [pscustomobject]@{ path=$name; bytes=[long]$bytes.Length; sha256=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+            }
+        } finally { $sha.Dispose() }
+        $manifest = [ordered]@{schema=1;package='ChatGPT-Company';version=$PinnedVersion;app_version='26.1201.41126';primary_runtime_version='26.1205.12249';privacy=@{profile_data_included=$false;api_key_included=$false;github_token_included=$false};files=$inventory}
+        switch ($ManifestMode) {
+            'stale-version' { $manifest.version = '1.0.0' }
+            'missing-file' { $manifest.files[0].path = 'does-not-exist.txt' }
+            'extra-file' { $files['unlisted.txt'] = 'not in manifest' }
+            'bad-size' { $manifest.files[0].bytes++ }
+            'bad-hash' { $manifest.files[0].sha256 = ('0' * 64) }
+            'duplicate-path' { $manifest.files += $manifest.files[0] }
+            'self-listed' { $manifest.files[0].path = 'PACKAGE-MANIFEST.json' }
+            'unsafe-path' { $manifest.files[0].path = '../outside.txt' }
+            'bad-privacy' { $manifest.privacy.api_key_included = $true }
+            'unknown-field' { $manifest['surprise'] = 1 }
+        }
+        if ($ManifestMode -ne 'missing-manifest') { $files['PACKAGE-MANIFEST.json'] = ConvertTo-Json $manifest -Depth 10 -Compress }
         foreach ($name in $files.Keys) {
             $entry = $zip.CreateEntry($RootName + '/' + $name)
             $writer = New-Object System.IO.StreamWriter($entry.Open(), (New-Object System.Text.UTF8Encoding($false)))
@@ -109,6 +136,29 @@ try {
     $wrongRoot.ZipPath = $wrongRootZip
     $wrongRoot.OutputDirectory = Join-Path $testRoot 'wrong-root'
     Assert-Rejected -Action { & (Join-Path $PSScriptRoot 'Publish-CompanyRelease.ps1') @wrongRoot } -Expected 'root folder' -Message 'ZIP with a different root folder must fail.'
+    $manifestCases = @(
+        @{Mode='missing-manifest';Expected='must contain PACKAGE-MANIFEST.json'},
+        @{Mode='stale-version';Expected='manifest version does not match'},
+        @{Mode='missing-file';Expected='inventory does not match'},
+        @{Mode='extra-file';Expected='inventory does not match'},
+        @{Mode='bad-size';Expected='byte length does not match'},
+        @{Mode='bad-hash';Expected='SHA256 does not match'},
+        @{Mode='duplicate-path';Expected='duplicate paths'},
+        @{Mode='self-listed';Expected='lists itself'},
+        @{Mode='unsafe-path';Expected='unsafe relative path'},
+        @{Mode='missing-required';Expected='missing a required application file'},
+        @{Mode='bad-privacy';Expected='privacy fields must be false'},
+        @{Mode='unknown-field';Expected='unsupported field'}
+    )
+    foreach ($case in $manifestCases) {
+        $invalidZip = Join-Path $testRoot ($case.Mode + '.zip')
+        New-TestZip -Path $invalidZip -PublicXml $publicXml -ManifestMode $case.Mode
+        $invalidPackage = @{} + $prepare
+        $invalidPackage.ZipPath = $invalidZip
+        $invalidPackage.OutputDirectory = Join-Path $testRoot ('prepared-' + $case.Mode)
+        Assert-Rejected -Action { & (Join-Path $PSScriptRoot 'Publish-CompanyRelease.ps1') @invalidPackage } -Expected $case.Expected -Message ('Invalid package manifest must fail before signing: ' + $case.Mode)
+        Assert-Test -Condition (-not [IO.Directory]::Exists($invalidPackage.OutputDirectory)) -Message ('Invalid package must not create prepared outputs: ' + $case.Mode)
+    }
     Write-Host ('PASS: ' + $checks + ' offline publisher checks. Production keys and GitHub were not accessed.')
 } finally {
     if ($null -ne $verifyKey) { $verifyKey.Dispose() }

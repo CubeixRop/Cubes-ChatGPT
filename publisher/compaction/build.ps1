@@ -1,5 +1,5 @@
 param(
-    [string]$OutputPath = 'C:\Users\cubei\AppData\Local\Temp\ChatGPT-Company-1.1.0-build\ChatGPT-Company\company-cli.exe'
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'company-cli.exe')
 )
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

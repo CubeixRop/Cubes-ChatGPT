@@ -124,27 +124,14 @@ function Initialize-CompanyRuntime([string]$RuntimeRoot, [string]$RuntimeLink, [
     $existing = Get-Item -LiteralPath $RuntimeLink -Force -ErrorAction SilentlyContinue
     if ($existing -and -not $existing.PSIsContainer) { throw 'The company runtime location is occupied by a file.' }
     $isLink = $existing -and (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
-    if ($isLink -and ((Get-RuntimeLinkTarget $existing) -ieq (Get-NormalizedPath $RuntimeRoot))) {
-        Assert-RuntimeFiles $RuntimeLink $Manifest
-        return
-    }
     Assert-CompanyClosed $AppPath $ProfilePath
     if ($isLink) {
         # Delete only the junction itself. Never recurse through its target.
         [IO.Directory]::Delete($RuntimeLink)
-        $existing = $null
     }
-    if (-not $existing) {
-        try {
-            New-Item -ItemType Junction -Path $RuntimeLink -Target $RuntimeRoot -ErrorAction Stop | Out-Null
-            Assert-RuntimeFiles $RuntimeLink $Manifest
-            return
-        } catch {
-            $after = Get-Item -LiteralPath $RuntimeLink -Force -ErrorAction SilentlyContinue
-            if ($after -and (($after.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'Could not prepare the company runtime junction.' }
-        }
-    }
-    # An ordinary directory may be a partial earlier copy. Repair it on every launch.
+    # The bundled Artifact Session daemon's ESM entry guard compares its real path
+    # with argv[1]. A junction makes that comparison fail and exits silently before
+    # readiness. Keep a real runtime directory and repair partial copies each launch.
     Write-Host 'Preparing the bundled runtime for this Windows account...'
     & robocopy.exe $RuntimeRoot $RuntimeLink /E /XJ /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP | Out-Null
     $copyExit = $LASTEXITCODE
