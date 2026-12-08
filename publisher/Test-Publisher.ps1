@@ -77,11 +77,19 @@ function Reset-ReleaseLookupMock {
     $script:lookupPages = @{}
     $script:lookupFailurePage = 0
     $script:lookupBase = 'https://api.github.com/repos/ExampleCo/company-chat'
+    $script:allowPatch = $false
+    $script:patchResponseOverride = $null
 }
 
 function Invoke-CompanyGitHub {
     param([string]$Method, [string]$Url, $Body, [switch]$AllowNotFound)
-    if ($Method -cne 'GET') { throw 'Offline release lookup mock forbids every network mutation.' }
+    if ($Method -ceq 'PATCH' -and $script:allowPatch) {
+        $script:patchUrl = $Url
+        $script:patchBody = $Body
+        if ($null -ne $script:patchResponseOverride) { return $script:patchResponseOverride }
+        return [pscustomobject]@{id=[long]472773421;tag_name=$Body.tag_name;draft=$Body.draft;prerelease=$Body.prerelease}
+    }
+    if ($Method -cne 'GET') { throw 'Offline release mock forbids unexpected network mutations.' }
     $script:lookupCalls.Add($Url)
     if ($Url -ceq ($script:lookupBase + '/releases/tags/v1.1.0')) {
         if (-not $AllowNotFound) { throw 'Tag lookup must allow 404.' }
@@ -151,6 +159,26 @@ try {
     Reset-ReleaseLookupMock
     $script:lookupTagResponse = [pscustomobject]@{id=[long]99;tag_name='v2.0.0';draft=$true}
     Assert-Rejected { Get-CompanyReusableDraft -ApiBase $script:lookupBase -Tag 'v1.1.0' -ReplaceExistingDraftAssets } 'unexpected release' 'Unexpected direct tag response fails closed.'
+
+    Reset-ReleaseLookupMock
+    $script:allowPatch = $true
+    $finalize = @{ApiBase=$script:lookupBase;ReleaseId=[long]472773421;Tag='v1.1.0';Name='ChatGPT Company 1.1.0';ReleaseBody='Offline fixture'}
+    foreach ($publishNow in @($false, $true)) {
+        $final = Set-CompanyReleaseState @finalize -Publish:$publishNow
+        Assert-Test ($script:patchUrl -ceq ($script:lookupBase + '/releases/472773421')) 'Final release update must target the existing release ID.'
+        Assert-Test ($script:patchBody.tag_name -ceq 'v1.1.0' -and $final.tag_name -ceq 'v1.1.0') 'Both draft edits and publication must explicitly pin the exact release tag.'
+        Assert-Test ($script:patchBody.draft -eq (-not $publishNow) -and $final.draft -eq (-not $publishNow)) 'Final draft state must follow the explicit publication flag.'
+        Assert-Test (($script:patchBody.Keys | Sort-Object) -join ',' -ceq 'body,draft,name,prerelease,tag_name') 'Final PATCH must include the complete release metadata contract.'
+    }
+    $script:patchResponseOverride = [pscustomobject]@{id=[long]472773421;tag_name='untagged-fixture';draft=$true}
+    Assert-Rejected { Set-CompanyReleaseState @finalize } 'did not preserve' 'A changed response tag must block a success report.'
+    $script:patchResponseOverride = [pscustomobject]@{id=[long]472773421;tag_name='v1.1.0';draft=$false}
+    Assert-Rejected { Set-CompanyReleaseState @finalize } 'did not preserve' 'An unexpected publication state must block a success report.'
+    $script:patchResponseOverride = [pscustomobject]@{id=[long]472773421;tag_name='v1.1.0';draft='true'}
+    Assert-Rejected { Set-CompanyReleaseState @finalize } 'did not preserve' 'A non-boolean draft state must be rejected.'
+    $script:patchResponseOverride = [pscustomobject]@{id=[long]472773422;tag_name='v1.1.0';draft=$true}
+    Assert-Rejected { Set-CompanyReleaseState @finalize } 'did not preserve' 'An unexpected response release ID must be rejected.'
+    $script:allowPatch = $false
 
     $keyPath = Join-Path $testRoot 'test-key.dpapi'
     $publicPath = Join-Path $testRoot 'test-public.xml'

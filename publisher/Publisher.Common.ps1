@@ -147,6 +147,28 @@ function Get-CompanyReusableDraft {
     return $release
 }
 
+function Set-CompanyReleaseState {
+    param(
+        [Parameter(Mandatory = $true)][string]$ApiBase,
+        [Parameter(Mandatory = $true)][long]$ReleaseId,
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$ReleaseBody,
+        [switch]$Publish
+    )
+    if ($ReleaseId -le 0 -or $Tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid release ID or tag for the final release update.' }
+    $expectedDraft = -not $Publish
+    # GitHub can replace an untagged draft's tag when it is omitted from PATCH.
+    # Pin the exact version on both draft edits and explicit publication.
+    $release = Invoke-CompanyGitHub -Method PATCH -Url ($ApiBase + '/releases/' + $ReleaseId) -Body @{
+        tag_name = $Tag; name = $Name; body = $ReleaseBody; draft = $expectedDraft; prerelease = $false
+    }
+    if ($null -eq $release -or $null -eq $release.PSObject.Properties['id'] -or $release.id -ne $ReleaseId -or $null -eq $release.PSObject.Properties['tag_name'] -or $release.tag_name -cne $Tag -or $null -eq $release.PSObject.Properties['draft'] -or $release.draft -isnot [bool] -or $release.draft -ne $expectedDraft) {
+        throw 'GitHub final release response did not preserve the requested tag and draft state. The update may have committed; inspect the release before retrying.'
+    }
+    return $release
+}
+
 function Assert-CompanyPackageManifest {
     param($Archive, [string]$Version)
     $prefix = 'ChatGPT-Company/'

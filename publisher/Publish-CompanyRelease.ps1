@@ -152,9 +152,7 @@ try {
     Write-Host ('Streaming ZIP upload (' + $zipBytes + ' bytes).')
     Invoke-CompanyGitHub -Method POST -Url ($uploadBase + '?name=' + [uri]::EscapeDataString($assetName)) -UploadPath $ZipPath -ContentType 'application/zip' | Out-Null
     Invoke-CompanyGitHub -Method POST -Url ($uploadBase + '?name=company-update.json') -UploadPath $manifestPath -ContentType 'application/json' | Out-Null
-    $release = Invoke-CompanyGitHub -Method PATCH -Url ($apiBase + '/releases/' + $release.id) -Body @{
-        name = $metadata.name; body = $releaseBody; draft = (-not $Publish); prerelease = $false
-    }
+    $release = Set-CompanyReleaseState -ApiBase $apiBase -ReleaseId $release.id -Tag $tag -Name $metadata.name -ReleaseBody $releaseBody -Publish:$Publish
     if ($Publish) { Write-Host 'Release published after both assets uploaded.' } else { Write-Host 'Draft release uploaded. Review it in GitHub before publishing.' }
     [pscustomobject]@{ ReleaseUrl = $release.html_url; Draft = $release.draft; Version = $Version; ManifestPath = $manifestPath }
 } finally {
