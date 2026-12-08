@@ -15,7 +15,7 @@ try {
         Import-Module -Name $modulePath -ErrorAction Stop
     }
 } catch {
-    Write-Host 'Could not start ChatGPT Company: The Windows PowerShell system modules could not be loaded.' -ForegroundColor Red
+    Write-Host 'Could not start Cube-GPT: The Windows PowerShell system modules could not be loaded.' -ForegroundColor Red
     exit 1
 }
 
@@ -68,7 +68,7 @@ function Assert-CompanyClosed([string]$AppPath, [string]$ProfilePath) {
         $sameApp = $process.ExecutablePath -and ((Get-NormalizedPath $process.ExecutablePath) -ieq (Get-NormalizedPath $AppPath))
         $sameProfile = $process.CommandLine -and ($process.CommandLine.IndexOf($ProfilePath, [StringComparison]::OrdinalIgnoreCase) -ge 0)
         if ($sameApp -or $sameProfile) {
-            throw 'Close ChatGPT Company completely, then run this shortcut again.'
+            throw 'Close Cube-GPT completely, then run this shortcut again.'
         }
     }
 }
@@ -122,7 +122,7 @@ function Get-RuntimeLinkTarget($Item) {
 
 function Initialize-CompanyRuntime([string]$RuntimeRoot, [string]$RuntimeLink, [string]$AppPath, [string]$ProfilePath, $Manifest) {
     $existing = Get-Item -LiteralPath $RuntimeLink -Force -ErrorAction SilentlyContinue
-    if ($existing -and -not $existing.PSIsContainer) { throw 'The company runtime location is occupied by a file.' }
+    if ($existing -and -not $existing.PSIsContainer) { throw 'The Cube-GPT runtime location is occupied by a file.' }
     $isLink = $existing -and (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
     Assert-CompanyClosed $AppPath $ProfilePath
     if ($isLink) {
@@ -135,7 +135,7 @@ function Initialize-CompanyRuntime([string]$RuntimeRoot, [string]$RuntimeLink, [
     Write-Host 'Preparing the bundled runtime for this Windows account...'
     & robocopy.exe $RuntimeRoot $RuntimeLink /E /XJ /R:1 /W:1 /COPY:DAT /DCOPY:DAT /NFL /NDL /NJH /NJS /NP | Out-Null
     $copyExit = $LASTEXITCODE
-    if ($copyExit -ge 8) { throw 'Could not prepare the company runtime. Close the app and try again.' }
+    if ($copyExit -ge 8) { throw 'Could not prepare the Cube-GPT runtime. Close the app and try again.' }
     Assert-RuntimeFiles $RuntimeLink $Manifest
 }
 
@@ -181,7 +181,7 @@ function Read-CompanyApiKey([string]$KeyPath, [bool]$Reset) {
         if (-not (Test-ApiKey $secureKey)) { $secureKey.Dispose(); $secureKey = $null }
     }
     if ($null -eq $secureKey) {
-        Write-Host 'Enter your company API key. It is saved encrypted for this Windows account.'
+        Write-Host 'Enter your Cube-GPT provider API key. It is saved encrypted for this Windows account.'
         $secureKey = Read-Host 'API key' -AsSecureString
         if (-not (Test-ApiKey $secureKey)) {
             if ($secureKey) { $secureKey.Dispose() }
@@ -198,7 +198,7 @@ try {
     $electronProfile = Join-Path $companyData 'Profile'
     $app = Join-Path $bundle 'app\ChatGPT.exe'
     $runtime = Join-Path $bundle 'primary-runtime'
-    $Host.UI.RawUI.WindowTitle = 'Start ChatGPT Company'
+    $Host.UI.RawUI.WindowTitle = 'Start Cube-GPT'
 
     # A reset or update must not race a running app that still holds the old key/runtime.
     if ($ResetApiKey -or $CheckUpdates) { Assert-CompanyClosed $app $electronProfile }
@@ -232,7 +232,7 @@ try {
     . (Join-Path $bundle 'Company-ProfileRepair.ps1')
     $validatorPython = Join-Path $runtime 'dependencies\python\python.exe'
     $migration = Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth
-    if ($migration.Changed) { Write-Host 'Updated the company connection settings. Your previous configuration was saved encrypted for this Windows account.' }
+    if ($migration.Changed) { Write-Host 'Updated the Cube-GPT connection settings. Your previous configuration was saved encrypted for this Windows account.' }
     $providerInfo = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $validatorPython
     $secureKey = $null
     $preflightKey = $null
@@ -277,7 +277,7 @@ try {
     Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle | Out-Null
     exit 0
 } catch {
-    Write-Host ('Could not start ChatGPT Company: ' + $_.Exception.Message) -ForegroundColor Red
+    Write-Host ('Could not start Cube-GPT: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
 } finally {
     [Environment]::SetEnvironmentVariable('XINGCHI_API_KEY', $null, 'Process')

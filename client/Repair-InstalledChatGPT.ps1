@@ -14,14 +14,14 @@ try {
     }
     $personalHome = [Environment]::GetFolderPath('UserProfile')
     $config = Join-Path $personalHome '.codex\config.toml'
-    if (-not [IO.File]::Exists($config)) { throw 'The installed app configuration was not found. Use START-CHATGPT.cmd for the portable company build.' }
+    if (-not [IO.File]::Exists($config)) { throw 'The installed app configuration was not found. Use START-CHATGPT.cmd for the portable Cube-GPT build.' }
     $repair = Update-CompanyProfileConfig -ConfigPath $config -PythonPath $PythonPath
     if ($PrepareOnly) {
         Write-Host 'Installed app configuration checked. Existing credentials and preferences are preserved.'
         return
     }
     $package = Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1
-    if (-not $package) { throw 'The installed ChatGPT app was not found. Use START-CHATGPT.cmd for the portable company build.' }
+    if (-not $package) { throw 'The installed ChatGPT app was not found. Use START-CHATGPT.cmd for the portable Cube-GPT build.' }
     $app = Join-Path $package.InstallLocation 'app\ChatGPT.exe'
     $engine = Join-Path $package.InstallLocation 'app\resources\codex.exe'
     if (-not [IO.File]::Exists($app) -or -not [IO.File]::Exists($engine)) { throw 'The installed app files are incomplete.' }
@@ -35,8 +35,8 @@ try {
     }
     # Keep the installed app's actual HOME and profile. No chats or keys are copied.
     Start-Process -FilePath $app -WorkingDirectory $personalHome | Out-Null
-    Write-Host 'Started the installed ChatGPT app with the compaction repair.'
+    Write-Host 'Started Cube-GPT with the installed app and compaction repair.'
 } catch {
-    Write-Host ('Could not start repaired ChatGPT: ' + $_.Exception.Message) -ForegroundColor Red
+    Write-Host ('Could not start Cube-GPT with the installed app: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
 }
