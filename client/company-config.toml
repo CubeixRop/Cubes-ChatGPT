@@ -14,6 +14,9 @@ model_catalog_url = "https://api.xingchiapi.com/v1/models"
 wire_api = "responses"
 requires_openai_auth = false
 env_key = "XINGCHI_API_KEY"
+request_max_retries = 4
+stream_max_retries = 8
+stream_idle_timeout_ms = 600000
 http_headers = { "x-openai-actor-authorization" = "local-image-extension" }
 
 [features]

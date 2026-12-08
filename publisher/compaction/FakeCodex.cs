@@ -35,7 +35,9 @@ public static class FakeCodex {
                 Emit(new { method="turn/started",@params=new { threadId=thread,turn=Turn(turn,"inProgress",false) } });
                 if(Environment.GetEnvironmentVariable("COMPANY_FAKE_LATE_RESPONSE")!="1") Emit(new { id=id,result=new { turn=Turn(turn,"inProgress",false) } });
                 string status=Convert.ToString(Get(p,"testStatus"));
-                if(status!="") Emit(new { method="turn/completed",@params=new { threadId=thread,turn=Turn(turn,status,false) } });
+                if(status=="hold") { }
+                else if(status!="" && Get(p,"testError")!=null) Emit(new { method="turn/completed",@params=new { threadId=thread,turn=new { id=turn,status=status,items=new object[0],error=Get(p,"testError") } } });
+                else if(status!="") Emit(new { method="turn/completed",@params=new { threadId=thread,turn=Turn(turn,status,false) } });
                 else Finish(thread,turn,false);
                 if(Environment.GetEnvironmentVariable("COMPANY_FAKE_DUPLICATE")=="1") Finish(thread,turn,false);
                 if(Environment.GetEnvironmentVariable("COMPANY_FAKE_LATE_RESPONSE")=="1") Emit(new { id=id,result=new { turn=Turn(turn,"inProgress",false) } });
@@ -57,7 +59,7 @@ public static class FakeCodex {
                 held.Clear(); Emit(new { id=id,result=new {} });
             }
             else if(method=="test/event") { Emit(Get(p,"event")); Emit(new { id=id,result=new {} }); }
-            else if(method=="thread/resume") Emit(new { id=id,result=new { thread=new { id=thread,turns=new object[0] } } });
+            else if(method=="thread/resume") Emit(new { id=id,result=new { thread=new { id=thread,turns=Get(p,"testTurns") ?? new object[0] } } });
             else if(id!=null) Emit(new { id=id,result=new { method=method,@params=p } });
         }
         return 0;

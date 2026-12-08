@@ -4,7 +4,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RELEASE = Path(r'C:\Users\cubei\AppData\Local\Temp\ChatGPT-Company-1.1.0-build\ChatGPT-Company')
-PROXY = Path(os.environ.get('COMPANY_PROXY_UNDER_TEST',str(RELEASE / 'company-cli.exe')))
+PROXY = Path(os.environ.get('COMPANY_PROXY_UNDER_TEST',str(HERE / 'company-cli.exe')))
 FAKE = HERE / 'fake-codex.exe'
 CSC = Path(os.environ['WINDIR']) / r'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 subprocess.run([str(CSC), '/nologo', '/target:exe', '/r:System.Web.Extensions.dll', '/out:'+str(FAKE), str(HERE/'FakeCodex.cs')], check=True)
@@ -56,6 +56,19 @@ class Session:
         self.wait(lambda m:m.get('method')=='turn/completed' and m['params']['threadId']==thread and m['params']['turn']['id'].startswith('internal-'))
     def requests(self): return [json.loads(l) for l in self.log.read_text().splitlines()]
     def compacts(self,thread): return [m for m in self.requests() if m.get('method')=='thread/compact/start' and m['params']['threadId']==thread]
+    def event(self,method,params):
+        return self.call('test/event',{'event':{'method':method,'params':params}})
+    def usage(self,thread,turn,total,duplicate=False):
+        usage={'totalTokens':total,'inputTokens':total-1,'outputTokens':1,'cachedInputTokens':0,'reasoningOutputTokens':0,'cacheWriteInputTokens':0}
+        payload={'threadId':thread,'turnId':turn,'tokenUsage':{'last':usage,'total':usage,'modelContextWindow':1000000}}
+        self.event('thread/tokenUsage/updated',payload)
+        if duplicate:self.event('thread/tokenUsage/updated',payload)
+    def held_turn(self,thread,turn):
+        self.call('turn/start',{'threadId':thread,'input':[{'type':'text','text':'SYNTHETIC_SECRET_DO_NOT_PERSIST'}],'testTurnId':turn,'testStatus':'hold'})
+    def finish(self,thread,turn,status='completed',error=None):
+        value={'id':turn,'status':status,'items':[]}
+        if error is not None:value['error']=error
+        self.event('turn/completed',{'threadId':thread,'turn':value})
     def close(self):
         self.p.stdin.close(); self.p.wait(timeout=10)
         stderr=self.p.stderr.read(); assert self.p.returncode==0,(self.p.returncode,stderr)
@@ -172,6 +185,141 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     s.wait_compact('R'); s.call('test/barrier',{})
     assert s.counter('R')['CompletedTurns']==90 and len(s.compacts('R'))==1
     s.close(); reports.append('PASS: completion-before-start-response ordering still compacts at90')
+
+    state=Path(td)/'sampling'
+    s=Session(state)
+    s.held_turn('S','single-user-turn')
+    for n in range(1,90):s.usage('S','single-user-turn',n*13,duplicate=True)
+    s.held_turn('OTHER','other-active')
+    for n in range(1,11):s.usage('OTHER','other-active',n*13)
+    assert s.counter('S')['ModelResponsesSinceCompaction']==89 and len(s.compacts('S'))==0
+    assert s.counter('OTHER')['ModelResponsesSinceCompaction']==10
+    s.usage('S','single-user-turn',90*13,duplicate=True)
+    assert s.counter('S')['Pending'] and s.counter('S')['ModelResponsesSinceCompaction']==90
+    assert not s.compacts('S'),'Sampling threshold must not interrupt active work'
+    s.finish('S','single-user-turn');s.wait_compact('S');s.call('test/barrier',{})
+    assert s.counter('S')['CompletedTurns']==1 and s.counter('S')['CompactedThrough']==0
+    assert s.counter('S')['ModelResponsesSinceCompaction']==0 and not s.counter('S')['Pending']
+    assert not s.compacts('OTHER') and s.counter('OTHER')['ModelResponsesSinceCompaction']==10
+    s.close()
+    s=Session(state)
+    s.call('thread/resume',{'threadId':'S'})
+    s.usage('S','single-user-turn',90*13,duplicate=True)
+    assert s.counter('S')['ModelResponsesSinceCompaction']==0 and not s.compacts('S')
+    s.close()
+    reports.append('PASS:90 distinct model-usage snapshots in one userturn compact onlywhenidle; duplicate/restart replay and independentchats deduplicated; user90 cadence unchanged')
+
+    state=Path(td)/'sampling-pending'
+    s=Session(state,COMPANY_FAKE_COMPACT='fail-once')
+    s.held_turn('SP','sp-active')
+    for n in range(1,91):s.usage('SP','sp-active',n*15)
+    s.finish('SP','sp-active');s.call('test/barrier',{})
+    assert s.counter('SP')['Pending'] and s.counter('SP')['ModelResponsesSinceCompaction']==90
+    s.close()
+    s=Session(state)
+    s.call('thread/resume',{'threadId':'SP'});s.wait_compact('SP');s.call('test/barrier',{})
+    assert not s.counter('SP')['Pending'] and s.counter('SP')['ModelResponsesSinceCompaction']==0
+    assert s.counter('SP')['CompletedTurns']==1
+    s.close()
+    reports.append('PASS: failed sampling compaction retainspending90 acrossrestart; proven successful retry resets onlymodelcount')
+
+    limit_error={'message':'HTTP400 {"error":{"type":"invalid_request_error","code":"session_turn_limit_exceeded","message":"PROVIDER_ERROR_TEXT_MUST_NOT_BE_PERSISTED"}}','codexErrorInfo':'badRequest'}
+    s=Session(Path(td)/'limit-recovery')
+    s.held_turn('LIMIT','limit-active');s.usage('LIMIT','limit-active',20)
+    payload={'threadId':'LIMIT','turnId':'limit-active','error':limit_error,'willRetry':False}
+    s.event('error',payload);s.event('error',payload)
+    assert s.counter('LIMIT')['LimitRepairPending'] and len(s.counter('LIMIT')['LimitTurnIds'])==1
+    assert not s.compacts('LIMIT'),'Limit notice must not interrupt an active turn'
+    assert sum(m.get('method')=='error' and m.get('params')==payload for m in s.seen)==2,'Providererrors must stayvisible'
+    s.finish('LIMIT','limit-active','failed',limit_error);s.wait_compact('LIMIT');s.call('test/barrier',{})
+    assert s.counter('LIMIT')['CompletedTurns']==0 and not s.counter('LIMIT')['LimitRepairPending']
+    assert s.counter('LIMIT')['ModelResponsesSinceCompaction']==0 and len(s.compacts('LIMIT'))==1
+    assert len([m for m in s.requests() if m.get('method')=='turn/start'])==1,'Never replay a failed userturn'
+    for name,error in [('AUTH',{'message':'API_KEY_REQUIRED HTTP401'}),('OTHERERR',{'message':'HTTP500 server_error'}),('NEAR',{'message':'not_session_turn_limit_exceeded_other'})]:
+        s.held_turn(name,name+'-active');s.event('error',{'threadId':name,'turnId':name+'-active','error':error,'willRetry':False});s.finish(name,name+'-active','failed',error)
+        assert not s.compacts(name) and not s.counter(name)['LimitRepairPending']
+    s.held_turn('TERMINAL','terminal-only')
+    s.finish('TERMINAL','terminal-only','failed',{'message':'session_turn_limit_exceeded'})
+    s.wait_compact('TERMINAL');s.call('test/barrier',{})
+    assert not s.counter('TERMINAL')['LimitRepairPending'] and len(s.compacts('TERMINAL'))==1
+    s.close()
+    persisted=(Path(td)/'limit-recovery'/'turn-counters.json').read_text()
+    assert 'SYNTHETIC_SECRET' not in persisted and 'PROVIDER_ERROR_TEXT' not in persisted and 'invalid_request_error' not in persisted
+    reports.append('PASS: exactprovider100-turn error compactsafterfailedturn, errorsstayvisible, terminal-only detection, no401/other-erroraction, noreplay, metadatastorage')
+
+    state=Path(td)/'limit-pending'
+    s=Session(state,COMPANY_FAKE_COMPACT='fail-once')
+    s.held_turn('LP','lp-turn');s.finish('LP','lp-turn','failed',limit_error);s.call('test/barrier',{})
+    assert s.counter('LP')['LimitRepairPending'];s.close()
+    s=Session(state)
+    s.call('thread/resume',{'threadId':'LP'});s.wait_compact('LP');s.call('test/barrier',{})
+    assert not s.counter('LP')['Pending'] and s.counter('LP')['CompletedTurns']==0
+    s.close()
+    reports.append('PASS: providerlimit repair stayspending aftercompactionfailure andrestart; successfulmanualproofrequired')
+
+    s=Session(Path(td)/'manual')
+    s.turns('MANUAL',1,50)
+    for n in range(1,11):s.usage('MANUAL','MANUAL-50',n*20)
+    assert s.counter('MANUAL')['ModelResponsesSinceCompaction']==10
+    s.call('thread/compact/start',{'threadId':'MANUAL'});s.wait_compact('MANUAL');s.call('test/barrier',{})
+    assert s.counter('MANUAL')['ModelResponsesSinceCompaction']==0
+    assert s.counter('MANUAL')['CompletedTurns']==50 and s.counter('MANUAL')['CompactedThrough']==0
+    s.turns('MANUAL',51,89);s.call('test/barrier',{});assert len(s.compacts('MANUAL'))==1
+    s.turns('MANUAL',90,90);s.wait_compact('MANUAL');s.call('test/barrier',{})
+    assert s.counter('MANUAL')['CompactedThrough']==90 and len(s.compacts('MANUAL'))==2
+    s.close()
+    reports.append('PASS: successfulmanualcompaction resetsmodelbudget whileoriginalcompleted-user90 schedule remainsfixed')
+
+    s=Session(Path(td)/'manual-failed',COMPANY_FAKE_COMPACT='hold-fail-once')
+    for n in range(1,11):s.usage('MF','earlier',n*20)
+    s.call('thread/compact/start',{'threadId':'MF'})
+    s.usage('MF','internal-1',9999,duplicate=True)
+    s.call('test/release',{});s.call('test/barrier',{})
+    assert s.counter('MF')['ModelResponsesSinceCompaction']==10 and not s.counter('MF')['Pending']
+    s.close()
+    reports.append('PASS: failedmanualcompaction neverresetsmodelcount orcountsitsownusage')
+
+    state=Path(td)/'legacy';state.mkdir()
+    (state/'turn-counters.json').write_text(json.dumps({'Version':1,'Chats':{'OLD':{'CompletedTurns':89,'CompactedThrough':0,'Pending':False,'CompletedTurnIds':['OLD-%d'%n for n in range(1,90)],'UserTurnIds':[],'IgnoredTurnIds':[]}}}))
+    s=Session(state);s.turns('OLD',90,90);s.wait_compact('OLD');s.call('test/barrier',{})
+    assert s.counter('OLD')['CompletedTurns']==90 and s.counter('OLD')['CompactedThrough']==90 and s.counter('OLD')['ModelResponsesSinceCompaction']==0
+    s.close();reports.append('PASS: oldVersion1 counterfiles migrate withoutlosingcompleted-usercounts')
+
+    s=Session(Path(td)/'usage-optout')
+    s.call('initialize',{'clientInfo':{'name':'test','version':'1'},'capabilities':{'optOutNotificationMethods':['thread/tokenUsage/updated','error','item/started','turn/completed','unrelated/notification']}})
+    assert s.requests()[-1]['params']['capabilities']['optOutNotificationMethods']==['unrelated/notification']
+    s.close();reports.append('PASS: lifecycle/usage/error opt-outs negotiated whileunrelatedpreferences preserved')
+
+    s=Session(Path(td)/'resume-existing-limit')
+    old_failure={'id':'previous-limit','status':'failed','items':[],'error':limit_error}
+    s.call('thread/resume',{'threadId':'EXISTING','testTurns':[old_failure]})
+    s.wait_compact('EXISTING');s.call('test/barrier',{})
+    assert len(s.compacts('EXISTING'))==1 and not s.counter('EXISTING')['Pending']
+    # The same previously repaired failure must remain idempotent on replay.
+    s.call('thread/resume',{'threadId':'EXISTING','testTurns':[old_failure]});s.call('test/barrier',{})
+    assert len(s.compacts('EXISTING'))==1
+    for name,latest in [('STALE',{'id':'later-good','status':'completed','items':[]}),('STALE-MANUAL',{'id':'later-manual','status':'completed','items':[{'type':'contextCompaction','id':'manual'}]}),('OTHER-LATEST',{'id':'later-auth','status':'failed','items':[],'error':{'message':'HTTP401 API_KEY_REQUIRED'}})]:
+        s.call('thread/resume',{'threadId':name,'testTurns':[old_failure,latest]});s.call('test/barrier',{})
+        assert not s.compacts(name)
+    s.close();reports.append('PASS: resume repairslatestpre-install providerlimit; repairedduplicates/oldererrors andlatermanualcompaction neverretrigger')
+
+    s=Session(Path(td)/'late-terminal-response',COMPANY_FAKE_LATE_RESPONSE='1')
+    s.call('turn/start',{'threadId':'LATE-LIMIT','input':[],'testTurnId':'late-limit-terminal','testStatus':'failed','testError':limit_error})
+    s.wait_compact('LATE-LIMIT');s.call('test/barrier',{})
+    assert len(s.compacts('LATE-LIMIT'))==1 and not s.counter('LATE-LIMIT')['Pending']
+    assert s.counter('LATE-LIMIT')['CompletedTurns']==0
+    assert 'late-limit-terminal' in s.counter('LATE-LIMIT')['IgnoredTurnIds']
+    for status in ('failed','interrupted'):
+        thread='LATE-'+status.upper();turn='late-'+status
+        s.call('turn/start',{'threadId':thread,'input':[],'testTurnId':turn,'testStatus':status})
+        assert turn in s.counter(thread)['IgnoredTurnIds'] and s.counter(thread)['CompletedTurns']==0
+        # A terminal turn is idle even when its turn/start response arrives last.
+        # Crossing the usage threshold must compact immediately, not stay busy.
+        for n in range(1,91):s.usage(thread,turn,n*17)
+        s.wait_compact(thread);s.call('test/barrier',{})
+        assert len(s.compacts(thread))==1 and not s.counter(thread)['Pending']
+        assert s.counter(thread)['ModelResponsesSinceCompaction']==0
+    s.close();reports.append('PASS: failedlimit/ordinaryfailed/interrupted completion-before-start-response neverleavechatbusy; pendingrepairandusagecompaction proceed')
 
     env=dict(os.environ,COMPANY_REAL_CODEX=str(FAKE))
     unusual=['--exit17','space arg','trailing\\','quote"arg','$(literal)','你好']

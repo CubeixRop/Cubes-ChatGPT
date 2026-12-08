@@ -135,6 +135,31 @@ class RawZipTests(unittest.TestCase):
                     new.seek(record["offset"])
                     self.assertEqual(old.read(previous["bytes"]), new.read(record["bytes"]))
 
+    def test_reviewed_repair_roots_are_reconstructed_and_hashed(self):
+        updated = {name: data for name, data in self.expected_files.items() if name != 'PACKAGE-MANIFEST.json'}
+        for name in publisher.REVIEWED_ROOT_ADDITIONS:
+            updated[name] = ('reviewed repair ' + name).encode()
+            (self.root_files / name).write_bytes(updated[name])
+        updated['PACKAGE-MANIFEST.json'] = json.dumps(package_manifest(updated, '1.1.1')).encode()
+        (self.root_files / 'PACKAGE-MANIFEST.json').write_bytes(updated['PACKAGE-MANIFEST.json'])
+        self.prepare()
+        self.assemble()
+        with zipfile.ZipFile(self.base / 'rebuilt.zip') as archive:
+            self.assertIsNone(archive.testzip())
+            for name in publisher.REVIEWED_ROOT_ADDITIONS:
+                self.assertEqual(archive.read(publisher.ROOT + '/' + name), updated[name])
+
+    def test_unreviewed_root_addition_rejected(self):
+        (self.root_files / 'unexpected-auth-cache.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'reviewed additions'):
+            self.prepare()
+
+    def test_reviewed_root_without_manifest_entry_rejected(self):
+        name = next(iter(publisher.REVIEWED_ROOT_ADDITIONS))
+        (self.root_files / name).write_text('missing from manifest')
+        with self.assertRaisesRegex(ValueError, 'Root package manifest entries mismatch'):
+            self.prepare()
+
     def test_tampered_signature_rejected(self):
         self.prepare()
         envelope = publisher.read_json(self.manifest)

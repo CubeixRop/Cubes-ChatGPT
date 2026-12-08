@@ -6,7 +6,7 @@ The helper pins the public repository, baseline byte count/SHA-256, and release 
 
 ## Prepare locally
 
-Freeze the new bundle first. Update the root updater/version files and regenerate its complete `PACKAGE-MANIFEST.json` after the privacy audit. Keep all 20,369 app/runtime files unchanged. The builder checks that the complete vendor manifest equals 1.1.0 and that all generated root file hashes match their new manifest. Root file inventory and signing public key must remain unchanged.
+Freeze the new bundle first. Update the root updater/version files and regenerate its complete `PACKAGE-MANIFEST.json` after the privacy audit. Keep all 20,369 app/runtime files unchanged. The builder checks that the complete vendor manifest equals 1.1.0 and that all generated root file hashes match their new manifest. The signing public key must remain unchanged. Root inventory must preserve every baseline file; only the reviewed additions `Company-ProfileRepair.ps1`, `Repair-InstalledChatGPT.ps1`, and `START-REPAIRED-CHATGPT.cmd` are permitted. Each addition is covered by the complete package manifest and its hash checks.
 
 ```powershell
 python .\raw_zip_release.py prepare `

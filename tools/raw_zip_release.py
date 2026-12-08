@@ -37,6 +37,9 @@ ALLOWED_DOWNLOAD_HOSTS = {
     "objects.githubusercontent.com", "github-releases.githubusercontent.com",
 }
 GENERATED_ASSETS = ("roots.patch.zip", "central-directory.bin", "recipe.json")
+REVIEWED_ROOT_ADDITIONS = frozenset({
+    "Company-ProfileRepair.ps1", "Repair-InstalledChatGPT.ps1", "START-REPAIRED-CHATGPT.cmd",
+})
 
 
 def require(condition, message):
@@ -208,7 +211,9 @@ def prepare(baseline, root_files, version, output_dir, repository=REPOSITORY,
             "Baseline contains unexpected non-root content")
     expected_roots = {r["name"].split("/")[1] for r in roots}
     actual_roots = {p.name for p in root_files.iterdir() if p.is_file()}
-    require(expected_roots == actual_roots, "Generated root file set must exactly match the baseline")
+    require(expected_roots <= actual_roots and actual_roots - expected_roots <= REVIEWED_ROOT_ADDITIONS,
+            "Generated root file set must preserve the baseline and use only reviewed additions")
+    expected_roots = actual_roots
     settings = read_json(root_files / "update-settings.json")
     require(settings.get("schema") == 1 and settings.get("repository") == repository and settings.get("version") == version,
             "Root updater settings mismatch")

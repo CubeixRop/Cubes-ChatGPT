@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -16,6 +17,13 @@ public sealed class ChatCounter {
     public List<string> CompletedTurnIds = new List<string>();
     public List<string> UserTurnIds = new List<string>();
     public List<string> IgnoredTurnIds = new List<string>();
+    public long ModelResponsesSinceCompaction = 0;
+    public bool LimitRepairPending = false;
+    public List<string> SeenModelUsageIds = new List<string>();
+    public List<string> ModelResponseIds = new List<string>();
+    public List<string> CompactedModelResponseIds = new List<string>();
+    public List<string> LimitTurnIds = new List<string>();
+    public List<string> RepairedLimitTurnIds = new List<string>();
 }
 public sealed class CounterFile {
     public int Version = 1;
@@ -32,11 +40,21 @@ internal sealed class CompactOperation {
     public bool SawCompaction;
     public DateTime StartedUtc;
 }
+internal sealed class CompactionProof {
+    public long UserThrough;
+    public List<string> Models;
+    public List<string> Limits;
+}
 internal sealed class LiveChat {
     public bool Busy;
     public int AwaitingStarts;
     public CompactOperation Compact;
     public List<string> Deferred = new List<string>();
+    public string ActiveTurnId;
+    public bool ManualCompactExpected;
+    public string ManualCompactTurnId;
+    public bool CompactionItemActive;
+    public Dictionary<string, CompactionProof> Proofs = new Dictionary<string, CompactionProof>();
 }
 
 public static class CompanyCli {
@@ -73,11 +91,26 @@ public static class CompanyCli {
     private static ChatCounter Counter(string id) {
         ChatCounter c;
         if (!Counters.Chats.TryGetValue(id, out c)) { c = new ChatCounter(); Counters.Chats[id] = c; }
+        Normalize(c);
+        return c;
+    }
+    private static void Normalize(ChatCounter c) {
         if (c.CompletedTurnIds == null) c.CompletedTurnIds = new List<string>();
         if (c.UserTurnIds == null) c.UserTurnIds = new List<string>();
         if (c.IgnoredTurnIds == null) c.IgnoredTurnIds = new List<string>();
-        c.Pending = c.CompletedTurns - c.CompactedThrough >= Interval;
-        return c;
+        if (c.SeenModelUsageIds == null) c.SeenModelUsageIds = new List<string>();
+        if (c.ModelResponseIds == null) c.ModelResponseIds = new List<string>();
+        if (c.CompactedModelResponseIds == null) c.CompactedModelResponseIds = new List<string>();
+        if (c.LimitTurnIds == null) c.LimitTurnIds = new List<string>();
+        if (c.RepairedLimitTurnIds == null) c.RepairedLimitTurnIds = new List<string>();
+        c.ModelResponsesSinceCompaction = 0;
+        foreach (string response in c.ModelResponseIds) if (!c.CompactedModelResponseIds.Contains(response)) c.ModelResponsesSinceCompaction++;
+        c.LimitRepairPending = false;
+        foreach (string turn in c.LimitTurnIds) if (!c.RepairedLimitTurnIds.Contains(turn)) { c.LimitRepairPending = true; break; }
+        c.Pending = c.CompletedTurns - c.CompactedThrough >= Interval || c.ModelResponsesSinceCompaction >= Interval || c.LimitRepairPending;
+    }
+    private static void MergeIds(List<string> local, List<string> other) {
+        foreach (string id in other) if (!local.Contains(id)) local.Add(id);
     }
     private static void StorageFailed() {
         if (!StorageWarning) { Console.Error.WriteLine("Company Chat: unable to persist turn counters; check local application-data access."); StorageWarning = true; }
@@ -92,15 +125,21 @@ public static class CompanyCli {
             CounterFile disk = ReadCounters(CounterPath);
             if (disk != null) foreach (KeyValuePair<string, ChatCounter> entry in disk.Chats) {
                 ChatCounter local;
-                if (!Counters.Chats.TryGetValue(entry.Key, out local)) { Counters.Chats[entry.Key] = entry.Value; continue; }
+                if (!Counters.Chats.TryGetValue(entry.Key, out local)) { Normalize(entry.Value); Counters.Chats[entry.Key] = entry.Value; continue; }
                 ChatCounter other = entry.Value;
+                Normalize(local); Normalize(other);
                 if (other.CompletedTurnIds != null) foreach (string turn in other.CompletedTurnIds) if (!local.CompletedTurnIds.Contains(turn)) local.CompletedTurnIds.Add(turn);
                 if (other.UserTurnIds != null) foreach (string turn in other.UserTurnIds) if (!local.UserTurnIds.Contains(turn)) local.UserTurnIds.Add(turn);
                 if (other.IgnoredTurnIds != null) foreach (string turn in other.IgnoredTurnIds) if (!local.IgnoredTurnIds.Contains(turn)) local.IgnoredTurnIds.Add(turn);
                 local.UserTurnIds.RemoveAll(delegate(string turn) { return local.CompletedTurnIds.Contains(turn) || local.IgnoredTurnIds.Contains(turn); });
                 local.CompletedTurns = Math.Max(Math.Max(local.CompletedTurns, other.CompletedTurns), local.CompletedTurnIds.Count);
                 local.CompactedThrough = Math.Max(local.CompactedThrough, other.CompactedThrough);
-                local.Pending = local.CompletedTurns - local.CompactedThrough >= Interval;
+                MergeIds(local.SeenModelUsageIds, other.SeenModelUsageIds);
+                MergeIds(local.ModelResponseIds, other.ModelResponseIds);
+                MergeIds(local.CompactedModelResponseIds, other.CompactedModelResponseIds);
+                MergeIds(local.LimitTurnIds, other.LimitTurnIds);
+                MergeIds(local.RepairedLimitTurnIds, other.RepairedLimitTurnIds);
+                Normalize(local);
             }
             Directory.CreateDirectory(Path.GetDirectoryName(CounterPath));
             using (FileStream f = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None)) {
@@ -148,6 +187,60 @@ public static class CompanyCli {
         if (items != null) foreach (object item in items) if (Str(Get(Obj(item), "type")) == "contextCompaction") return true;
         return false;
     }
+    private static void ObserveUsage(string thread, Dictionary<string, object> p) {
+        Dictionary<string, object> usage = Obj(Get(p, "tokenUsage"));
+        Dictionary<string, object> total = Obj(Get(usage, "total"));
+        if (total == null || Get(total, "totalTokens") == null) return;
+        // Cumulative usage, rather than the notification count, deduplicates
+        // repeated snapshots and replay after restart. Never retain response text.
+        string fingerprint = Hash(Json.Serialize(new object[] {
+            Get(total, "totalTokens"), Get(total, "inputTokens"), Get(total, "outputTokens"),
+            Get(total, "cachedInputTokens"), Get(total, "reasoningOutputTokens"), Get(total, "cacheWriteInputTokens")
+        }));
+        ChatCounter c = Counter(thread);
+        if (c.SeenModelUsageIds.Contains(fingerprint)) return;
+        c.SeenModelUsageIds.Add(fingerprint);
+        LiveChat live = Chat(thread);
+        if (live.Compact == null && !live.ManualCompactExpected && live.ManualCompactTurnId == null && !live.CompactionItemActive)
+            c.ModelResponseIds.Add(fingerprint);
+        Normalize(c); Save();
+    }
+    private static bool IsSessionTurnLimit(object value) {
+        string text = value as string;
+        if (text != null) return Regex.IsMatch(text, @"(?<![A-Za-z0-9_])session_turn_limit_exceeded(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
+        Dictionary<string, object> d = Obj(value);
+        if (d != null) { foreach (object entry in d.Values) if (IsSessionTurnLimit(entry)) return true; }
+        else {
+            IEnumerable entries = value as IEnumerable;
+            if (entries != null) foreach (object entry in entries) if (IsSessionTurnLimit(entry)) return true;
+        }
+        return false;
+    }
+    private static void ObserveLimit(string thread, string turn, object error) {
+        if (!IsSessionTurnLimit(error)) return;
+        ChatCounter c = Counter(thread);
+        if (String.IsNullOrEmpty(turn)) turn = Chat(thread).ActiveTurnId;
+        if (String.IsNullOrEmpty(turn)) turn = "unidentified-limit:" + Hash(Json.Serialize(error));
+        if (!c.LimitTurnIds.Contains(turn)) { c.LimitTurnIds.Add(turn); Normalize(c); Save(); }
+    }
+    private static void ObserveCompaction(string thread, string turn) {
+        LiveChat live = Chat(thread);
+        if (String.IsNullOrEmpty(turn)) turn = live.ActiveTurnId;
+        if (String.IsNullOrEmpty(turn) || live.Proofs.ContainsKey(turn)) return;
+        ChatCounter c = Counter(thread);
+        live.Proofs[turn] = new CompactionProof {
+            UserThrough = (c.CompletedTurns / Interval) * Interval,
+            Models = new List<string>(c.ModelResponseIds), Limits = new List<string>(c.LimitTurnIds)
+        };
+    }
+    private static void ApplyCompaction(string thread, string turn) {
+        LiveChat live = Chat(thread); CompactionProof proof;
+        if (String.IsNullOrEmpty(turn) || !live.Proofs.TryGetValue(turn, out proof)) return;
+        ChatCounter c = Counter(thread);
+        MergeIds(c.CompactedModelResponseIds, proof.Models); MergeIds(c.RepairedLimitTurnIds, proof.Limits);
+        c.CompactedThrough = Math.Max(c.CompactedThrough, proof.UserThrough);
+        live.Proofs.Remove(turn); Normalize(c); Save();
+    }
     private static void ReleaseDeferred(string thread) {
         LiveChat live = Chat(thread);
         string[] lines = live.Deferred.ToArray(); live.Deferred.Clear();
@@ -159,7 +252,7 @@ public static class CompanyCli {
         live.Compact = null; live.Busy = false;
         ChatCounter c = Counter(thread);
         if (success) c.CompactedThrough = Math.Max(c.CompactedThrough, op.Through);
-        c.Pending = c.CompletedTurns - c.CompactedThrough >= Interval;
+        Normalize(c);
         Save();
         // A failed attempt stays pending. Forward the user's queued input now, then
         // retry after that turn finishes, or on the next start/resume after restart.
@@ -169,7 +262,7 @@ public static class CompanyCli {
         if (!Enabled || String.IsNullOrEmpty(thread)) return;
         Save(); // Merge counters from any other app-server instance before deciding.
         LiveChat live = Chat(thread); ChatCounter c = Counter(thread);
-        if (!c.Pending || live.Compact != null || live.Busy || live.AwaitingStarts != 0) return;
+        if (!c.Pending || live.Compact != null || live.Busy || live.AwaitingStarts != 0 || live.ManualCompactExpected || live.ManualCompactTurnId != null) return;
         string id = "company-compact:" + Guid.NewGuid().ToString("N");
         live.Compact = new CompactOperation { RequestId = id, Through = (c.CompletedTurns / Interval) * Interval, StartedUtc = DateTime.UtcNow };
         InternalRequests[IdKey(id)] = thread;
@@ -191,20 +284,21 @@ public static class CompanyCli {
                 List<object> keep = new List<object>();
                 foreach (object value in suppressed) {
                     string name = Str(value);
-                    if (name != "turn/started" && name != "turn/completed" && name != "item/completed" && name != "thread/compacted") keep.Add(value);
+                    if (name != "turn/started" && name != "turn/completed" && name != "item/started" && name != "item/completed" && name != "thread/compacted" && name != "thread/tokenUsage/updated" && name != "error") keep.Add(value);
                 }
                 caps["optOutNotificationMethods"] = keep; line = Json.Serialize(message);
             }
         }
         if (Enabled && method == "turn/start" && !String.IsNullOrEmpty(thread) && !bypassPending) {
             LiveChat live = Chat(thread);
-            if (live.Compact != null || (Counter(thread).Pending && !live.Busy && live.AwaitingStarts == 0)) {
+            if (live.Compact != null || live.ManualCompactExpected || live.ManualCompactTurnId != null || (Counter(thread).Pending && !live.Busy && live.AwaitingStarts == 0)) {
                 live.Deferred.Add(line); TryCompact(thread); return;
             }
         }
-        if (Enabled && id != null && !String.IsNullOrEmpty(thread) && (method == "turn/start" || method == "thread/resume")) {
+        if (Enabled && id != null && !String.IsNullOrEmpty(thread) && (method == "turn/start" || method == "thread/resume" || method == "thread/compact/start")) {
             Requests[id] = new RequestInfo { Method = method, ThreadId = thread };
             if (method == "turn/start") Chat(thread).AwaitingStarts++;
+            if (method == "thread/compact/start") Chat(thread).ManualCompactExpected = true;
         }
         SendChild(line);
     }
@@ -226,25 +320,36 @@ public static class CompanyCli {
             Requests.Remove(id);
             Dictionary<string, object> result = Obj(Get(message, "result"));
             LiveChat live = Chat(request.ThreadId);
+            if (request.Method == "thread/compact/start") {
+                if (Get(message, "error") != null) { live.ManualCompactExpected = false; ReleaseDeferred(request.ThreadId); }
+                SendClient(line); return;
+            }
             if (request.Method == "turn/start") {
                 live.AwaitingStarts = Math.Max(0, live.AwaitingStarts - 1);
                 if (Get(message, "error") == null) {
                     Dictionary<string, object> turn = Obj(Get(result, "turn"));
                     string turnId = Str(Get(turn, "id"));
                     RememberUserTurn(request.ThreadId, turnId);
-                    if (!Counter(request.ThreadId).CompletedTurnIds.Contains(turnId)) live.Busy = true;
+                    ChatCounter known = Counter(request.ThreadId);
+                    if (!known.CompletedTurnIds.Contains(turnId) && !known.IgnoredTurnIds.Contains(turnId)) live.Busy = true;
                 }
                 SendClient(line); TryCompact(request.ThreadId); return;
             }
             else if (request.Method == "thread/resume" && Get(message, "error") == null) {
                 Dictionary<string, object> t = Obj(Get(result, "thread"));
                 IEnumerable turns = Get(t, "turns") as IEnumerable;
+                Dictionary<string, object> latest = null;
                 if (turns != null) foreach (object entry in turns) {
                     Dictionary<string, object> turn = Obj(entry);
+                    latest = turn;
                     if (Str(Get(turn, "status")) == "inProgress") {
-                        live.Busy = true; RememberUserTurn(request.ThreadId, Str(Get(turn, "id")));
+                        live.Busy = true; live.ActiveTurnId = Str(Get(turn, "id")); RememberUserTurn(request.ThreadId, live.ActiveTurnId);
                     }
                 }
+                // Resume can be the first observation of a provider-limit failure
+                // from before this proxy was installed. Older errors are history.
+                if (latest != null && Str(Get(latest, "status")) == "failed")
+                    ObserveLimit(request.ThreadId, Str(Get(latest, "id")), Get(latest, "error"));
                 SendClient(line); TryCompact(request.ThreadId); return;
             }
         }
@@ -256,10 +361,27 @@ public static class CompanyCli {
         string turnID = Str(Get(trn, "id"));
         if (method == "turn/started") {
             chat.Busy = true;
+            chat.ActiveTurnId = turnID;
             if (chat.Compact != null) chat.Compact.TurnId = turnID;
+            else if (chat.ManualCompactExpected) { chat.ManualCompactExpected = false; chat.ManualCompactTurnId = turnID; }
             else if (chat.AwaitingStarts > 0) RememberUserTurn(thread, turnID);
         }
+        else if (method == "thread/tokenUsage/updated") {
+            ObserveUsage(thread, p);
+            SendClient(line); TryCompact(thread); return;
+        }
+        else if (method == "error") {
+            ObserveLimit(thread, Str(Get(p, "turnId")), Get(p, "error") ?? Get(p, "message"));
+            SendClient(line); TryCompact(thread); return;
+        }
+        else if (method == "item/started" && Str(Get(Obj(Get(p, "item")), "type")) == "contextCompaction") {
+            chat.CompactionItemActive = true;
+        }
         else if (method == "thread/compacted" || method == "item/completed") {
+            if (method == "thread/compacted" || Str(Get(Obj(Get(p, "item")), "type")) == "contextCompaction") {
+                ObserveCompaction(thread, Str(Get(p, "turnId")));
+                chat.CompactionItemActive = false;
+            }
             if (chat.Compact != null && (method == "thread/compacted" || Str(Get(Obj(Get(p, "item")), "type")) == "contextCompaction")) {
                 chat.Compact.SawCompaction = true;
                 if (chat.Compact.TurnId == null) chat.Compact.TurnId = Str(Get(p, "turnId"));
@@ -267,7 +389,15 @@ public static class CompanyCli {
         }
         else if (method == "turn/completed") {
             chat.Busy = false;
+            chat.ActiveTurnId = null; chat.CompactionItemActive = false;
             bool successful = Str(Get(trn, "status")) == "completed";
+            ObserveLimit(thread, turnID, Get(trn, "error"));
+            if (successful) {
+                if (ContainsCompaction(trn)) ObserveCompaction(thread, turnID);
+                ApplyCompaction(thread, turnID);
+            } else if (turnID != null) chat.Proofs.Remove(turnID);
+            bool manualCompleted = chat.ManualCompactTurnId == turnID && turnID != null;
+            if (manualCompleted) chat.ManualCompactTurnId = null;
             if (chat.Compact != null && (chat.Compact.TurnId == turnID || ContainsCompaction(trn))) {
                 bool compacted = successful && (chat.Compact.SawCompaction || ContainsCompaction(trn));
                 SendClient(line); FinishCompact(thread, compacted); return;
@@ -275,10 +405,12 @@ public static class CompanyCli {
             ChatCounter c = Counter(thread);
             if (successful && !String.IsNullOrEmpty(turnID) && c.UserTurnIds.Contains(turnID) && !c.CompletedTurnIds.Contains(turnID)) {
                 c.UserTurnIds.Remove(turnID); c.CompletedTurnIds.Add(turnID); c.CompletedTurns++;
-                c.Pending = c.CompletedTurns - c.CompactedThrough >= Interval; Save();
+                Normalize(c); Save();
             }
             else if (!successful && c.UserTurnIds.Remove(turnID)) { if (!c.IgnoredTurnIds.Contains(turnID)) c.IgnoredTurnIds.Add(turnID); Save(); }
-            SendClient(line); TryCompact(thread); return;
+            SendClient(line); TryCompact(thread);
+            if (manualCompleted && chat.Compact == null) ReleaseDeferred(thread);
+            return;
         }
         SendClient(line);
     }

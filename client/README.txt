@@ -1,5 +1,5 @@
 START CHATGPT COMPANY
-Version 1.1.1 | Windows x64 | December 8, 2026
+Version 1.1.2 | Windows x64 | December 8, 2026
 
 GET STARTED
 1. Download the ZIP from:
@@ -35,6 +35,11 @@ CHAT CONTEXT
 After every 90 completed user turns in each chat, the company CLI requests
 context compaction and retries at an idle boundary if the request fails.
 Each chat has its own counter, preserved across restarts.
+The bridge also requests compaction at the next idle boundary after 90 observed
+model response usage updates, which helps tool-heavy chats. This is separate
+from the 90 completed-user-turn schedule. If one long active request reaches
+the provider's 100-model-turn limit, it compacts after that request stops. Send
+Continue once compaction finishes; the stopped request is not replayed.
 The counter stores IDs and counts, without message text. Compaction summarizes
 model context and can condense older details; keep essential project facts in
 files/instructions. The engine may also compact earlier to fit its token limit.
@@ -54,6 +59,19 @@ Updating or extracting another copy preserves this local data. Share the
 original release ZIP, never your company data folder or a profile backup.
 
 TROUBLESHOOTING
+Existing company configurations receive a targeted retry/authentication repair
+on launch, preserving preferences and credentials. GET /models validates the
+key before chat startup when the provider is available; no paid prompt is sent.
+Transient stream interruptions get up to eight native retries. A persistent
+provider site error still requires the provider administrator; the app cannot
+repair an upstream outage.
+
+For the separately installed Windows app, close it completely and use
+START-REPAIRED-CHATGPT.cmd in this folder. It preserves that app's own chats and
+configuration and loads the same compaction bridge. Start through that shortcut
+each time. The standalone small repair ZIP needs Python 3.11+ installed; this
+full company package supplies Python in primary-runtime.
+
 If a chat reports API_KEY_REQUIRED or HTTP 401, close this company app, run
 CHANGE-API-KEY.cmd and enter a valid provider key, then start through the
 launcher. Opening an API endpoint in a browser normally sends no API key and
@@ -77,5 +95,6 @@ LIMITS
 - The private runtime uses about 1.13 GB (1.05 GiB) in the company data folder,
   in addition to the extracted package and downloaded update versions. The first
   launch or a runtime update copies these files; later starts verify/repair them.
-- Live provider completion and a second-PC installation were not tested.
+- A tiny live installed-client response succeeded during this repair. Installation
+  on a second PC was not tested.
   Third-party notices remain in app\resources.

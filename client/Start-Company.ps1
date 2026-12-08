@@ -104,7 +104,7 @@ function Assert-RuntimeFiles([string]$RuntimeRoot, $Manifest) {
 }
 
 function Assert-ApplicationFiles([string]$BundleRoot, $Manifest) {
-    foreach ($required in @('app/ChatGPT.exe', 'app/resources/app.asar', 'app/resources/codex.exe', 'company-cli.exe', 'compaction-settings.json', 'company-config.toml')) {
+    foreach ($required in @('app/ChatGPT.exe', 'app/resources/app.asar', 'app/resources/codex.exe', 'company-cli.exe', 'compaction-settings.json', 'company-config.toml', 'Company-ProfileRepair.ps1')) {
         $filePath = Join-Path $BundleRoot $required.Replace('/', '\')
         $fileLength = [CompanyLauncherFile]::Length($filePath)
         if ($fileLength -lt 0) { throw ('A required application file is missing: ' + $required + '. Extract the entire ZIP again.') }
@@ -226,14 +226,42 @@ try {
     $runtimeParent = Join-Path $isolatedHome '.cache\codex-runtimes'
     foreach ($dir in @($companyData, $isolatedHome, $codexHome, $electronProfile, $runtimeParent)) { [IO.Directory]::CreateDirectory($dir) | Out-Null }
     $runtimeLink = Join-Path $runtimeParent 'codex-primary-runtime'
-    Initialize-CompanyRuntime $runtime $runtimeLink $app $electronProfile $manifest
+    Assert-CompanyClosed $app $electronProfile
     $config = Join-Path $codexHome 'config.toml'
     if (-not [IO.File]::Exists($config)) { Copy-Item -LiteralPath (Join-Path $bundle 'company-config.toml') -Destination $config }
-    $keyFile = Join-Path $companyData 'xingchi-key.dpapi'
-    $secureKey = Read-CompanyApiKey $keyFile ([bool]$ResetApiKey)
-    $keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
-    try { $env:XINGCHI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer); $secureKey.Dispose() }
+    . (Join-Path $bundle 'Company-ProfileRepair.ps1')
+    $validatorPython = Join-Path $runtime 'dependencies\python\python.exe'
+    $migration = Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth
+    if ($migration.Changed) { Write-Host 'Updated the company connection settings. Your previous configuration was saved encrypted for this Windows account.' }
+    $providerInfo = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $validatorPython
+    $secureKey = $null
+    $preflightKey = $null
+    try {
+        if ($providerInfo.Applies) {
+            if ($providerInfo.AuthKind -eq 'Environment' -and $providerInfo.EnvKey -ceq 'XINGCHI_API_KEY') {
+                $keyFile = Join-Path $companyData 'xingchi-key.dpapi'
+                $secureKey = Read-CompanyApiKey $keyFile ([bool]$ResetApiKey)
+                $keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+                try { $env:XINGCHI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
+                finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
+            } elseif ($ResetApiKey) {
+                throw 'This profile uses custom credentials. Update the selected provider credentials in its configuration before starting again.'
+            }
+            if ($providerInfo.AuthKind -in @('Environment', 'InlineBearer', 'HeaderBearer', 'Missing')) {
+                $preflightKey = Get-CompanyPreflightKey -ProviderInfo $providerInfo -ManagedSecureKey $secureKey
+                $preflight = Test-CompanyProviderKey -SecureKey $preflightKey
+                if ($preflight.Status -in @('Missing', 'Unauthorized')) { throw $preflight.Message }
+                if ($preflight.Status -in @('Unavailable', 'Forbidden')) { Write-Host $preflight.Message -ForegroundColor Yellow }
+            } else {
+                Write-Host 'Keeping the custom provider authentication settings. The automatic key check is skipped.'
+            }
+        }
+    } finally {
+        if ($preflightKey) { $preflightKey.Dispose() }
+        if ($secureKey) { $secureKey.Dispose() }
+        if ($providerInfo.SecureKey) { $providerInfo.SecureKey.Dispose() }
+    }
+    Initialize-CompanyRuntime $runtime $runtimeLink $app $electronProfile $manifest
     foreach ($name in @('CODEX_WINDOWS_REGISTERED_CORE', 'CODEX_APP_SERVER_URL', 'CODEX_APP_SERVER_WS_URL', 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE', 'CODEX_THREAD_ID', 'CODEX_TURN_ID', 'BROWSER_USE_ACCESS_PIPE_PATH', 'SKY_CUA_NATIVE_PIPE_DIRECTORY')) {
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
