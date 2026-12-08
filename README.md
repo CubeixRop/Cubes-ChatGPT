@@ -4,6 +4,8 @@ A clean company build for Windows with signed automatic updates and context comp
 
 [Download the latest release](https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest)
 
+Release downloads: **small repair ZIP** for existing installations, then **full Windows ZIP** for first installs. The small `company-update.json` file supports signed automatic updates. Guides and publisher tools are kept out of release assets. Launcher prompts and documentation use Cube-GPT; the bundled vendor interface displays ChatGPT Work.
+
 1. Download the full file ending in `win-x64.zip` under Assets.
 2. Extract everything, open `ChatGPT-Company`, then double-click `START-CHATGPT.cmd`.
 3. Enter your own company API key and start a New chat.
