@@ -1,0 +1,336 @@
+name: Assemble company release ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Existing draft release ID
+        required: true
+        type: string
+      version:
+        description: Three-part version without v
+        required: true
+        type: string
+      sha256:
+        description: Expected SHA-256 of the complete ZIP
+        required: true
+        type: string
+      bytes:
+        description: Expected complete ZIP byte length
+        required: true
+        type: string
+      parts:
+        description: Number of 100 MiB parts, starting at part000
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: assemble-company-release-${{ github.repository }}-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_RELEASE_ID: ${{ inputs.release_id }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_SHA256: ${{ inputs.sha256 }}
+      INPUT_BYTES: ${{ inputs.bytes }}
+      INPUT_PARTS: ${{ inputs.parts }}
+    steps:
+      - name: Validate, assemble and upload to the existing draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures
+          import hashlib
+          import json
+          import math
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+          import urllib.parse
+
+          REPOSITORY = 'CubeixRop/chatgpt-company-releases'
+          CHUNK_BYTES = 100 * 1024 * 1024
+          MAX_BYTES = 2 * 1024 * 1024 * 1024
+          CDN_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com'}
+
+          def require(condition, message):
+              if not condition:
+                  raise RuntimeError(message)
+
+          def inputs(environment):
+              require(environment.get('GITHUB_REPOSITORY') == REPOSITORY, 'Unexpected repository.')
+              release_id = environment.get('INPUT_RELEASE_ID', '')
+              version = environment.get('INPUT_VERSION', '')
+              digest = environment.get('INPUT_SHA256', '')
+              length = environment.get('INPUT_BYTES', '')
+              count = environment.get('INPUT_PARTS', '')
+              require(re.fullmatch(r'[1-9][0-9]{0,17}', release_id), 'Invalid release ID.')
+              require(re.fullmatch(r'(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})', version), 'Invalid version.')
+              require(re.fullmatch(r'[a-fA-F0-9]{64}', digest), 'Invalid SHA-256.')
+              require(re.fullmatch(r'[1-9][0-9]{0,10}', length), 'Invalid byte length.')
+              require(re.fullmatch(r'[1-9][0-9]{0,2}', count), 'Invalid part count.')
+              length, count = int(length), int(count)
+              require(0 < length <= MAX_BYTES, 'ZIP exceeds size limit.')
+              require(count == math.ceil(length / CHUNK_BYTES), 'Part count does not match 100 MiB chunks.')
+              return release_id, version, digest.lower(), length, count
+
+          def positive_id(value):
+              require(type(value) is int and value > 0, 'Invalid asset or release ID.')
+              return value
+
+          def safe_url(url, host, path=None):
+              parsed = urllib.parse.urlsplit(url)
+              require(parsed.scheme == 'https' and parsed.hostname == host and parsed.port in (None, 443), 'Unexpected HTTPS endpoint.')
+              require(not parsed.username and not parsed.password and not parsed.fragment, 'Unsafe endpoint credentials or fragment.')
+              if path is not None:
+                  require(parsed.path == path and not parsed.query, 'Unexpected endpoint scope.')
+              return url
+
+          def headers_from_file(path):
+              blocks = path.read_text(encoding='iso-8859-1').replace('\r\n', '\n').strip().split('\n\n')
+              result = {}
+              for block in blocks:
+                  if not block.startswith('HTTP/'):
+                      continue
+                  result = {}
+                  for line in block.splitlines()[1:]:
+                      if ':' in line:
+                          key, value = line.split(':', 1)
+                          key = key.strip().lower()
+                          require(key not in result or key != 'location', 'Duplicate redirect location.')
+                          result[key] = value.strip()
+              return result
+
+          class Transport:
+              def __init__(self, root, token):
+                  require(token and '\r' not in token and '\n' not in token, 'Missing or malformed workflow token.')
+                  self.root = root
+                  self.auth_headers = root / 'authorization.headers'
+                  descriptor = os.open(self.auth_headers, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                  with os.fdopen(descriptor, 'w') as output:
+                      output.write('Authorization: Bearer ' + token + '\n')
+
+              def request(self, method, url, destination, authenticated=False, upload=None, limit=None, binary=False):
+                  # No automatic redirects: credentials are never forwarded to CDN hosts.
+                  if authenticated:
+                      require(urllib.parse.urlsplit(url).hostname in {'api.github.com', 'uploads.github.com'}, 'Authentication endpoint rejected.')
+                  header_path = destination.with_name(destination.name + '.headers')
+                  command = ['curl', '--disable', '--silent', '--show-error', '--proto', '=https',
+                             '--connect-timeout', '20', '--max-time', '900', '--request', method,
+                             '--output', str(destination), '--dump-header', str(header_path),
+                             '--write-out', '%{http_code}', '--header', 'User-Agent: ChatGPT-Company-Assembler/1',
+                             '--header', 'X-GitHub-Api-Version: 2022-11-28']
+                  if authenticated:
+                      command += ['--header', '@' + str(self.auth_headers)]
+                  if limit is not None:
+                      command += ['--max-filesize', str(limit)]
+                  if upload is not None:
+                      command += ['--header', 'Content-Type: application/zip', '--data-binary', '@' + str(upload)]
+                  else:
+                      command += ['--header', 'Accept: application/octet-stream' if binary else 'Accept: application/vnd.github+json']
+                  command += [url]
+                  environment = os.environ.copy()
+                  environment.pop('GH_TOKEN', None)
+                  try:
+                      result = subprocess.run(command, capture_output=True, text=True, env=environment, timeout=920, check=False)
+                  except subprocess.TimeoutExpired:
+                      return 0, {}
+                  # curl errors can contain signed URLs; expose status only.
+                  status = int(result.stdout) if re.fullmatch(r'[0-9]{3}', result.stdout) else 0
+                  response_headers = headers_from_file(header_path) if header_path.exists() else {}
+                  if result.returncode:
+                      return 0, response_headers
+                  return status, response_headers
+
+          class Assembler:
+              def __init__(self, environment, root, transport):
+                  self.release_id, self.version, self.digest, self.length, self.count = inputs(environment)
+                  self.root, self.transport = root, transport
+                  self.base = 'https://api.github.com/repos/' + REPOSITORY
+                  self.release_url = self.base + '/releases/' + self.release_id
+                  self.name = 'ChatGPT-Company-' + self.version + '-win-x64.zip'
+
+              def api(self, method, url):
+                  safe_url(url, 'api.github.com')
+                  with tempfile.TemporaryDirectory(dir=self.root) as work:
+                      destination = pathlib.Path(work) / 'response.json'
+                      status, _ = self.transport.request(method, url, destination, authenticated=True, limit=4 * 1024 * 1024)
+                      require(status == (204 if method == 'DELETE' else 200), 'GitHub API request failed: HTTP ' + str(status))
+                      if method == 'DELETE':
+                          return None
+                      require(destination.stat().st_size <= 4 * 1024 * 1024, 'API response exceeds limit.')
+                      return json.loads(destination.read_text(encoding='utf-8'))
+
+              def draft(self):
+                  release = self.api('GET', self.release_url)
+                  require(isinstance(release, dict), 'Invalid release response.')
+                  require(positive_id(release.get('id')) == int(self.release_id), 'Release ID mismatch.')
+                  require(release.get('draft') is True and release.get('tag_name') == 'v' + self.version, 'Release must remain the exact draft version.')
+                  expected = '/repos/' + REPOSITORY + '/releases/' + self.release_id + '/assets'
+                  upload = release.get('upload_url', '')
+                  require(upload.endswith('{?name,label}'), 'Unexpected upload URI template.')
+                  safe_url(upload[:-len('{?name,label}')], 'uploads.github.com', expected)
+                  return upload[:-len('{?name,label}')]
+
+              def assets(self):
+                  result, seen = [], set()
+                  for page in range(1, 101):
+                      items = self.api('GET', self.release_url + '/assets?per_page=100&page=' + str(page))
+                      require(isinstance(items, list) and len(items) <= 100, 'Invalid asset inventory.')
+                      for item in items:
+                          require(isinstance(item, dict), 'Invalid asset metadata.')
+                          asset_id = positive_id(item.get('id'))
+                          require(asset_id not in seen, 'Repeated asset ID in paginated inventory.')
+                          seen.add(asset_id)
+                          result.append(item)
+                      if len(items) < 100:
+                          return result
+                  raise RuntimeError('Asset pagination limit exceeded.')
+
+              def part_assets(self, inventory):
+                  expected = {self.name + '.part' + format(i, '03d'): i for i in range(self.count)}
+                  found = {}
+                  for item in inventory:
+                      name = item.get('name', '')
+                      if name.startswith(self.name + '.part'):
+                          require(name in expected, 'Unexpected temporary part name.')
+                          require(name not in found, 'Duplicate part asset.')
+                          index = expected[name]
+                          size = min(CHUNK_BYTES, self.length - index * CHUNK_BYTES)
+                          require(item.get('state') == 'uploaded' and type(item.get('size')) is int and item['size'] == size, 'Part is incomplete or has an incorrect length.')
+                          digest = item.get('digest')
+                          require(digest is None or re.fullmatch(r'sha256:[a-fA-F0-9]{64}', digest), 'Malformed part digest.')
+                          found[name] = item
+                  require(len(found) == self.count, 'Missing temporary release parts.')
+                  return [found[self.name + '.part' + format(i, '03d')] for i in range(self.count)]
+
+              def download(self, item, destination):
+                  expected = item['size']
+                  url = self.base + '/releases/assets/' + str(positive_id(item['id']))
+                  authenticated = True
+                  for redirect in range(6):
+                      status, response_headers = self.transport.request('GET', url, destination, authenticated=authenticated, limit=expected, binary=True)
+                      if status == 200:
+                          require(destination.stat().st_size == expected, 'Downloaded asset length mismatch.')
+                          return
+                      require(status in (301, 302, 303, 307, 308), 'Asset download failed: HTTP ' + str(status))
+                      location = response_headers.get('location', '')
+                      parsed = urllib.parse.urlsplit(location)
+                      require(parsed.hostname in CDN_HOSTS, 'Untrusted asset redirect host.')
+                      safe_url(location, parsed.hostname)
+                      url, authenticated = location, False
+                  raise RuntimeError('Asset download redirect limit exceeded.')
+
+              def hash_file(self, path):
+                  digest = hashlib.sha256()
+                  length = 0
+                  with path.open('rb') as source:
+                      while block := source.read(1024 * 1024):
+                          length += len(block)
+                          digest.update(block)
+                  return length, digest.hexdigest()
+
+              def verify_final(self, item):
+                  require(item.get('name') == self.name and item.get('state') == 'uploaded', 'Final asset is not uploaded.')
+                  require(type(item.get('size')) is int and item['size'] == self.length, 'Final asset size mismatch; uploaded content was preserved.')
+                  digest = item.get('digest')
+                  if digest is not None:
+                      require(isinstance(digest, str) and re.fullmatch(r'sha256:[a-fA-F0-9]{64}', digest), 'Malformed final asset digest.')
+                      require(digest.lower() == 'sha256:' + self.digest, 'Final asset digest mismatch; uploaded content was preserved.')
+                  else:
+                      copy = self.root / 'final-verification.zip'
+                      self.download(item, copy)
+                      require(self.hash_file(copy) == (self.length, self.digest), 'Final asset redownload hash mismatch.')
+                      copy.unlink()
+
+              def existing_final(self, inventory):
+                  matches = [item for item in inventory if item.get('name') == self.name]
+                  require(len(matches) <= 1, 'Ambiguous final ZIP assets.')
+                  return matches[0] if matches else None
+
+              def run(self):
+                  upload_base = self.draft()
+                  inventory = self.assets()
+                  existing = self.existing_final(inventory)
+                  if existing and existing.get('state') == 'uploaded':
+                      self.verify_final(existing)
+                      self.draft()
+                      print('Existing complete ZIP verified. Draft and temporary parts retained.')
+                      return
+                  require(existing is None or existing.get('state') == 'starter', 'Unexpected final asset state; no asset was deleted.')
+                  parts = self.part_assets(inventory)
+                  def fetch(index_item):
+                      index, item = index_item
+                      destination = self.root / ('part' + format(index, '03d'))
+                      self.download(item, destination)
+                      if item.get('digest') is not None:
+                          require(self.hash_file(destination)[1] == item['digest'].split(':', 1)[1].lower(), 'Downloaded part digest mismatch.')
+                      return destination
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                      paths = list(pool.map(fetch, enumerate(parts)))
+                  assembled = self.root / self.name
+                  digest, total = hashlib.sha256(), 0
+                  with assembled.open('xb') as output:
+                      for path in paths:
+                          with path.open('rb') as source:
+                              while block := source.read(1024 * 1024):
+                                  total += len(block)
+                                  require(total <= self.length, 'Assembled ZIP exceeds expected length.')
+                                  digest.update(block)
+                                  output.write(block)
+                  require(total == self.length and digest.hexdigest() == self.digest, 'Assembled ZIP size or SHA-256 mismatch; no final asset changed.')
+                  upload_base = self.draft()
+                  latest = self.existing_final(self.assets())
+                  if latest and latest.get('state') == 'uploaded':
+                      self.verify_final(latest)
+                      self.draft()
+                      print('Concurrent complete ZIP verified. Draft and temporary parts retained.')
+                      return
+                  if latest:
+                      require(latest.get('state') == 'starter', 'Unexpected final asset state; no asset was deleted.')
+                      self.draft()
+                      self.api('DELETE', self.base + '/releases/assets/' + str(positive_id(latest['id'])))
+                  self.draft()
+                  upload_url = upload_base + '?name=' + urllib.parse.quote(self.name, safe='')
+                  response = self.root / 'upload-response.json'
+                  status, _ = self.transport.request('POST', upload_url, response, authenticated=True, upload=assembled, limit=4 * 1024 * 1024)
+                  # Never retry a POST blindly. A timeout can have committed the
+                  # asset; resolve its actual state by ID-scoped inventory.
+                  self.draft()
+                  final = self.existing_final(self.assets())
+                  require(final is not None and final.get('state') == 'uploaded', 'Upload did not complete (HTTP ' + str(status) + '); parts retained for retry.')
+                  self.verify_final(final)
+                  self.draft()
+                  print('Complete ZIP uploaded and verified: ' + self.name)
+                  print('SHA-256: ' + self.digest)
+                  print('Release remains a draft. All temporary parts were retained.')
+
+          def main():
+              inputs(os.environ)  # Invalid dispatch inputs cannot reach request code.
+              with tempfile.TemporaryDirectory(prefix='company-release-assemble-') as directory:
+                  root = pathlib.Path(directory)
+                  transport = Transport(root, os.environ.get('GH_TOKEN', ''))
+                  Assembler(os.environ, root, transport).run()
+
+          if __name__ == '__main__':
+              try:
+                  main()
+              except Exception as error:
+                  # JSON/curl/server content and signed URLs are never logged.
+                  if isinstance(error, RuntimeError):
+                      print('Assembly stopped: ' + str(error))
+                  else:
+                      print('Assembly stopped: ' + type(error).__name__)
+                  raise SystemExit(1)
+          PY
