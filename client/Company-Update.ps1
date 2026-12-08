@@ -444,7 +444,24 @@ function Get-CompanyCachedBundle([string]$CacheRoot, [string]$KeyXml, $Settings)
 }
 
 function Get-CompanyRelease($Settings, [string]$KeyXml) {
-    $release = Get-CompanyWebJson ('https://api.github.com/repos/' + $Settings.repository + '/releases/latest')
+    $discoveryFailed = $false
+    try {
+        $release = Get-CompanyWebJson ('https://api.github.com/repos/' + $Settings.repository + '/releases/latest')
+    } catch [System.Net.WebException] {
+        $discoveryFailed = $true
+    } catch [System.IO.IOException] {
+        $discoveryFailed = $true
+    } catch [System.TimeoutException] {
+        $discoveryFailed = $true
+    }
+    if ($discoveryFailed) {
+        # Anonymous API rate limits must not disable signed public updates.
+        # Authentication still comes entirely from the existing pinned RSA key.
+        $envelope = Get-CompanyWebJson ('https://github.com/' + $Settings.repository + '/releases/latest/download/company-update.json')
+        $payload = Get-CompanySignedPayload $envelope $KeyXml $Settings.repository
+        $url = 'https://github.com/' + $payload.repository + '/releases/download/' + $payload.tag + '/' + $payload.asset
+        return [pscustomobject]@{ Payload = $payload; Envelope = $envelope; Url = $url }
+    }
     if ($release -isnot [pscustomobject] -or $release.tag_name -isnot [string] -or $release.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $release.draft -isnot [bool] -or $release.prerelease -isnot [bool] -or $release.draft -or $release.prerelease) { throw 'Invalid stable release' }
     $metadataAssets = @($release.assets | Where-Object { $_.name -ceq 'company-update.json' })
     if ($metadataAssets.Count -ne 1) { throw 'Missing release metadata' }

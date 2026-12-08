@@ -1,5 +1,5 @@
 START CHATGPT COMPANY
-Version 1.1.0 | Windows x64 | December 7, 2026
+Version 1.1.1 | Windows x64 | December 8, 2026
 
 GET STARTED
 1. Download the ZIP from:
@@ -17,8 +17,10 @@ GET STARTED
    the company configuration, credential setup, updates and turn compaction.
 
 AUTOMATIC UPDATES
-The launcher checks the public GitHub Releases feed at startup, at most once
+The launcher checks public GitHub Releases at startup, at most once
 every six hours. CHECK-FOR-UPDATES.cmd checks immediately and starts the app.
+If GitHub API discovery is unavailable or rate limited, the launcher retrieves
+the public signed update manifest directly and verifies the same company key.
 New packages must have a valid signature from the pinned company release key
 and match the signed SHA-256 checksum. No GitHub token is in this package or
 required by the updater. A failed update leaves the existing version usable.
