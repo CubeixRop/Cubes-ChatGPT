@@ -1,22 +1,12 @@
-# Cube's ChatGPT
+# Cube-GPT
 
 A clean company build for Windows with signed automatic updates and context compaction after every 90 completed turns per chat.
 
-[Download the latest release](https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest) · [Three-picture tutorial](#picture-tutorial)
+[Download the latest release](https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest)
 
 1. Download the full file ending in `win-x64.zip` under Assets.
 2. Extract everything, open `ChatGPT-Company`, then double-click `START-CHATGPT.cmd`.
 3. Enter your own company API key and start a New chat.
-
-## Picture tutorial
-
-![1. Download and extract](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.1.3/Cubes-ChatGPT-Guide-1.png)
-
-![2. Launch and enter your key](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.1.3/Cubes-ChatGPT-Guide-2.png)
-
-![3. Chat and automatic updates](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.1.3/Cubes-ChatGPT-Guide-3.png)
-
-[Download all three pictures](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.1.3/Cubes-ChatGPT-Picture-Guide.zip)
 
 The launcher automatically checks for updates on first use, then on launches after six hours. It downloads, verifies and selects signed releases. If the app is already running, close it and launch again to activate an update. There is no background polling while it remains open. `CHECK-FOR-UPDATES.cmd` is an optional immediate check.
 
