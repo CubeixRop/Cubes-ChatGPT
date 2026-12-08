@@ -64,7 +64,7 @@ class ChunkTests(unittest.TestCase):
         self.public = self.root / 'public.xml'
         self.zip.write_bytes(b'ABCDEFGHIJ')
         self.public.write_text('<RSAKeyValue><Modulus>' + base64.b64encode(TEST_N.to_bytes(256, 'big')).decode() + '</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>')
-        self.payload = dict(schema=1, version='1.2.0', repository=module.REPOSITORY, tag='v1.2.0', asset='ChatGPT-Company-1.2.0-win-x64.zip', sha256=hashlib.sha256(self.zip.read_bytes()).hexdigest(), bytes=10, rootFolder='ChatGPT-Company', minUpdaterVersion=1)
+        self.payload = dict(schema=1, version='1.2.0', repository=module.TRUST_REPOSITORY, tag='v1.2.0', asset='ChatGPT-Company-1.2.0-win-x64.zip', sha256=hashlib.sha256(self.zip.read_bytes()).hexdigest(), bytes=10, rootFolder='ChatGPT-Company', minUpdaterVersion=1)
         self.sign()
         self.chunk_patch = patch.object(module, 'CHUNK_BYTES', 4)
         self.chunk_patch.start()

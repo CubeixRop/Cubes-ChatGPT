@@ -22,7 +22,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
-REPOSITORY = "CubeixRop/chatgpt-company-releases"
+REPOSITORY = "CubeixRop/chatgpt-company-releases"  # Installed signed trust identity.
+PUBLISH_REPOSITORY = "CubeixRop/Cubes-ChatGPT"  # Current GitHub location.
 BASELINE_VERSION = "1.1.0"
 BASELINE_BYTES = 1156323967
 BASELINE_SHA256 = "6d3123b675a47a201badaab3722ae0e5ac44bf8f8089246f8e23be4873edcf7f"
@@ -342,7 +343,7 @@ class SafeGitHubRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def github_json(url, token):
-    require(url.startswith("https://api.github.com/repos/" + REPOSITORY + "/"), "Unexpected GitHub API URL")
+    require(url.startswith("https://api.github.com/repos/" + PUBLISH_REPOSITORY + "/"), "Unexpected GitHub API URL")
     request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json", "User-Agent": "Company-Raw-Zip-Assembler/1", "X-GitHub-Api-Version": "2022-11-28"})
     opener = urllib.request.build_opener(SafeGitHubRedirect)
@@ -356,7 +357,7 @@ def download(url, destination, maximum, token=None, exact=None):
     validate_download_url(url)
     headers = {"User-Agent": "Company-Raw-Zip-Assembler/1"}
     if token:
-        require(url.startswith("https://api.github.com/repos/" + REPOSITORY + "/releases/assets/"), "Credentials may only go to the pinned asset API")
+        require(url.startswith("https://api.github.com/repos/" + PUBLISH_REPOSITORY + "/releases/assets/"), "Credentials may only go to the pinned asset API")
         headers.update({"Authorization": "Bearer " + token, "Accept": "application/octet-stream", "X-GitHub-Api-Version": "2022-11-28"})
     request = urllib.request.Request(url, headers=headers)
     opener = urllib.request.build_opener(SafeGitHubRedirect)
@@ -378,11 +379,11 @@ def get_draft(version, token, release_id):
     require(version_tuple(version) > version_tuple(BASELINE_VERSION), "Target version must be newer than baseline")
     require(type(release_id) is int and release_id > 0, "A positive numeric draft release ID is required")
     # Drafts can be untagged internally; tags/<tag> may return 404 for a valid draft.
-    release = github_json(f"https://api.github.com/repos/{REPOSITORY}/releases/{release_id}", token)
+    release = github_json(f"https://api.github.com/repos/{PUBLISH_REPOSITORY}/releases/{release_id}", token)
     require(release.get("id") == release_id, "Draft release ID mismatch")
     require(release.get("draft") is True and release.get("tag_name") == "v" + version and release.get("prerelease") is False,
             "Target must be an existing ordinary draft release with the exact version tag")
-    require(release.get("html_url", "").startswith("https://github.com/" + REPOSITORY + "/releases/"), "Unexpected release repository")
+    require(release.get("html_url", "").startswith("https://github.com/" + PUBLISH_REPOSITORY + "/releases/"), "Unexpected release repository")
     require(not any(a.get("name") == f"ChatGPT-Company-{version}-win-x64.zip" for a in release.get("assets", [])),
             "Target ZIP asset already exists; it will never be overwritten")
     return release
@@ -392,7 +393,7 @@ def upload_target(path, version, release_id, payload, token):
     """Stream to the exact release ID. Credentials stay in memory, never argv/logs."""
     require(Path(path).name == payload["asset"], "Unexpected target upload filename")
     connection = http.client.HTTPSConnection("uploads.github.com", timeout=120)
-    route = f"/repos/{REPOSITORY}/releases/{release_id}/assets?name=" + urllib.parse.quote(payload["asset"], safe="")
+    route = f"/repos/{PUBLISH_REPOSITORY}/releases/{release_id}/assets?name=" + urllib.parse.quote(payload["asset"], safe="")
     try:
         connection.putrequest("POST", route)
         connection.putheader("Authorization", "Bearer " + token)
@@ -432,11 +433,11 @@ def cloud(version, release_id, output_dir):
         require(len(matching) == 1 and 0 < matching[0].get("size", 0) <= maximum, "Draft asset missing, duplicate or too large: " + name)
         asset = matching[0]
         require(isinstance(asset.get("id"), int), "Invalid GitHub asset identifier")
-        download(f"https://api.github.com/repos/{REPOSITORY}/releases/assets/{asset['id']}", output_dir / name,
+        download(f"https://api.github.com/repos/{PUBLISH_REPOSITORY}/releases/assets/{asset['id']}", output_dir / name,
                  maximum, token=token, exact=asset["size"])
     payload = verify_signed_manifest(output_dir / "company-update.json", version)
     baseline = output_dir / "baseline.zip"
-    baseline_url = f"https://github.com/{REPOSITORY}/releases/download/v{BASELINE_VERSION}/ChatGPT-Company-{BASELINE_VERSION}-win-x64.zip"
+    baseline_url = f"https://github.com/{PUBLISH_REPOSITORY}/releases/download/v{BASELINE_VERSION}/ChatGPT-Company-{BASELINE_VERSION}-win-x64.zip"
     print("Downloading the pinned public baseline on the GitHub runner.")
     download(baseline_url, baseline, BASELINE_BYTES, exact=BASELINE_BYTES)
     target = output_dir / payload["asset"]
@@ -445,7 +446,7 @@ def cloud(version, release_id, output_dir):
     require(latest["id"] == release["id"], "Draft release changed during assembly")
     print("Uploading the verified ZIP to the existing draft; this command cannot publish releases.")
     uploaded = upload_target(target, version, release_id, payload, token)
-    latest = github_json(f"https://api.github.com/repos/{REPOSITORY}/releases/{release_id}", token)
+    latest = github_json(f"https://api.github.com/repos/{PUBLISH_REPOSITORY}/releases/{release_id}", token)
     require(latest.get("draft") is True, "Release was externally published during upload; workflow never publishes")
     target_assets = [a for a in latest.get("assets", []) if a.get("name") == payload["asset"]]
     require(len(target_assets) == 1 and target_assets[0].get("id") == uploaded.get("id")

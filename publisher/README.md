@@ -1,6 +1,6 @@
 # Company release publisher
 
-Windows PowerShell 5.1 tools for publishing signed updates to `CubeixRop/chatgpt-company-releases`. Keep this folder on the publisher's computer; do not put the private signing key or a GitHub token in the application ZIP.
+Windows PowerShell 5.1 tools for publishing signed updates to `CubeixRop/Cubes-ChatGPT` and the compatibility feed used by older installations. Keep this folder on the publisher's computer; do not put the private signing key or a GitHub token in the application ZIP.
 
 ## Signing key
 
@@ -22,20 +22,28 @@ The script only creates a private key if it is missing. It never replaces an exi
 4. Prepare and verify the signed update metadata without contacting GitHub:
 
 ```powershell
-.\Publish-CompanyRelease.ps1 -Repository 'CubeixRop/chatgpt-company-releases' -Version '1.2.0' -ZipPath 'C:\Build\company.zip' -PrepareOnly
+.\Publish-CompanyRelease.ps1 -Repository 'CubeixRop/Cubes-ChatGPT' -Version '1.2.0' -ZipPath 'C:\Build\company.zip' -PrepareOnly
 ```
 
-Prepared files are saved in `prepared\1.2.0` next to these scripts. `company-update.json` wraps the UTF-8 payload and its RSA SHA-256 PKCS#1 signature as Base64; `release-metadata.json` describes the release. `-OutputDirectory` selects another output folder. Reusing that folder requires `-ReplacePreparedFiles`.
+Prepared files are saved in `prepared\canonical\1.2.0` (or `prepared\legacy\1.2.0` for the compatibility destination) next to these scripts. `company-update.json` wraps the UTF-8 payload and its RSA SHA-256 PKCS#1 signature as Base64; `release-metadata.json` describes the release. `-OutputDirectory` selects another output folder. Reusing that folder requires `-ReplacePreparedFiles`.
 
-Upload a draft for review (the default):
+Upload matching drafts to both the canonical and compatibility repositories (the default):
 
 ```powershell
-.\Publish-CompanyRelease.ps1 -Repository 'CubeixRop/chatgpt-company-releases' -Version '1.2.0' -ZipPath 'C:\Build\company.zip' -ReplacePreparedFiles
+.\Publish-CompanyRelease.ps1 -Repository 'CubeixRop/Cubes-ChatGPT' -Version '1.2.0' -ZipPath 'C:\Build\company.zip' -ReplacePreparedFiles
 ```
 
-Use `-Publish` to publish after both assets upload successfully. Otherwise review and publish the draft through GitHub. To retry a partially uploaded draft, pass `-ReplaceExistingDraftAssets`; it replaces only that draft's expected ZIP and manifest assets. Published versions are immutable to this tool: use a new version. Keep versions increasing so existing installations offer the new update.
+Use `-Publish` to publish both feeds only after the ZIP and signed manifest have uploaded with matching GitHub SHA-256 digests at both destinations. Otherwise review both drafts through GitHub and publish the canonical release first, then the compatibility release. The publisher preflights both destinations before changing either. Publication across two GitHub repositories cannot be atomic: if a final publication request fails after the first feed commits, inspect both releases and finish only the remaining draft using the explicit legacy repository option. Do not replace an already published version. To retry a partially uploaded draft, pass `-ReplaceExistingDraftAssets`; it replaces only that draft's expected ZIP and manifest assets. Published versions are immutable to this tool: use a new version. Keep versions increasing so existing installations offer the new update.
 
-The GitHub asset name is always `ChatGPT-Company-<version>-win-x64.zip`, regardless of the local ZIP filename. Large ZIPs upload as a file stream; the tool does not load the archive into memory. Before signing or making any GitHub request, the tool verifies the package manifest's exact file inventory, byte lengths, SHA-256 hashes, required application files, and version when present. The ZIP must pin the requested repository and version, and its public key must match the private signing key. `PACKAGE-MANIFEST.json` inventories the files inside the ZIP; the separately signed `company-update.json` authenticates the complete ZIP. Rebuild both after any payload change.
+The GitHub asset name is always `ChatGPT-Company-<version>-win-x64.zip`, regardless of the local ZIP filename. Large ZIPs upload as a file stream; the tool does not load the archive into memory. Before signing or making any GitHub request, the tool verifies the package manifest's exact file inventory, byte lengths, SHA-256 hashes, required application files, and version when present. The ZIP must pin the legacy signed identity `CubeixRop/chatgpt-company-releases` and the requested version, and its public key must match the private signing key. `PACKAGE-MANIFEST.json` inventories the files inside the ZIP; the separately signed `company-update.json` authenticates the complete ZIP. Rebuild both after any payload change.
+
+## Repository rename and older installations
+
+Share the canonical repository: https://github.com/CubeixRop/Cubes-ChatGPT. Keep `update-settings.json.repository` and the signed payload's `repository` equal to `CubeixRop/chatgpt-company-releases`. This is the installed trust identity; changing it would cause old launchers to reject the update. The 1.1.3+ updater uses the canonical GitHub location while retaining that identity and the existing user-data location.
+
+Publish the same final ZIP and exact `company-update.json` to both repositories. The compatibility feed at `CubeixRop/chatgpt-company-releases` must retain the old asset URLs so 1.1.0–1.1.2 clients can install the bridge. The direct publisher defaults to both destinations when `-Repository` is omitted or is `CubeixRop/Cubes-ChatGPT`. Explicit `-Repository 'CubeixRop/chatgpt-company-releases'` targets only the legacy feed, uses `prepared\legacy\<version>`, and produces byte-identical signed metadata for the same ZIP/version/key. Verify both public feeds before announcing a release.
+
+The chunk and raw-reuse cloud helpers upload to the canonical repository only. After canonical publication, use the compatibility repository's `.github/workflows/mirror-release.yml` with `version`, the existing legacy draft's `release_id`, signed `sha256`, and signed `bytes`. First upload the same `company-update.json` to that legacy draft. The mirror workflow downloads the canonical public ZIP anonymously, validates the signed size and checksum supplied by the publisher, and uploads it to the legacy draft using that repository's built-in Actions token. It never publishes; verify both assets and publish the legacy draft separately. It needs no saved publisher token, cross-repository secret or signing private key. The raw-reuse baseline remains the pinned canonical 1.1.0 asset; the compatibility repository need not contain old baselines. Keep publisher tokens and signing private keys out of both feeds and every client ZIP.
 
 ## Large ZIP upload fallback
 
@@ -46,7 +54,7 @@ If a direct upload times out, use `Upload-CompanyReleaseChunks.py` with Python 3
 3. Run the helper, substituting that draft's numeric ID:
 
 ```powershell
-python .\Upload-CompanyReleaseChunks.py --zip 'C:\Build\company.zip' --manifest '.\prepared\1.2.0\company-update.json' --public-key 'C:\Build\ChatGPT-Company\release-public-key.xml' --release-id 123456789
+python .\Upload-CompanyReleaseChunks.py --zip 'C:\Build\company.zip' --manifest '.\prepared\canonical\1.2.0\company-update.json' --public-key 'C:\Build\ChatGPT-Company\release-public-key.xml' --release-id 123456789
 ```
 
 Use the same trusted `release-public-key.xml` as your installed distribution. The helper reads `GH_TOKEN` from the current process or asks for a hidden token; it accepts no token argument and writes no token file. Interrupted uploads resume by running the same command. Existing uploaded parts and signed metadata must match exact size and GitHub SHA-256 digest; mismatches are preserved and rejected. Only incomplete `starter` assets with the expected names can be removed for retry. Do not run the direct publisher or another chunk uploader against this draft at the same time.
@@ -57,7 +65,7 @@ Use the same trusted `release-public-key.xml` as your installed distribution. Th
 
 ## GitHub token
 
-Provide a fine-grained token limited to the release repository with **Contents: read and write**. The script reads `GH_TOKEN` from the current process or asks for a hidden token at run time. It has no token command-line argument and writes no token file or log. Do not paste the token into commands, screenshots, issue reports, the ZIP, or GitHub release assets. `PrepareOnly` never requests a token or contacts GitHub.
+For the default direct publisher, provide a fine-grained token limited to the canonical and compatibility repositories with **Contents: read and write** on both. The canonical-only chunk helper can use a token restricted to the canonical repository. Dispatching either assembly or compatibility mirror workflows additionally needs **Actions: read and write** in its target repository. The script reads `GH_TOKEN` from the current process or asks for a hidden token at run time. It has no token command-line argument and writes no token file or log. Do not paste the token into commands, screenshots, issue reports, the ZIP, or GitHub release assets. `PrepareOnly` never requests a token or contacts GitHub.
 
 The token and decrypted signing key necessarily exist in publisher-process memory while used. Windows DPAPI protects the saved private key, not a compromised Windows account. Public release ZIPs and manifests can be downloaded by anyone; include no company secrets. The signing key proves publisher origin; it does not encrypt a release.
 

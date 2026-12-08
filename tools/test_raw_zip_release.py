@@ -246,21 +246,36 @@ class RawZipTests(unittest.TestCase):
                 publisher.validate_download_url(url)
 
     def test_redirect_strips_authorization(self):
-        request = publisher.urllib.request.Request("https://api.github.com/repos/" + publisher.REPOSITORY + "/releases/assets/1",
+        request = publisher.urllib.request.Request("https://api.github.com/repos/" + publisher.PUBLISH_REPOSITORY + "/releases/assets/1",
                                                    headers={"Authorization": "Bearer test-only"})
         redirected = publisher.SafeGitHubRedirect().redirect_request(request, None, 302, "Found", {}, "https://release-assets.githubusercontent.com/test")
         self.assertIsNone(redirected.get_header("Authorization"))
 
     def test_draft_lookup_uses_release_id_and_rejects_published(self):
         fixture = {"id": 123, "draft": True, "tag_name": "v1.1.1", "prerelease": False,
-                   "html_url": "https://github.com/" + publisher.REPOSITORY + "/releases/tag/untagged-test", "assets": []}
+                   "html_url": "https://github.com/" + publisher.PUBLISH_REPOSITORY + "/releases/tag/untagged-test", "assets": []}
         with mock.patch.object(publisher, "github_json", return_value=fixture) as api:
             self.assertEqual(publisher.get_draft("1.1.1", "test-only", 123)["id"], 123)
-            self.assertEqual(api.call_args.args[0], "https://api.github.com/repos/" + publisher.REPOSITORY + "/releases/123")
+            self.assertEqual(api.call_args.args[0], "https://api.github.com/repos/" + publisher.PUBLISH_REPOSITORY + "/releases/123")
         fixture["draft"] = False
         with mock.patch.object(publisher, "github_json", return_value=fixture):
             with self.assertRaisesRegex(ValueError, "existing ordinary draft"):
                 publisher.get_draft("1.1.1", "test-only", 123)
+
+    def test_repository_rename_preserves_signed_identity_and_pins_api_destination(self):
+        self.prepare()
+        payload = publisher.verify_signed_manifest(self.manifest, "1.1.1", public_xml=PUBLIC_XML)
+        self.assertEqual(payload["repository"], "CubeixRop/chatgpt-company-releases")
+        self.assertEqual(publisher.PUBLISH_REPOSITORY, "CubeixRop/Cubes-ChatGPT")
+        payload["repository"] = publisher.PUBLISH_REPOSITORY
+        sign_payload(payload, self.manifest)
+        with self.assertRaisesRegex(ValueError, "version/repository/tag"):
+            publisher.verify_signed_manifest(self.manifest, "1.1.1", public_xml=PUBLIC_XML)
+        with mock.patch.object(publisher.urllib.request, "build_opener") as opener:
+            for repository in (publisher.REPOSITORY, "attacker/Cubes-ChatGPT"):
+                with self.assertRaisesRegex(ValueError, "Unexpected GitHub API URL"):
+                    publisher.github_json("https://api.github.com/repos/" + repository + "/releases/123", "test-only")
+            opener.assert_not_called()
 
     def test_upload_stream_and_server_digest_validation(self):
         recipe = self.prepare()

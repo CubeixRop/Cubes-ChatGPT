@@ -21,6 +21,37 @@ function Assert-CompanyRepository {
     if ($Value -cnotmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]+$' -or $Value.Split('/')[1] -in @('.', '..')) {
         throw 'Repository must be an owner/repo GitHub repository name.'
     }
+    if ($Value -cnotin @('CubeixRop/Cubes-ChatGPT', 'CubeixRop/chatgpt-company-releases')) {
+        throw 'Repository does not match the canonical company repository or its legacy update feed.'
+    }
+}
+
+function Get-CompanyTrustRepository {
+    param([Parameter(Mandatory = $true)][string]$Repository)
+    Assert-CompanyRepository $Repository
+    # This signed identifier is an installed-client compatibility contract, not
+    # the current GitHub download location. Do not change it after a rename.
+    return 'CubeixRop/chatgpt-company-releases'
+}
+
+function Get-CompanyPublishRepositories {
+    param([Parameter(Mandatory = $true)][string]$Repository)
+    Assert-CompanyRepository $Repository
+    if ($Repository -ceq 'CubeixRop/Cubes-ChatGPT') {
+        return @('CubeixRop/Cubes-ChatGPT', 'CubeixRop/chatgpt-company-releases')
+    }
+    return @($Repository)
+}
+
+function Assert-CompanyUploadedAsset {
+    param($Asset, [string]$Name, [long]$Bytes, [string]$Sha256)
+    if ($null -eq $Asset) { throw 'GitHub did not return uploaded asset metadata.' }
+    foreach ($field in @('name','state','size','digest')) {
+        if ($null -eq $Asset.PSObject.Properties[$field]) { throw 'GitHub uploaded asset metadata is incomplete.' }
+    }
+    if ($Asset.name -cne $Name -or $Asset.state -cne 'uploaded' -or -not (Test-CompanyManifestInteger $Asset.size) -or $Asset.size -ne $Bytes -or $Asset.digest -cne ('sha256:' + $Sha256)) {
+        throw 'GitHub uploaded asset state, size or SHA256 does not match the prepared file. Release remains a draft.'
+    }
 }
 
 function New-CompanyRsa {
@@ -261,7 +292,8 @@ function Assert-CompanyZipSettings {
         foreach ($property in @('schema', 'repository', 'version')) {
             if ($null -eq $settings.PSObject.Properties[$property]) { throw ('ZIP updater settings are missing ' + $property + '.') }
         }
-        if ($settings.schema -ne 1 -or $settings.repository -ine $Repository -or $settings.version -cne $Version) {
+        $trustRepository = Get-CompanyTrustRepository $Repository
+        if ($settings.schema -ne 1 -or $settings.repository -cne $trustRepository -or $settings.version -cne $Version) {
             throw 'ZIP updater schema, pinned repository, or bundled version does not match this release.'
         }
         $publicKey = New-CompanyRsa

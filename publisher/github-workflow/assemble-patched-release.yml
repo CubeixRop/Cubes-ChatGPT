@@ -1,0 +1,43 @@
+name: Assemble signed company release ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing draft release version (x.y.z; no v prefix)
+        required: true
+        type: string
+      release_id:
+        description: Numeric ID of the existing draft release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: company-release-assembly-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    if: github.repository == 'CubeixRop/Cubes-ChatGPT' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out publisher tools
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Reconstruct exact signed ZIP and upload to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPANY_RELEASE_VERSION: ${{ inputs.version }}
+          COMPANY_RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          python3 tools/raw_zip_release.py cloud \
+            --version "$COMPANY_RELEASE_VERSION" \
+            --release-id "$COMPANY_RELEASE_ID" \
+            --output-dir "$RUNNER_TEMP/company-release-assembly"
+      - name: Publisher review remains required
+        run: echo 'Assembly uploads the ZIP to an existing draft. This workflow never publishes a release.'

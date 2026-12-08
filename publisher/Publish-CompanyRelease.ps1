@@ -1,7 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$Repository,
+    [string]$Repository = 'CubeixRop/Cubes-ChatGPT',
     [Parameter(Mandatory = $true)][string]$Version,
     [Parameter(Mandatory = $true)][string]$ZipPath,
     [string]$SigningKeyPath,
@@ -16,9 +16,14 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Publisher.Common.ps1')
 Assert-CompanyVersion -Value $Version
 Assert-CompanyRepository -Value $Repository
+$trustRepository = Get-CompanyTrustRepository $Repository
+$publishRepositories = @(Get-CompanyPublishRepositories $Repository)
 if ($Draft -and $Publish) { throw 'Use -Draft or -Publish, not both. Draft is the default.' }
 if ([string]::IsNullOrWhiteSpace($SigningKeyPath)) { $SigningKeyPath = Get-DefaultSigningKeyPath }
-if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = Join-Path $PSScriptRoot ('prepared\' + $Version) }
+if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $prepareScope = if ($Repository -ceq 'CubeixRop/Cubes-ChatGPT') { 'canonical' } else { 'legacy' }
+    $OutputDirectory = Join-Path $PSScriptRoot ('prepared\' + $prepareScope + '\' + $Version)
+}
 $ZipPath = (Resolve-Path -LiteralPath $ZipPath -ErrorAction Stop).ProviderPath
 if (-not [System.IO.File]::Exists($ZipPath)) { throw 'ZipPath must point to an existing ZIP file.' }
 if ([System.IO.Path]::GetExtension($ZipPath) -ine '.zip') { throw 'ZipPath must have a .zip extension.' }
@@ -40,7 +45,7 @@ try {
     $payload = [ordered]@{
         schema = 1
         version = $Version
-        repository = $Repository
+        repository = $trustRepository
         tag = $tag
         asset = $assetName
         sha256 = $hash
@@ -60,11 +65,12 @@ try {
     $releaseBody = 'Windows x64 company edition with a configured provider, verified startup updates and context compaction every 90 completed turns per chat. No chat history, personal sessions or API credentials are included. Extract the entire ZIP and run START-CHATGPT.cmd. Close the app before changing versions.'
     $metadata = [ordered]@{
         tag_name = $tag
-        name = 'ChatGPT Company ' + $Version
+        name = "Cube's ChatGPT " + $Version
         body = $releaseBody
         draft = (-not $Publish)
         prerelease = $false
         repository = $Repository
+        publishRepositories = $publishRepositories
         assets = @($assetName, 'company-update.json')
         sha256 = $hash
         bytes = [long]$zipBytes
@@ -131,30 +137,50 @@ try {
     $client.DefaultRequestHeaders.UserAgent.ParseAdd('ChatGPT-Company-Publisher/1')
     $client.DefaultRequestHeaders.Accept.ParseAdd('application/vnd.github+json')
     $client.DefaultRequestHeaders.Add('X-GitHub-Api-Version', '2022-11-28')
-    $apiBase = 'https://api.github.com/repos/' + $Repository
-    $release = Get-CompanyReusableDraft -ApiBase $apiBase -Tag $tag -ReplaceExistingDraftAssets:$ReplaceExistingDraftAssets
-    if ($null -ne $release) {
-        foreach ($asset in @($release.assets)) {
-            if ($asset.name -in @($assetName, 'company-update.json')) {
-                Invoke-CompanyGitHub -Method DELETE -Url ($apiBase + '/releases/assets/' + $asset.id) | Out-Null
+    $targets = @()
+    # Resolve every destination before the first mutation. A published or
+    # ambiguous destination must not leave a newly created draft elsewhere.
+    foreach ($targetRepository in $publishRepositories) {
+        $apiBase = 'https://api.github.com/repos/' + $targetRepository
+        $release = Get-CompanyReusableDraft -ApiBase $apiBase -Tag $tag -ReplaceExistingDraftAssets:$ReplaceExistingDraftAssets
+        $targets += [pscustomobject]@{ Repository=$targetRepository; ApiBase=$apiBase; Release=$release }
+    }
+    $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifestBytes = (Get-Item -LiteralPath $manifestPath).Length
+    foreach ($target in $targets) {
+        $apiBase = $target.ApiBase
+        $release = $target.Release
+        if ($null -ne $release) {
+            foreach ($asset in @($release.assets)) {
+                if ($asset.name -in @($assetName, 'company-update.json')) {
+                    Invoke-CompanyGitHub -Method DELETE -Url ($apiBase + '/releases/assets/' + $asset.id) | Out-Null
+                }
+            }
+        } else {
+            $release = Invoke-CompanyGitHub -Method POST -Url ($apiBase + '/releases') -Body @{
+                tag_name = $tag; name = $metadata.name; body = $releaseBody; draft = $true; prerelease = $false
             }
         }
-    } else {
-        $release = Invoke-CompanyGitHub -Method POST -Url ($apiBase + '/releases') -Body @{
-            tag_name = $tag; name = $metadata.name; body = $releaseBody; draft = $true; prerelease = $false
+        $target.Release = $release
+        $uploadBase = ($release.upload_url -split '\{')[0]
+        $uploadUri = [uri]$uploadBase
+        if ($uploadUri.Scheme -cne 'https' -or $uploadUri.Host -cne 'uploads.github.com' -or $uploadUri.Port -ne 443 -or $uploadUri.AbsolutePath -cne ('/repos/' + $target.Repository + '/releases/' + $release.id + '/assets') -or -not [string]::IsNullOrEmpty($uploadUri.UserInfo) -or $uploadUri.Query -or $uploadUri.Fragment) {
+            throw 'GitHub returned an unexpected asset upload endpoint.'
         }
+        Write-Host ('Streaming ZIP upload to ' + $target.Repository + ' (' + $zipBytes + ' bytes).')
+        $uploaded = Invoke-CompanyGitHub -Method POST -Url ($uploadBase + '?name=' + [uri]::EscapeDataString($assetName)) -UploadPath $ZipPath -ContentType 'application/zip'
+        Assert-CompanyUploadedAsset $uploaded $assetName $zipBytes $hash
+        $uploaded = Invoke-CompanyGitHub -Method POST -Url ($uploadBase + '?name=company-update.json') -UploadPath $manifestPath -ContentType 'application/json'
+        Assert-CompanyUploadedAsset $uploaded 'company-update.json' $manifestBytes $manifestHash
     }
-    $uploadBase = ($release.upload_url -split '\{')[0]
-    $uploadUri = [uri]$uploadBase
-    if ($uploadUri.Scheme -cne 'https' -or $uploadUri.Host -ine 'uploads.github.com' -or -not [string]::IsNullOrEmpty($uploadUri.UserInfo)) {
-        throw 'GitHub returned an unexpected asset upload endpoint.'
+    # No feed is published until all required destinations have both exact
+    # assets. Publication across two repositories cannot be atomic; if a later
+    # PATCH fails, inspect the feeds and finish only the still-draft destination.
+    foreach ($target in $targets) {
+        $release = Set-CompanyReleaseState -ApiBase $target.ApiBase -ReleaseId $target.Release.id -Tag $tag -Name $metadata.name -ReleaseBody $releaseBody -Publish:$Publish
+        [pscustomobject]@{ ReleaseUrl = $release.html_url; Repository=$target.Repository; Draft = $release.draft; Version = $Version; ManifestPath = $manifestPath }
     }
-    Write-Host ('Streaming ZIP upload (' + $zipBytes + ' bytes).')
-    Invoke-CompanyGitHub -Method POST -Url ($uploadBase + '?name=' + [uri]::EscapeDataString($assetName)) -UploadPath $ZipPath -ContentType 'application/zip' | Out-Null
-    Invoke-CompanyGitHub -Method POST -Url ($uploadBase + '?name=company-update.json') -UploadPath $manifestPath -ContentType 'application/json' | Out-Null
-    $release = Set-CompanyReleaseState -ApiBase $apiBase -ReleaseId $release.id -Tag $tag -Name $metadata.name -ReleaseBody $releaseBody -Publish:$Publish
-    if ($Publish) { Write-Host 'Release published after both assets uploaded.' } else { Write-Host 'Draft release uploaded. Review it in GitHub before publishing.' }
-    [pscustomobject]@{ ReleaseUrl = $release.html_url; Draft = $release.draft; Version = $Version; ManifestPath = $manifestPath }
+    if ($Publish) { Write-Host 'Required release feeds published after all assets verified.' } else { Write-Host 'Required draft feeds uploaded. Review them in GitHub before publishing.' }
 } finally {
     if ($null -ne $client) { $client.Dispose() }
     $token = $null

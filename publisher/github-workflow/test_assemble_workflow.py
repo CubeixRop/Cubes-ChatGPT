@@ -72,7 +72,7 @@ class FakeTransport:
             value = self.pages.get(page, []) if self.pages is not None else self.assets
         else:
             value = {'id': 472773421, 'draft': not self.published, 'tag_name': 'v1.1.0',
-                     'upload_url': 'https://uploads.github.com/repos/CubeixRop/chatgpt-company-releases/releases/472773421/assets{?name,label}'}
+                     'upload_url': 'https://uploads.github.com/repos/CubeixRop/Cubes-ChatGPT/releases/472773421/assets{?name,label}'}
         destination.write_text(json.dumps(value), encoding='utf-8')
         return 200, {}
 

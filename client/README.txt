@@ -1,9 +1,9 @@
-START CHATGPT COMPANY
-Version 1.1.2 | Windows x64 | December 8, 2026
+CUBE'S CHATGPT
+Version 1.1.3 | Windows x64 | December 8, 2026
 
 GET STARTED
 1. Download the ZIP from:
-   https://github.com/CubeixRop/chatgpt-company-releases/releases/latest
+   https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest
 2. In the ZIP's Properties, select Unblock if Windows offers it, then Apply.
    Extract the ENTIRE ZIP to a short local path such as C:\CompanyChat.
    Follow your IT team's policy if Windows prevents running company scripts.
@@ -19,6 +19,9 @@ GET STARTED
 AUTOMATIC UPDATES
 The launcher checks public GitHub Releases at startup, at most once
 every six hours. CHECK-FOR-UPDATES.cmd checks immediately and starts the app.
+The public repository is CubeixRop/Cubes-ChatGPT. The original repository
+identifier remains in signed metadata and local update settings to preserve
+trust, cached versions and compatibility with earlier company installations.
 If GitHub API discovery is unavailable or rate limited, the launcher retrieves
 the public signed update manifest directly and verifies the same company key.
 New packages must have a valid signature from the pinned company release key
@@ -27,6 +30,11 @@ required by the updater. A failed update leaves the existing version usable.
 Close the company app fully before switching to a downloaded version.
 Updates apply at startup; they do not restart an active conversation. A full
 update is about 1.2 GB and can take several minutes before the app opens.
+Downloads have a 30-minute limit; slow connections can use the small repair ZIP
+from the release page to update an existing extracted company folder manually.
+Close the app first, copy the repair ZIP's ChatGPT-Company contents over the
+matching extracted folder, including PACKAGE-MANIFEST.json, and retain the
+existing app and primary-runtime directories. Then run START-CHATGPT.cmd.
 Keep the original extracted folder and continue using its launcher/shortcut.
 Downloads and prior versions live in the company data folder below.
 This ZIP uses its own updater; it does not use the installed app's MSIX updater.

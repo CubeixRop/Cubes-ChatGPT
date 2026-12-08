@@ -444,9 +444,13 @@ function Get-CompanyCachedBundle([string]$CacheRoot, [string]$KeyXml, $Settings)
 }
 
 function Get-CompanyRelease($Settings, [string]$KeyXml) {
+    # The original repository string remains the signed identity and cache scope
+    # so existing installations accept this migration package. Network discovery
+    # uses the renamed public repository, never a value supplied by metadata.
+    $downloadRepository = 'CubeixRop/Cubes-ChatGPT'
     $discoveryFailed = $false
     try {
-        $release = Get-CompanyWebJson ('https://api.github.com/repos/' + $Settings.repository + '/releases/latest')
+        $release = Get-CompanyWebJson ('https://api.github.com/repos/' + $downloadRepository + '/releases/latest')
     } catch [System.Net.WebException] {
         $discoveryFailed = $true
     } catch [System.IO.IOException] {
@@ -457,15 +461,15 @@ function Get-CompanyRelease($Settings, [string]$KeyXml) {
     if ($discoveryFailed) {
         # Anonymous API rate limits must not disable signed public updates.
         # Authentication still comes entirely from the existing pinned RSA key.
-        $envelope = Get-CompanyWebJson ('https://github.com/' + $Settings.repository + '/releases/latest/download/company-update.json')
+        $envelope = Get-CompanyWebJson ('https://github.com/' + $downloadRepository + '/releases/latest/download/company-update.json')
         $payload = Get-CompanySignedPayload $envelope $KeyXml $Settings.repository
-        $url = 'https://github.com/' + $payload.repository + '/releases/download/' + $payload.tag + '/' + $payload.asset
+        $url = 'https://github.com/' + $downloadRepository + '/releases/download/' + $payload.tag + '/' + $payload.asset
         return [pscustomobject]@{ Payload = $payload; Envelope = $envelope; Url = $url }
     }
     if ($release -isnot [pscustomobject] -or $release.tag_name -isnot [string] -or $release.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $release.draft -isnot [bool] -or $release.prerelease -isnot [bool] -or $release.draft -or $release.prerelease) { throw 'Invalid stable release' }
     $metadataAssets = @($release.assets | Where-Object { $_.name -ceq 'company-update.json' })
     if ($metadataAssets.Count -ne 1) { throw 'Missing release metadata' }
-    $base = 'https://github.com/' + $Settings.repository + '/releases/download/' + $release.tag_name + '/'
+    $base = 'https://github.com/' + $downloadRepository + '/releases/download/' + $release.tag_name + '/'
     $metadataUrl = $base + 'company-update.json'
     if ($metadataAssets[0].browser_download_url -cne $metadataUrl) { throw 'Metadata URL mismatch' }
     $envelope = Get-CompanyWebJson $metadataUrl

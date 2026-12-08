@@ -18,7 +18,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
-REPOSITORY = 'CubeixRop/chatgpt-company-releases'
+REPOSITORY = 'CubeixRop/Cubes-ChatGPT'
+TRUST_REPOSITORY = 'CubeixRop/chatgpt-company-releases'
 CHUNK_BYTES = 100 * 1024 * 1024
 MAX_BYTES = 2 * 1024 * 1024 * 1024
 WORKFLOW = 'assemble-company-release.yml'
@@ -84,7 +85,7 @@ class PreparedArchive:
         payload = read_json(payload_bytes)
         exact_fields(payload, ['schema', 'version', 'repository', 'tag', 'asset', 'sha256', 'bytes', 'rootFolder', 'minUpdaterVersion'])
         require(type(payload['schema']) is int and payload['schema'] == 1, 'Unsupported payload schema.')
-        require(payload['repository'] == REPOSITORY, 'Signed repository does not match this publisher.')
+        require(payload['repository'] == TRUST_REPOSITORY, 'Signed repository does not match this publisher.')
         self.version = payload['version']
         require(isinstance(self.version, str) and re.fullmatch(r'(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})', self.version), 'Invalid signed version.')
         self.name = 'ChatGPT-Company-' + self.version + '-win-x64.zip'

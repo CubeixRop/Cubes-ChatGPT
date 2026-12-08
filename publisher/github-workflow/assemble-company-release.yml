@@ -59,7 +59,7 @@ jobs:
           import tempfile
           import urllib.parse
 
-          REPOSITORY = 'CubeixRop/chatgpt-company-releases'
+          REPOSITORY = 'CubeixRop/Cubes-ChatGPT'
           CHUNK_BYTES = 100 * 1024 * 1024
           MAX_BYTES = 2 * 1024 * 1024 * 1024
           CDN_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com'}

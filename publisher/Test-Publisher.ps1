@@ -28,7 +28,7 @@ function Assert-Rejected {
 }
 
 function New-TestZip {
-    param([string]$Path, [string]$PublicXml, [string]$PinnedVersion = '1.1.0', [string]$PinnedRepository = 'ExampleCo/company-chat', [string]$RootName = 'ChatGPT-Company', [string]$ManifestMode = 'valid')
+    param([string]$Path, [string]$PublicXml, [string]$PinnedVersion = '1.1.0', [string]$PinnedRepository = 'CubeixRop/chatgpt-company-releases', [string]$RootName = 'ChatGPT-Company', [string]$ManifestMode = 'valid')
     $zip = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
         $files = [ordered]@{
@@ -191,7 +191,7 @@ try {
     $zipPath = Join-Path $testRoot 'fixture.zip'
     New-TestZip -Path $zipPath -PublicXml $publicXml
     $prepare = @{
-        Repository = 'ExampleCo/company-chat'; Version = '1.1.0'; ZipPath = $zipPath
+        Repository = 'CubeixRop/Cubes-ChatGPT'; Version = '1.1.0'; ZipPath = $zipPath
         SigningKeyPath = $keyPath; OutputDirectory = (Join-Path $testRoot 'prepared'); PrepareOnly = $true
     }
     # This path never requests a token or connects to GitHub, even when GH_TOKEN is absent.
@@ -218,6 +218,25 @@ try {
     Assert-Test -Condition (-not $verifyKey.VerifyData($payloadBytes, $oid, $badSignature)) -Message 'Changed signature must fail verification.'
     $metadata = [System.IO.File]::ReadAllText($result.MetadataPath) | ConvertFrom-Json
     Assert-Test -Condition ($metadata.draft -eq $true) -Message 'Release default must be draft.'
+    Assert-Test ($metadata.repository -ceq 'CubeixRop/Cubes-ChatGPT') 'Canonical publication targets the renamed GitHub repository.'
+    Assert-Test ($payload.repository -ceq 'CubeixRop/chatgpt-company-releases') 'Renaming preserves the installed signed trust identity.'
+    Assert-Test ((Get-CompanyTrustRepository 'CubeixRop/Cubes-ChatGPT') -ceq (Get-CompanyTrustRepository 'CubeixRop/chatgpt-company-releases')) 'Canonical and compatibility destinations share exactly one trust identity.'
+    Assert-Test ((@(Get-CompanyPublishRepositories 'CubeixRop/Cubes-ChatGPT') -join ',') -ceq 'CubeixRop/Cubes-ChatGPT,CubeixRop/chatgpt-company-releases') 'Canonical direct publication includes both required feeds in order.'
+    Assert-Test ((@(Get-CompanyPublishRepositories 'CubeixRop/chatgpt-company-releases') -join ',') -ceq 'CubeixRop/chatgpt-company-releases') 'Explicit legacy retry targets only the compatibility feed.'
+    $assetFixture = [pscustomobject]@{name='fixture.zip';state='uploaded';size=[long]123;digest=('sha256:' + ('a' * 64))}
+    Assert-CompanyUploadedAsset $assetFixture 'fixture.zip' 123 ('a' * 64)
+    Assert-Test $true 'Exact GitHub upload state, integer size and digest are accepted.'
+    foreach ($mutation in @(@{name='other.zip'},@{state='starter'},@{size=[long]124},@{size='123'},@{digest=('sha256:' + ('b' * 64))})) {
+        $changedAsset = [ordered]@{name=$assetFixture.name;state=$assetFixture.state;size=$assetFixture.size;digest=$assetFixture.digest}
+        foreach ($field in $mutation.Keys) { $changedAsset[$field] = $mutation[$field] }
+        Assert-Rejected { Assert-CompanyUploadedAsset ([pscustomobject]$changedAsset) 'fixture.zip' 123 ('a' * 64) } 'does not match' 'Incorrect upload response cannot lead to publication.'
+    }
+    $legacyPrepare = @{} + $prepare
+    $legacyPrepare.Repository = 'CubeixRop/chatgpt-company-releases'
+    $legacyPrepare.OutputDirectory = Join-Path $testRoot 'prepared-legacy'
+    $legacyResult = & (Join-Path $PSScriptRoot 'Publish-CompanyRelease.ps1') @legacyPrepare
+    Assert-Test ([IO.File]::ReadAllText($legacyResult.ManifestPath) -ceq [IO.File]::ReadAllText($result.ManifestPath)) 'Both feeds receive byte-identical signed metadata for the same ZIP.'
+    Assert-Rejected { Assert-CompanyRepository 'OtherCo/Cubes-ChatGPT' } 'does not match' 'A similarly named foreign publishing destination fails closed.'
     Assert-Rejected -Action { & (Join-Path $PSScriptRoot 'Publish-CompanyRelease.ps1') @prepare } -Expected 'already exist' -Message 'Prepared metadata must not be silently replaced.'
     foreach ($invalid in @('v1.1.0', '1.1', '01.1.0', '1.1.0-beta', '1.1.0.0', '2147483648.1.0')) {
         Assert-Rejected -Action { Assert-CompanyVersion -Value $invalid } -Expected 'Version' -Message ('Invalid version must be rejected: ' + $invalid)
