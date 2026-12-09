@@ -1,6 +1,6 @@
 # Cube-GPT
 
-A clean Windows company app with automatic engine updates and context compaction.
+A clean Windows app with automatic engine updates and context compaction.
 
 ## Get started
 
