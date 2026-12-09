@@ -1,4 +1,4 @@
-name: Assemble signed company release ZIP
+name: Assemble signed company ZIP and Cube-GPT EXE
 
 on:
   workflow_dispatch:
@@ -39,5 +39,15 @@ jobs:
             --version "$COMPANY_RELEASE_VERSION" \
             --release-id "$COMPANY_RELEASE_ID" \
             --output-dir "$RUNNER_TEMP/company-release-assembly"
+      - name: Reconstruct exact reviewed EXE and upload to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPANY_RELEASE_VERSION: ${{ inputs.version }}
+          COMPANY_RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          python3 tools/assemble_exe.py cloud \
+            --version "$COMPANY_RELEASE_VERSION" \
+            --release-id "$COMPANY_RELEASE_ID" \
+            --output-dir "$RUNNER_TEMP/company-release-assembly"
       - name: Publisher review remains required
-        run: echo 'Assembly uploads the ZIP to an existing draft. This workflow never publishes a release.'
+        run: echo 'Assembly uploads the ZIP and EXE to an existing draft. This workflow never publishes a release.'
