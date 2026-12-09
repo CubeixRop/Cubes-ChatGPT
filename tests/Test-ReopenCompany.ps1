@@ -1,0 +1,125 @@
+param([string]$Launcher = (Join-Path $PSScriptRoot '..\client\Start-Company.ps1'))
+$ErrorActionPreference = 'Stop'
+$script:Assertions = 0
+function Assert([bool]$Condition, [string]$Message) {
+    if (-not $Condition) { throw $Message }
+    $script:Assertions++
+}
+$tokens = $null; $errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Launcher).Path, [ref]$tokens, [ref]$errors)
+Assert ($errors.Count -eq 0) 'Production launcher must parse'
+foreach ($name in @('Get-NormalizedPath', 'Get-CompanyProcessProfile', 'Test-CompanyChildProcess', 'Get-CompanyRunningMainProcess', 'Open-CompanyRunningApp', 'Assert-CompanyClosed')) {
+    $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
+    Assert ($null -ne $function) ('Production function missing: ' + $name)
+    . ([scriptblock]::Create($function.Extent.Text))
+}
+$script:Processes = @()
+$script:Forwards = @()
+function Get-Process { param($Name, $ErrorAction) if ($script:Processes.Count) { return [pscustomobject]@{ Name = 'ChatGPT' } } }
+function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return $script:Processes }
+function Start-Process {
+    param($FilePath, $ArgumentList, $WorkingDirectory)
+    $script:Forwards += [pscustomobject]@{ File = $FilePath; Arguments = $ArgumentList; Directory = $WorkingDirectory }
+}
+$profile = 'C:\Users\Test User\AppData\Local\ChatGPT-Company-Xingchi\Profile'
+$app = 'C:\CubeGPT\ChatGPT-Company\app\ChatGPT.exe'
+$oldApp = 'C:\Old CubeGPT\app\ChatGPT.exe'
+function MockProcess([string]$Exe, [string]$Arguments) { return [pscustomobject]@{ ExecutablePath = $Exe; CommandLine = ('"' + $Exe + '" ' + $Arguments) } }
+Assert ((Get-CompanyProcessProfile ('"' + $app + '" --user-data-dir="' + $profile + '"')) -ceq $profile) 'Quoted profile with spaces must parse'
+Assert ((Get-CompanyProcessProfile ('"' + $app + '" --user-data-dir "' + $profile + '"')) -ceq $profile) 'Separated quoted profile must parse'
+Assert ((Get-CompanyProcessProfile '--user-data-dir=C:\Short\Profile') -ceq 'C:\Short\Profile') 'Unquoted short profile must parse'
+Assert ($null -eq (Get-CompanyProcessProfile '--note="C:\Short\Profile"')) 'A path mentioned outside the profile flag must not match'
+
+$script:Processes = @(MockProcess $oldApp ('--user-data-dir="' + $profile + '"'))
+Assert (Open-CompanyRunningApp -ProfilePath $profile) 'A normal launch must reopen the running company app'
+Assert ($script:Forwards.Count -eq 1) 'A normal launch must forward exactly once'
+Assert ($script:Forwards[0].File -ceq $oldApp) 'Forward through the running app executable, including an older cached version'
+Assert ($script:Forwards[0].Arguments -ceq ('--user-data-dir="' + $profile + '"')) 'Forward the exact company profile'
+Assert ($script:Forwards[0].Directory -ceq 'C:\Old CubeGPT\app') 'Use the running app working directory'
+
+$script:Forwards = @()
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile -ResetApiKey $true)) 'Key reset must not reopen an active app'
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile -CheckUpdates $true)) 'Forced update must not reopen an active app'
+Assert ($script:Forwards.Count -eq 0) 'Maintenance modes must not forward'
+$blocked = $false
+try { Assert-CompanyClosed -AppPath $app -ProfilePath $profile } catch { $blocked = $_.Exception.Message -like 'Close Cube-GPT completely*' }
+Assert $blocked 'Maintenance guard must still block the running company profile from a different version'
+
+$script:Processes = @(
+    (MockProcess $app ('--user-data-dir="' + $profile + '-other"')),
+    (MockProcess $app ('--type=renderer --user-data-dir="' + $profile + '"'))
+)
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'Unrelated profiles and Electron children must not be reopened'
+Assert ($script:Forwards.Count -eq 0) 'Unrelated profiles must not receive a forwarding launch'
+Assert-CompanyClosed -AppPath $app -ProfilePath $profile
+Assert $true 'Explicit other profile on the same executable must not block company startup'
+
+$script:Processes = @((MockProcess $app '--type=gpu-process'), (MockProcess $app '--type=utility'))
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'Orphaned child processes must not be reopened'
+Assert-CompanyClosed -AppPath $app -ProfilePath $profile
+Assert $true 'Orphaned children must not trigger the main-app guard'
+
+$script:Processes = @(MockProcess $app '')
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'An unidentified profile must not be guessed'
+$blocked = $false
+try { Assert-CompanyClosed -AppPath $app -ProfilePath $profile } catch { $blocked = $true }
+Assert $blocked 'Same executable with an unreadable profile must retain the conservative guard'
+
+$script:Processes = @(MockProcess 'C:\Other\OtherApp.exe' ('--user-data-dir="' + $profile + '"'))
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'A non-ChatGPT executable must not receive a forwarding launch'
+$script:Processes = @()
+Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'Cold startup must continue normally'
+
+# Run the complete production launcher in a fresh PS5.1 process. Only process
+# discovery and Start-Process are mocked; the updater sentinel fails if the
+# normal reopening path reaches update or later setup work.
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('Cube-GPT-reopen-test-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($fixture) | Out-Null
+$fixtureLauncher = Join-Path $fixture 'Start-Company.ps1'
+Copy-Item -LiteralPath $Launcher -Destination $fixtureLauncher
+$utf8 = New-Object Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $fixture 'Company-Update.ps1'), "[IO.File]::WriteAllText((Join-Path `$env:CUBE_REOPEN_FIXTURE 'mutation.txt'), 'updater reached'); throw 'Reopening must not update'", $utf8)
+$harness = @'
+param([string]$Mode = 'Normal')
+$ErrorActionPreference = 'Stop'
+$fixture = $env:CUBE_REOPEN_FIXTURE
+$env:LOCALAPPDATA = Join-Path $fixture 'data'
+$profile = Join-Path $env:LOCALAPPDATA 'ChatGPT-Company-Xingchi\Profile'
+function Get-Process { param($Name, $ErrorAction) return [pscustomobject]@{ Name='ChatGPT' } }
+function Get-CimInstance {
+    param($ClassName, $Filter, $ErrorAction)
+    return [pscustomobject]@{ ExecutablePath='C:\Existing CubeGPT\app\ChatGPT.exe'; CommandLine=('"C:\Existing CubeGPT\app\ChatGPT.exe" --user-data-dir="' + $profile + '"') }
+}
+function Start-Process {
+    param($FilePath, $ArgumentList, $WorkingDirectory)
+    $call = [pscustomobject]@{File=$FilePath;Arguments=$ArgumentList;Directory=$WorkingDirectory}
+    $callsPath = Join-Path $fixture ('forward-' + $Mode + '.json')
+    if ([IO.File]::Exists($callsPath)) { throw 'Duplicate forward' }
+    [IO.File]::WriteAllText($callsPath, ($call | ConvertTo-Json -Compress))
+}
+$launch = @{}
+if ($Mode -eq 'ResetApiKey') { $launch.ResetApiKey = $true }
+if ($Mode -eq 'CheckUpdates') { $launch.CheckUpdates = $true }
+& (Join-Path $fixture 'Start-Company.ps1') @launch
+exit $LASTEXITCODE
+'@
+$harnessPath = Join-Path $fixture 'Run.ps1'
+[IO.File]::WriteAllText($harnessPath, $harness, $utf8)
+$oldFixture = $env:CUBE_REOPEN_FIXTURE
+try {
+    $env:CUBE_REOPEN_FIXTURE = $fixture
+    $result = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File $harnessPath 2>&1
+    Assert ($LASTEXITCODE -eq 0) ('Complete launcher must exit successfully on reopen: ' + ($result -join ' '))
+    Assert ([IO.File]::Exists((Join-Path $fixture 'forward-Normal.json'))) 'Complete launcher must forward to the existing app'
+    Assert (-not [IO.File]::Exists((Join-Path $fixture 'mutation.txt'))) 'Reopening must finish before the updater runs'
+    Assert (-not [IO.Directory]::Exists((Join-Path $fixture 'data'))) 'Reopening must not write runtime, configuration, credentials or profile directories'
+    foreach ($mode in @('ResetApiKey', 'CheckUpdates')) {
+        $result = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File $harnessPath -Mode $mode 2>&1
+        Assert ($LASTEXITCODE -eq 1) ($mode + ' must fail while the company app is open')
+        Assert (($result -join ' ') -like '*Close Cube-GPT completely*') ($mode + ' must explain that the company app must close')
+        Assert (-not [IO.File]::Exists((Join-Path $fixture ('forward-' + $mode + '.json')))) ($mode + ' must not reopen or start another app')
+        Assert (-not [IO.File]::Exists((Join-Path $fixture 'mutation.txt'))) ($mode + ' must not run the updater while open')
+        Assert (-not [IO.Directory]::Exists((Join-Path $fixture 'data'))) ($mode + ' must not mutate runtime, configuration or credentials while open')
+    }
+} finally { $env:CUBE_REOPEN_FIXTURE = $oldFixture }
+[pscustomobject]@{ result = 'passed'; assertions = $script:Assertions; fixture = $fixture; productionLauncher = (Resolve-Path -LiteralPath $Launcher).Path } | ConvertTo-Json

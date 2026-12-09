@@ -61,13 +61,55 @@ function Get-NormalizedPath([string]$Path) {
     return [IO.Path]::GetFullPath($Path).TrimEnd('\')
 }
 
+function Get-CompanyProcessProfile([string]$CommandLine) {
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $null }
+    $match = [regex]::Match($CommandLine, '(?i)(?:^|\s)--user-data-dir(?:=|\s+)(?:"([^"]+)"|([^\s"]+))(?=\s|$)')
+    if (-not $match.Success) { return $null }
+    $value = $match.Groups[1].Value
+    if (-not $value) { $value = $match.Groups[2].Value }
+    try { return Get-NormalizedPath $value }
+    catch { return $null }
+}
+
+function Test-CompanyChildProcess([string]$CommandLine) {
+    return [regex]::IsMatch([string]$CommandLine, '(?i)(?:^|\s)--type(?:=|\s|$)')
+}
+
+function Get-CompanyRunningMainProcess([string]$ProfilePath) {
+    if (-not (Get-Process -Name ChatGPT -ErrorAction SilentlyContinue)) { return $null }
+    $targetProfile = Get-NormalizedPath $ProfilePath
+    $processes = Get-CimInstance -ClassName Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop
+    foreach ($process in $processes) {
+        if (-not $process.ExecutablePath -or (Test-CompanyChildProcess $process.CommandLine)) { continue }
+        if ([IO.Path]::GetFileName([string]$process.ExecutablePath) -ine 'ChatGPT.exe') { continue }
+        $activeProfile = Get-CompanyProcessProfile $process.CommandLine
+        if ($activeProfile -and $activeProfile -ieq $targetProfile) { return $process }
+    }
+    return $null
+}
+
+function Open-CompanyRunningApp([string]$ProfilePath, [bool]$ResetApiKey = $false, [bool]$CheckUpdates = $false) {
+    # Ordinary launches should ask Electron's existing instance to show its window.
+    # Credential changes and forced updates still require a closed company app.
+    if ($ResetApiKey -or $CheckUpdates) { return $false }
+    $running = Get-CompanyRunningMainProcess $ProfilePath
+    if ($null -eq $running) { return $false }
+    Start-Process -FilePath $running.ExecutablePath -ArgumentList ('--user-data-dir="' + $ProfilePath + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName([string]$running.ExecutablePath)) | Out-Null
+    return $true
+}
+
 function Assert-CompanyClosed([string]$AppPath, [string]$ProfilePath) {
     if (-not (Get-Process -Name ChatGPT -ErrorAction SilentlyContinue)) { return }
     $processes = Get-CimInstance -ClassName Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop
     foreach ($process in $processes) {
+        if (Test-CompanyChildProcess $process.CommandLine) { continue }
         $sameApp = $process.ExecutablePath -and ((Get-NormalizedPath $process.ExecutablePath) -ieq (Get-NormalizedPath $AppPath))
-        $sameProfile = $process.CommandLine -and ($process.CommandLine.IndexOf($ProfilePath, [StringComparison]::OrdinalIgnoreCase) -ge 0)
-        if ($sameApp -or $sameProfile) {
+        $activeProfile = Get-CompanyProcessProfile $process.CommandLine
+        $sameProfile = $activeProfile -and ($activeProfile -ieq (Get-NormalizedPath $ProfilePath))
+        # A different explicit profile is a separate app instance. If the same
+        # executable's profile cannot be identified, keep the conservative guard.
+        $unknownProfile = $sameApp -and -not $activeProfile
+        if ($sameProfile -or $unknownProfile) {
             throw 'Close Cube-GPT completely, then run this shortcut again.'
         }
     }
@@ -199,6 +241,8 @@ try {
     $app = Join-Path $bundle 'app\ChatGPT.exe'
     $runtime = Join-Path $bundle 'primary-runtime'
     $Host.UI.RawUI.WindowTitle = 'Start Cube-GPT'
+
+    if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates)) { exit 0 }
 
     # A reset or update must not race a running app that still holds the old key/runtime.
     if ($ResetApiKey -or $CheckUpdates) { Assert-CompanyClosed $app $electronProfile }

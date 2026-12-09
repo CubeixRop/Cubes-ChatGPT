@@ -1,7 +1,14 @@
 CUBE-GPT
-Version 1.1.4 | Windows x64 | December 8, 2026
+Version 1.1.5 | Windows x64 | December 9, 2026
 
 GET STARTED
+For the single-file version, double-click Cube-GPT.exe, enter your provider
+API key in the masked window, and continue into the app. It prepares supporting
+files automatically. Later launches reuse the encrypted key for this Windows
+account. Reopening Cube-GPT shows the already-running company window; it does
+not change its runtime, credentials or active conversation.
+
+For an extracted ZIP installation:
 1. Download the ZIP from:
    https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest
 2. In the ZIP's Properties, select Unblock if Windows offers it, then Apply.
@@ -13,7 +20,7 @@ GET STARTED
 4. Enter your own provider API key at the hidden prompt on first launch.
    A GitHub token is NOT a chat API key. Do not enter one here.
    Close Cube-GPT, then use CHANGE-API-KEY.cmd to replace the saved key.
-   Always start with START-CHATGPT.cmd. Opening app\ChatGPT.exe directly skips
+   Always start with Cube-GPT.exe or START-CHATGPT.cmd. Opening app\ChatGPT.exe directly skips
    the Cube-GPT configuration, credential setup, updates and turn compaction.
 
 AUTOMATIC UPDATES
@@ -28,6 +35,8 @@ New packages must have a valid signature from the pinned Cube-GPT release key
 and match the signed SHA-256 checksum. No GitHub token is in this package or
 required by the updater. A failed update leaves the existing version usable.
 Close Cube-GPT fully before switching to a downloaded version.
+An ordinary launch reopens the current company window if it is already running.
+Changing the API key or forcing an update still requires closing the app first.
 Updates apply at startup; they do not restart an active conversation. A full
 update is about 1.2 GB and can take several minutes before the app opens.
 Downloads have a 30-minute limit; slow connections can use the small repair ZIP
