@@ -39,3 +39,8 @@ and request manager under that same target. The empty demo profile provides no
 claim about preservation of preexisting chat history.
 
 These documentation files stay in the repository; they are not release assets.
+
+`12-add-key-eye.png` captures the final 1.1.7 Add API key editor in a fresh
+isolated profile using Xingchi. Its eye button was clicked to show a deliberately
+fake typed value, then clicked again to mask it. The screenshot used in picture 2
+shows the masked state. Saved-key rows continue to show only their masked suffix.
