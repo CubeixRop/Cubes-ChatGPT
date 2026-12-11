@@ -623,6 +623,56 @@ namespace CubeGpt.Broker {
                 }
             } catch (BrokerError) { throw; } catch { }
         }
+        sealed class SseOwnershipObserver : IDisposable {
+            const int Maximum = 67108864;
+            readonly MemoryStream line = new MemoryStream(), data = new MemoryStream();
+            readonly KeyRecord key;
+            bool afterCr, firstLine = true, hasData;
+            public SseOwnershipObserver(KeyRecord credential) { key = credential; }
+            static BrokerError TooLarge() { return new BrokerError(502, "provider_event_too_large", "A provider stream event exceeds the local manager's 64 MiB safety limit. The accepted request was not replayed."); }
+            void Dispatch() {
+                if (hasData) ObserveObjects(data.ToArray(), key);
+                data.SetLength(0); hasData = false;
+            }
+            void CompleteLine() {
+                byte[] bytes = line.ToArray(); line.SetLength(0);
+                int offset = firstLine && bytes.Length >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 ? 3 : 0;
+                firstLine = false;
+                int length = bytes.Length - offset;
+                if (length == 0) { Dispatch(); return; }
+                // SSE field names are case-sensitive. A colon may be followed by
+                // one optional space; multiple data fields join with a newline.
+                if (length < 4 || bytes[offset] != 'd' || bytes[offset + 1] != 'a' || bytes[offset + 2] != 't' || bytes[offset + 3] != 'a') return;
+                int start = offset + 4;
+                if (length > 4) {
+                    if (bytes[start++] != ':') return;
+                    if (start < bytes.Length && bytes[start] == ' ') start++;
+                }
+                int count = bytes.Length - start;
+                if (data.Length + count + (hasData ? 1 : 0) > Maximum) throw TooLarge();
+                if (hasData) data.WriteByte(10);
+                data.Write(bytes, start, count); hasData = true;
+            }
+            public void Observe(byte[] bytes, int count) {
+                for (int i = 0; i < count; i++) {
+                    byte value = bytes[i];
+                    if (value == 10 && afterCr) { afterCr = false; continue; }
+                    afterCr = value == 13;
+                    if (value == 10 || value == 13) CompleteLine();
+                    else {
+                        if (line.Length >= Maximum) throw TooLarge();
+                        line.WriteByte(value);
+                    }
+                }
+            }
+            public void Complete() {
+                // Some runtimes accept a final event at EOF. Record its ownership
+                // before completing the downstream stream as well.
+                if (line.Length > 0) CompleteLine();
+                Dispatch();
+            }
+            public void Dispose() { line.Dispose(); data.Dispose(); }
+        }
         static void Proxy(Request client) {
             if (client.method != "GET" && client.method != "POST" && client.method != "DELETE") throw new BrokerError(405, "method_not_allowed", "Unsupported provider method.");
             string suffix = client.path.Substring(3);
@@ -741,21 +791,18 @@ namespace CubeGpt.Broker {
                                 return;
                             }
                             WriteHead(client, status, response.ContentType ?? "application/octet-stream", true, r.id);
-                            using (Stream input = response.GetResponseStream()) {
-                                byte[] chunk = new byte[16384]; int n; MemoryStream line = new MemoryStream();
+                            using (Stream input = response.GetResponseStream())
+                            using (SseOwnershipObserver observer = sse ? new SseOwnershipObserver(key) : null) {
+                                byte[] chunk = new byte[16384]; int n;
                                 while ((n = input.Read(chunk, 0, chunk.Length)) != 0) {
                                     if (r.cancelled || client.Closed) throw new IOException("Client disconnected.");
-                                    if (sse) {
-                                        for (int i = 0; i < n; i++) {
-                                            if (chunk[i] == 10) {
-                                                string text = Utf8.GetString(line.ToArray()).TrimEnd('\r'); line.SetLength(0);
-                                                if (text.StartsWith("data: ") && text.Length < 1048576) ObserveObjects(Utf8.GetBytes(text.Substring(6)), key);
-                                            } else if (line.Length < 1048576) line.WriteByte(chunk[i]);
-                                        }
-                                    }
+                                    // Observe before forwarding the chunk that completes
+                                    // an event; never expose completed unrecorded context.
+                                    if (observer != null) observer.Observe(chunk, n);
                                     WriteChunk(client.stream, chunk, n);
                                 }
-                                line.Dispose(); client.stream.Write(Utf8.GetBytes("0\r\n\r\n"), 0, 5); client.stream.Flush();
+                                if (observer != null) observer.Complete();
+                                client.stream.Write(Utf8.GetBytes("0\r\n\r\n"), 0, 5); client.stream.Flush();
                             }
                             return;
                         }

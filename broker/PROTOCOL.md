@@ -202,6 +202,14 @@ inside encrypted storage. Known state is pinned to its creating credential.
 Ownership is saved before a remote identifier is exposed in JSON or SSE. Failure
 to save it stops that response without replaying accepted execution. Non-stream
 JSON is buffered up to 64 MiB to enforce this boundary; SSE remains incremental.
+SSE ownership inspection assembles complete events from `data` fields, accepting
+the optional single space after the colon, multiple fields, LF/CRLF/CR line endings,
+and an initial UTF-8 BOM. Comments and other fields do not change the event data.
+Bytes are forwarded unchanged after inspection; a final event at EOF is also
+recorded before completing the downstream stream. Individual lines and assembled
+event data are bounded at 64 MiB. Exceeding either bound explicitly stops the
+accepted stream without a terminating chunk, rather than silently skipping its
+ownership metadata or replaying the accepted request.
 Gzip and deflate provider responses are decoded before ownership inspection.
 Unknown legacy remote state is conservatively pinned to its initial credential.
 State belonging to a deleted or replaced credential returns an actionable error.

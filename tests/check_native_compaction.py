@@ -37,7 +37,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def response_sse(seq, answer):
+def response_sse(seq, answer, sse_format='standard'):
     item_id = 'msg_native_fixture_' + str(seq)
     item = {'type': 'message', 'role': 'assistant', 'id': item_id,
             'content': [{'type': 'output_text', 'text': answer, 'annotations': []}]}
@@ -63,7 +63,12 @@ def response_sse(seq, answer):
          'status': 'completed', 'output': ([reasoning] if reasoning else []) + [item], 'usage': {'input_tokens': 2,
          'output_tokens': 2, 'total_tokens': 4}}},
     ])
-    return ''.join('event: ' + event['type'] + '\ndata: ' + json.dumps(event) + '\n\n'
+    if sse_format == 'multiline-crlf':
+        return ''.join('event: ' + event['type'] + '\r\n' +
+                       '\r\n'.join('data:' + line for line in json.dumps(event, indent=2).splitlines()) + '\r\n\r\n'
+                       for event in events).encode()
+    prefix = 'data:' if sse_format == 'no-space' else 'data: '
+    return ''.join('event: ' + event['type'] + '\n' + prefix + json.dumps(event) + '\n\n'
                    for event in events).encode()
 
 
@@ -123,7 +128,7 @@ class Fixture(BaseHTTPRequestHandler):
                 self.send_header('Content-Type', 'application/json')
             else:
                 seq = sum(item['path'] == '/v1/responses' and not item['opaqueProbe'] for item in observed)
-                data = response_sse(seq, 'Synthetic fixture response.')
+                data = response_sse(seq, 'Synthetic fixture response.', self.server.sse_format)
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
         else:
@@ -265,6 +270,8 @@ def main():
                         help='Optional candidate company-broker.exe; defaults to the bundle broker')
     parser.add_argument('--cli', type=Path,
                         help='Optional candidate company-cli.exe; defaults to the bundle CLI')
+    parser.add_argument('--sse-format', choices=['standard', 'no-space', 'multiline-crlf'], default='standard',
+                        help='Provider SSE field formatting exercised by the actual native runtime')
     parser.add_argument('--output', type=Path, required=True,
                         help='New evidence directory; retains only sanitized result JSON')
     args = parser.parse_args()
@@ -291,6 +298,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
+    server.sse_format = args.sse_format
     threading.Thread(target=server.serve_forever, daemon=True).start()
     temp = Path(tempfile.mkdtemp(prefix='native-compaction-', dir=output))
     broker = None
@@ -452,6 +460,7 @@ enabled=false
 
         result = {'check': 'actual bundled native app-server 1.1.7 compact, restart/resume, continue via bundled broker',
             'liveProvider': False, 'provider': 'loopback fixture',
+            'providerSseFormat': args.sse_format,
             'candidateOverrides': {'cli': args.cli is not None, 'broker': args.broker is not None},
             'bundleHashes': {name: sha256(path) for name, path in zip(
                 ('company-cli.exe', 'company-broker.exe', 'app/resources/codex.exe'), required)},

@@ -898,6 +898,117 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual((status, result['error']['code']), (409, 'context_credential_required'))
         self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary'] * 2)
 
+    def test_sse_standard_field_formats_keep_opaque_and_response_owners_after_restart(self):
+        primary, fallback = self.keys()
+        variants = []
+        for index, (ending, prefix, multiline, eof, bom) in enumerate([
+                ('\n', 'data:', False, False, False),
+                ('\r\n', 'data: ', True, False, False),
+                ('\r', 'data:', True, False, False),
+                ('\n', 'data: ', False, True, False),
+                ('\n', 'data:', True, True, False),
+                ('\n', 'data:  ', True, False, True)]):
+            opaque = {'type': 'reasoning', 'encrypted_content': f'sse-format-context-{index}', 'summary': []}
+            response_id = f'resp_sse_format_{index}'
+            event = {'type': 'response.completed', 'response': {'id': response_id, 'output': [opaque]}}
+            value = json.dumps(event, indent=2) if multiline else json.dumps(event)
+            # Comments and other fields are ignored, even between data fields.
+            fields = [': fixture comment', 'event: response.completed', 'data', 'id: fixture-id']
+            # The empty `data` field contributes a leading JSON whitespace newline.
+            for line in value.splitlines():
+                fields.extend([prefix + line, ': interleaved comment'])
+            if eof:
+                fields.pop()  # Final data field, without a newline or blank event delimiter.
+            wire = (('\ufeff' if bom else '') + ending.join(fields) + ('' if eof else ending * 2)).encode()
+            def events(h, payload, data=wire):
+                h.send_response(200)
+                h.send_header('Content-Type', 'text/event-stream')
+                h.send_header('Content-Length', str(len(data)))
+                h.send_header('Connection', 'close')
+                h.end_headers()
+                # Include CRLF split across separate writes and UTF-8 split bytes.
+                for start in range(0, len(data), 7):
+                    h.wfile.write(data[start:start + 7]); h.wfile.flush()
+                    time.sleep(.001)
+                h.close_connection = True
+            self.server.behaviours['fixture-primary'] = events
+            with self.subTest(format=index):
+                payload = json.dumps({'model': 'fixture-model', 'stream': True}).encode()
+                port = int(self.session['baseUrl'].split(':')[2].split('/')[0])
+                connection = http.client.HTTPConnection('127.0.0.1', port, timeout=8)
+                connection.request('POST', '/v1/responses', payload, {
+                    'Authorization': 'Bearer ' + self.session['token'], 'Content-Type': 'application/json'})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), wire)  # No transport rewrite.
+                connection.close()
+            variants.append((opaque, response_id))
+        self.server.behaviours.clear()
+        self.admin('primary', id=fallback)
+        self.stop(); self.start()
+        for opaque, response_id in variants:
+            with self.subTest(continuation=response_id):
+                status, result = self.request(input=[opaque], previous_response_id=response_id)
+                self.assertEqual(status, 200, result)
+                self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+        self.assertEqual(len(self.server.calls), len(variants) * 2)
+
+    def test_sse_event_larger_than_one_mib_keeps_ownership(self):
+        primary, fallback = self.keys()
+        opaque = {'type': 'reasoning', 'encrypted_content': 'x' * (1048576 + 256), 'summary': []}
+        data = ('data:' + json.dumps({'type': 'response.output_item.done', 'item': opaque}) + '\n\n').encode()
+        def event(h, payload):
+            h.send_response(200)
+            h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Content-Length', str(len(data)))
+            h.send_header('Connection', 'close')
+            h.end_headers(); h.wfile.write(data); h.close_connection = True
+        self.server.behaviours['fixture-primary'] = event
+        payload = json.dumps({'model': 'fixture-model', 'stream': True}).encode()
+        status, result = self.raw(f'Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n'.encode(), payload)
+        self.assertEqual(status, 200)
+        self.assertTrue(result.endswith(b'0\r\n\r\n'))
+        self.server.behaviours.clear()
+        self.admin('primary', id=fallback)
+        self.assertEqual(self.request(input=[opaque])[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+
+    def test_oversized_sse_event_stops_accepted_stream_without_replay(self):
+        self.keys()
+        def oversized(h, payload):
+            h.send_response(200)
+            h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Connection', 'close')
+            h.end_headers()
+            try:
+                # Each line is small, but accumulated data exceeds the same
+                # 64 MiB response bound used for non-streaming JSON.
+                h.wfile.write(b'data:{"type":"response.completed", "padding":"\n')
+                block = b'data:' + b'x' * 1048576 + b'\n'
+                for _ in range(65):
+                    h.wfile.write(block); h.wfile.flush()
+                h.wfile.write(b'data:","response":{"id":"resp_oversize_unobserved"}}\n\n')
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            h.close_connection = True
+        self.server.behaviours['fixture-primary'] = oversized
+        port = int(self.session['baseUrl'].split(':')[2].split('/')[0])
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=15)
+        connection.request('POST', '/v1/responses', json.dumps({'model': 'fixture-model', 'stream': True}), {
+            'Authorization': 'Bearer ' + self.session['token'], 'Content-Type': 'application/json'})
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        received = 0
+        with self.assertRaises(http.client.IncompleteRead):
+            while block := response.read(65536):
+                received += len(block)
+        connection.close()
+        self.assertLess(received, 65 * 1048576)
+        self.assertEqual([row[0] for row in self.server.calls], ['fixture-primary'])
+        # An accepted stream cannot be replaced with another HTTP response; the
+        # incomplete chunk framing makes the failure observable to its caller.
+        self.assertEqual(self.admin('state')['requests'], [])
+
     def test_opaque_ownership_storage_failure_does_not_return_new_context_or_replay(self):
         self.keys()
         self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(
@@ -912,6 +1023,31 @@ class BrokerTests(unittest.TestCase):
         finally:
             blocked.unlink()
         status, result = self.request(input=[{'type': 'compaction', 'encrypted_content': 'not-persisted-opaque-context'}])
+        self.assertEqual((status, result['error']['code']), (409, 'opaque_context_credential_unknown'))
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_sse_ownership_storage_failure_stops_before_completing_event_without_replay(self):
+        self.keys()
+        data = b'data:{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"sse-storage-failure-context"}}\n\n'
+        def event(h, payload):
+            h.send_response(200)
+            h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Content-Length', str(len(data)))
+            h.send_header('Connection', 'close')
+            h.end_headers(); h.wfile.write(data); h.close_connection = True
+        self.server.behaviours['fixture-primary'] = event
+        blocked = self.profile / 'remote-object-owners'
+        blocked.write_text('synthetic storage obstruction')
+        try:
+            payload = json.dumps({'model': 'fixture-model', 'stream': True}).encode()
+            status, result = self.raw(f'Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n'.encode(), payload)
+            self.assertEqual(status, 200)
+            self.assertNotIn(b'sse-storage-failure-context', result)
+            self.assertFalse(result.endswith(b'0\r\n\r\n'))
+            self.assertEqual([row[0] for row in self.server.calls], ['fixture-primary'])
+        finally:
+            blocked.unlink()
+        status, result = self.request(input=[{'type': 'reasoning', 'encrypted_content': 'sse-storage-failure-context'}])
         self.assertEqual((status, result['error']['code']), (409, 'opaque_context_credential_unknown'))
         self.assertEqual(len(self.server.calls), 1)
 
