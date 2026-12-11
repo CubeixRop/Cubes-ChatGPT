@@ -39,8 +39,11 @@ two lifecycle operations through the ordinary renderer bridge.
 ## Credential storage
 
 `api-keys.dpapi` contains an atomically replaced, CurrentUser-DPAPI encrypted
-library. Names, assignments, object ownership identifiers, and secrets are
-encrypted together. Links in storage paths are rejected. Corrupt, unprotectable,
+library. Names, assignments, legacy object ownership identifiers, and secrets are
+encrypted together. New ownership records are separate CurrentUser-DPAPI files
+under `remote-object-owners/`, addressed by a sharded SHA-256 filename. Each record
+also binds its hashed identifier and provider endpoint inside the protected data.
+Links in storage paths are rejected. Corrupt, unprotectable,
 or provider-mismatched existing libraries are refused rather than overwritten.
 Management changes commit only when encrypted storage succeeds; a failed write
 returns a storage error and restores the previous in-memory library. Private
@@ -187,6 +190,13 @@ Gzip and deflate provider responses are decoded before ownership inspection.
 Unknown legacy remote state is conservatively pinned to its initial credential.
 State belonging to a deleted or replaced credential returns an actionable error.
 Required state is never silently omitted to enable a key switch.
+There is no fixed lifetime response-count quota. The memory cache is bounded;
+evicted cache entries are read from their durable protected records when needed.
+Legacy library ownership entries remain readable without requiring a bulk
+migration. Ownership metadata uses disk space as remote objects accumulate;
+actual storage failures stop the affected operation without replaying it. A
+corrupt ownership record is an explicit error, never permission to guess another
+credential. Deleting a key retains these hashed ownership tombstones.
 
 ## Isolated protocol tests
 

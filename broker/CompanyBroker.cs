@@ -39,6 +39,10 @@ namespace CubeGpt.Broker {
         public Dictionary<string, string> objects = new Dictionary<string, string>();
     }
     public sealed class CapacityRule { public string code, scope; }
+    public sealed class ObjectOwnerRecord {
+        public int version = 1;
+        public string endpoint, index, owner;
+    }
     internal sealed class Request {
         public TcpClient client; public NetworkStream stream;
         public string method, path;
@@ -66,6 +70,7 @@ namespace CubeGpt.Broker {
         static Dictionary<string, int> Inflight = new Dictionary<string, int>();
         static Dictionary<string, string> Capacity = new Dictionary<string, string>(StringComparer.Ordinal);
         static Dictionary<string, string> ObjectOwners = new Dictionary<string, string>();
+        static Queue<string> ObjectOwnerOrder = new Queue<string>();
         static List<Pending> Queue = new List<Pending>();
         static Dictionary<string, Pending> Requests = new Dictionary<string, Pending>();
         static Dictionary<string, Tuple<string, DateTime>> Notices = new Dictionary<string, Tuple<string, DateTime>>();
@@ -137,6 +142,49 @@ namespace CubeGpt.Broker {
             try { encrypted = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser); AtomicWrite(Store, encrypted, true); }
             finally { Array.Clear(clear, 0, clear.Length); if (encrypted != null) Array.Clear(encrypted, 0, encrypted.Length); }
         }
+        static void CacheObjectOwner(string index, string owner) {
+            if (!ObjectOwners.ContainsKey(index)) ObjectOwnerOrder.Enqueue(index);
+            ObjectOwners[index] = owner;
+            // Evict only the memory cache. Durable records and legacy ownership
+            // tombstones remain available for older conversations after restart.
+            while (ObjectOwners.Count > 4096) ObjectOwners.Remove(ObjectOwnerOrder.Dequeue());
+        }
+        static string ObjectOwnerPath(string index) {
+            string hash;
+            using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Utf8.GetBytes(index))).Replace("-", "").ToLowerInvariant();
+            return Path.Combine(Profile, "remote-object-owners", hash.Substring(0, 2), hash + ".dpapi");
+        }
+        static bool TryObjectOwner(string index, out string owner) {
+            if (ObjectOwners.TryGetValue(index, out owner)) return true;
+            byte[] clear = null;
+            try {
+                string path = ObjectOwnerPath(index); PlainPath(path);
+                if (File.Exists(path)) {
+                    if (new FileInfo(path).Length > 65536) throw new IOException();
+                    clear = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+                    ObjectOwnerRecord record = Json().Deserialize<ObjectOwnerRecord>(Utf8.GetString(clear));
+                    if (record == null || record.version != 1 || record.endpoint != Endpoint || record.index != index || String.IsNullOrEmpty(record.owner) || record.owner.Length > 256) throw new IOException();
+                    owner = record.owner;
+                } else if (!State.objects.TryGetValue(index, out owner)) return false;
+                CacheObjectOwner(index, owner); return true;
+            } catch {
+                throw new BrokerError(503, "remote_ownership_storage_failed", "Required remote-state ownership could not be read. No context was omitted or sent to another key. Check the profile storage and try again.");
+            } finally { if (clear != null) Array.Clear(clear, 0, clear.Length); }
+        }
+        static void SaveObjectOwner(string index, string owner) {
+            byte[] clear = null, encrypted = null;
+            try {
+                clear = Utf8.GetBytes(Json().Serialize(new ObjectOwnerRecord { endpoint = Endpoint, index = index, owner = owner }));
+                encrypted = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
+                AtomicWrite(ObjectOwnerPath(index), encrypted, true);
+                CacheObjectOwner(index, owner);
+            } catch {
+                throw new BrokerError(503, "credential_storage_failed", "Required remote-state ownership could not be saved. The accepted response was not replayed.");
+            } finally {
+                if (clear != null) Array.Clear(clear, 0, clear.Length);
+                if (encrypted != null) Array.Clear(encrypted, 0, encrypted.Length);
+            }
+        }
         static string ReadLegacy(string path) {
             PlainPath(path); if (!File.Exists(path)) return null;
             if (new FileInfo(path).Length > 131072) throw new IOException("Existing credential is too large.");
@@ -162,7 +210,7 @@ namespace CubeGpt.Broker {
                 if (State == null || State.version != 1 || State.endpoint != Endpoint || State.keys == null || State.pools == null || State.objects == null)
                     throw new IOException("Credential library belongs to a different provider or is invalid. It was not overwritten.");
                 foreach (KeyRecord k in State.keys) { ValidateSecret(k.secret); if (k.endpoint != Endpoint || k.deniedModels == null) throw new IOException("Credential provider mismatch."); }
-                ObjectOwners = new Dictionary<string, string>(State.objects);
+                ObjectOwners.Clear(); ObjectOwnerOrder.Clear();
                 return;
             }
             State = new Library { endpoint = Endpoint };
@@ -292,9 +340,9 @@ namespace CubeGpt.Broker {
                     default: throw new BrokerError(400, "unknown_operation", "Unsupported key management operation.");
                 }
                 Save(); Monitor.PulseAll(Gate); return Snapshot(model);
-                } catch (BrokerError) { State = previous; ObjectOwners = new Dictionary<string, string>(State.objects); throw; }
+                } catch (BrokerError) { State = previous; throw; }
                 catch {
-                    State = previous; ObjectOwners = new Dictionary<string, string>(State.objects);
+                    State = previous;
                     throw new BrokerError(503, "credential_storage_failed", "The key settings could not be saved. No credential or assignment change was applied. Check the profile storage and try again.");
                 }
             }
@@ -523,24 +571,16 @@ namespace CubeGpt.Broker {
                 if (indices.Count == 0) return;
                 lock (Gate) {
                     string identity = key.id + "@" + key.revision;
-                    Dictionary<string, string> previous = new Dictionary<string, string>(State.objects);
-                    // This is a bounded identifier-to-key index, never conversation content.
-                    if (State.objects.Count + indices.Count(index => !State.objects.ContainsKey(index)) > 10000) throw new BrokerError(409, "object_index_full", "The local remote-object index is full. Use portable conversation context.");
-                    bool changed = false;
+                    // Each hashed identifier has its own protected durable record.
+                    // A fixed lifetime quota must not reject new accepted responses.
                     foreach (string index in indices) {
                         string existing, owner = identity;
-                        // Identical opaque bytes observed under two credentials do
+                        bool known = TryObjectOwner(index, out existing);
+                        // Repeated IDs or opaque bytes under two credentials do
                         // not prove cross-account portability; leave them ambiguous.
-                        if (index.StartsWith("opaque:") && State.objects.TryGetValue(index, out existing) && existing != identity) owner = "unverified";
-                        if (!State.objects.TryGetValue(index, out existing) || existing != owner) { State.objects[index] = owner; changed = true; }
+                        if (known && existing != identity) owner = "unverified";
+                        if (!known || existing != owner) SaveObjectOwner(index, owner);
                     }
-                    if (!changed) return;
-                    try { Save(); }
-                    catch {
-                        State.objects = previous;
-                        throw new BrokerError(503, "credential_storage_failed", "Required remote-state ownership could not be saved. The accepted response was not replayed.");
-                    }
-                    ObjectOwners = new Dictionary<string, string>(State.objects);
                 }
             } catch (BrokerError) { throw; } catch { }
         }
@@ -572,7 +612,7 @@ namespace CubeGpt.Broker {
             lock (Gate) {
                 foreach (string hash in opaqueContext) {
                     string identity;
-                    if (!ObjectOwners.TryGetValue(hash, out identity))
+                    if (!TryObjectOwner(hash, out identity))
                         throw new BrokerError(409, "opaque_context_credential_unknown", "This conversation contains encrypted provider context whose credential ownership could not be verified. No context was omitted or sent to another key. Continue with the original verified context or start a new chat with readable context.");
                     string owner = ContextOwner(identity);
                     if (pinned != null && pinned != owner) throw new BrokerError(409, "incompatible_remote_objects", "Required encrypted conversation state belongs to different credentials. No context was omitted. Use portable conversation context.");
@@ -580,7 +620,7 @@ namespace CubeGpt.Broker {
                 }
                 foreach (string obj in objects) {
                     string owner;
-                    if (ObjectOwners.TryGetValue(ObjectId(obj), out owner)) {
+                    if (TryObjectOwner(ObjectId(obj), out owner)) {
                         owner = ContextOwner(owner);
                         if (pinned != null && pinned != owner) throw new BrokerError(409, "incompatible_remote_objects", "Required remote objects belong to different credentials. Use portable conversation context.");
                         pinned = owner;

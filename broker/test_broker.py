@@ -1,6 +1,8 @@
 """Executable-level, isolated local-provider protocol checks. No live API calls."""
 import concurrent.futures
 import ctypes
+import base64
+import hashlib
 import gzip
 import http.client
 import http.server
@@ -182,6 +184,23 @@ class BrokerTests(unittest.TestCase):
         close.argtypes = [ctypes.c_void_p]
         self.assertTrue(close(handle))
 
+    def fixture_dpapi(self, value, protect=False):
+        """Read/write only this test's synthetic encrypted profile fixture."""
+        class Blob(ctypes.Structure):
+            _fields_ = [('size', ctypes.c_ulong), ('data', ctypes.POINTER(ctypes.c_ubyte))]
+        raw = (ctypes.c_ubyte * len(value)).from_buffer_copy(value)
+        source, target = Blob(len(value), raw), Blob()
+        if protect:
+            ok = ctypes.windll.crypt32.CryptProtectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target))
+        else:
+            ok = ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target))
+        self.assertTrue(ok)
+        try:
+            return ctypes.string_at(target.data, target.size)
+        finally:
+            ctypes.windll.kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+            ctypes.windll.kernel32.LocalFree(target.data)
+
     def keys(self):
         return self.add('Main', 'fixture-primary'), self.add('Fallback', 'fixture-fallback')
 
@@ -222,7 +241,8 @@ class BrokerTests(unittest.TestCase):
 
     def test_remote_object_is_not_returned_when_ownership_cannot_be_saved(self):
         self.keys()
-        handle = self.lock_store()
+        blocked = self.profile / 'remote-object-owners'
+        blocked.write_text('synthetic storage obstruction')
         try:
             status, result = self.request()
             self.assertEqual(status, 503, result)
@@ -230,7 +250,60 @@ class BrokerTests(unittest.TestCase):
             self.assertNotIn('resp_fixture-primary', json.dumps(result))
             self.assertEqual(len(self.server.calls), 1)
         finally:
-            self.unlock_store(handle)
+            blocked.unlink()
+
+    def test_full_legacy_ownership_index_allows_new_chats_and_keeps_ownership_after_restart(self):
+        first, second = self.keys()
+        self.stop()
+        library = self.profile / 'api-keys.dpapi'
+        state = json.loads(self.fixture_dpapi(library.read_bytes()))
+        owner = first + '@' + next(k['revision'] for k in state['keys'] if k['id'] == first)
+        state['objects'] = {
+            base64.b64encode(hashlib.sha256(f'resp_legacy_{i}'.encode()).digest()).decode(): owner
+            for i in range(10000)
+        }
+        library.write_bytes(self.fixture_dpapi(json.dumps(state).encode(), protect=True))
+        self.start()
+        status, response = self.request()
+        self.assertEqual(status, 200, response)
+        self.assertEqual(response['id'], 'resp_fixture-primary')
+        records = list((self.profile / 'remote-object-owners').rglob('*.dpapi'))
+        self.assertEqual(len(records), 1)
+        self.assertNotIn(b'resp_fixture-primary', records[0].read_bytes())
+        self.stop()
+        saved = json.loads(self.fixture_dpapi(library.read_bytes()))
+        self.assertEqual(len(saved['objects']), 10000)
+        self.start()
+        self.admin('primary', id=second)
+        for remote in ['resp_fixture-primary', 'resp_legacy_9999']:
+            status, response = self.request(previous_response_id=remote)
+            self.assertEqual(status, 200, response)
+            self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+
+    def test_corrupt_durable_ownership_does_not_guess_or_send_required_context(self):
+        first, second = self.keys()
+        self.assertEqual(self.request()[0], 200)
+        self.stop()
+        record = next((self.profile / 'remote-object-owners').rglob('*.dpapi'))
+        record.write_bytes(b'synthetic corrupt record')
+        self.start()
+        self.admin('primary', id=second)
+        status, response = self.request(previous_response_id='resp_fixture-primary')
+        self.assertEqual((status, response['error']['code']), (503, 'remote_ownership_storage_failed'))
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_same_remote_identifier_from_two_keys_does_not_establish_portability(self):
+        first, second = self.keys()
+        for key in ['fixture-primary', 'fixture-fallback']:
+            self.server.behaviours[key] = lambda h, p: h.reply(200, {'id': 'resp_reused_across_accounts', 'output': []})
+        self.assertEqual(self.request()[0], 200)
+        self.admin('primary', id=second)
+        self.assertEqual(self.request()[0], 200)
+        self.stop()
+        self.start()
+        status, result = self.request(previous_response_id='resp_reused_across_accounts')
+        self.assertEqual((status, result['error']['code']), (409, 'context_credential_unavailable'))
+        self.assertEqual(len(self.server.calls), 2)
 
     def test_http_framing_is_strict_and_admin_limit_is_applied_before_reading_body(self):
         self.keys()
@@ -815,14 +888,15 @@ class BrokerTests(unittest.TestCase):
         self.keys()
         self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(
             200, {'output': [{'type': 'compaction', 'encrypted_content': 'not-persisted-opaque-context'}]})
-        handle = self.lock_store()
+        blocked = self.profile / 'remote-object-owners'
+        blocked.write_text('synthetic storage obstruction')
         try:
             status, result = self.request()
             self.assertEqual((status, result['error']['code']), (503, 'credential_storage_failed'))
             self.assertNotIn('not-persisted-opaque-context', json.dumps(result))
             self.assertEqual(len(self.server.calls), 1)
         finally:
-            self.unlock_store(handle)
+            blocked.unlink()
         status, result = self.request(input=[{'type': 'compaction', 'encrypted_content': 'not-persisted-opaque-context'}])
         self.assertEqual((status, result['error']['code']), (409, 'opaque_context_credential_unknown'))
         self.assertEqual(len(self.server.calls), 1)
