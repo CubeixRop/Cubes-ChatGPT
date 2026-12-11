@@ -34,6 +34,7 @@ Run offline integrity and native bridge checks:
 ```powershell
 python -m unittest discover -s ui -p 'test_*.py'
 node ui/test_bridge.cjs
+node ui/test_updates.cjs
 ```
 
 Run the DOM component checks with Playwright and an available headless browser:
@@ -49,6 +50,25 @@ simulated native broker. It removes the app-origin early-return solely inside
 the harness. It is neither a packaged-app test nor live-provider verification.
 The separate bridge checks verify rejection of untrusted frames, invalid
 operations, and invalid local endpoints.
+
+`update-main.js` starts the fixed `Company-UpdateWorker.ps1` helper immediately
+after Electron is ready, then checks again 60 seconds after each completed
+check. There is no six-hour cache suppression. The running app uses the public
+signed manifest directly, avoiding anonymous GitHub REST API limits. Network
+availability, GitHub propagation and download time still affect delivery time.
+The helper stages and verifies a complete immutable replacement with the same
+pinned signing key and package inventory checks as launch-time updates. It does
+not modify active files or receive provider credentials or a publisher token.
+
+The sidebar notice shows an animated circular loader and says the app will
+restart automatically. Only a fully verified newer bundle fills the circle.
+Electron then quits normally; the helper waits for that exact process to exit
+and starts the new bundle with the same company profile. A failed check keeps
+the current app open. Automatic restart may interrupt active work; the feature
+does not claim that an in-flight generation survives a process restart. The
+helper does not forcibly terminate processes if a normal quit is refused.
+Read-only native update IPC accepts only trusted main frames. All added UI
+copies the current app body's computed font family, including dialogs.
 
 The pinned native executable enforces the archive's header hash. The patcher
 updates its fixed-size integrity resource to match the new archive rather than

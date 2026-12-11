@@ -165,7 +165,7 @@ def patch(source: Path, destination: Path, report: Path, source_exe: Path | None
         if MARKER in data or digest(data) != expected:
             raise ValueError(f'Unreviewed or already patched vendor source: {name}')
         originals[name] = data
-    main = (ROOT / 'main-bridge.js').read_bytes()
+    main = (ROOT / 'main-bridge.js').read_bytes() + b'\n;' + (ROOT / 'update-main.js').read_bytes()
     css = (ROOT / 'keys.css').read_text(encoding='utf-8')
     preload = (ROOT / 'keys-preload.js').read_text(encoding='utf-8')
     if preload.count('__CUBE_GPT_KEYS_CSS__') != 1:

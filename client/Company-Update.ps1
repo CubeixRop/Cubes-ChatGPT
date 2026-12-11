@@ -443,13 +443,13 @@ function Get-CompanyCachedBundle([string]$CacheRoot, [string]$KeyXml, $Settings)
     return $null
 }
 
-function Get-CompanyRelease($Settings, [string]$KeyXml) {
+function Get-CompanyRelease($Settings, [string]$KeyXml, [switch]$Direct) {
     # The original repository string remains the signed identity and cache scope
     # so existing installations accept this migration package. Network discovery
     # uses the renamed public repository, never a value supplied by metadata.
     $downloadRepository = 'CubeixRop/Cubes-ChatGPT'
-    $discoveryFailed = $false
-    try {
+    $discoveryFailed = [bool]$Direct
+    if (-not $Direct) { try {
         $release = Get-CompanyWebJson ('https://api.github.com/repos/' + $downloadRepository + '/releases/latest')
     } catch [System.Net.WebException] {
         $discoveryFailed = $true
@@ -457,7 +457,7 @@ function Get-CompanyRelease($Settings, [string]$KeyXml) {
         $discoveryFailed = $true
     } catch [System.TimeoutException] {
         $discoveryFailed = $true
-    }
+    } }
     if ($discoveryFailed) {
         # Anonymous API rate limits must not disable signed public updates.
         # Authentication still comes entirely from the existing pinned RSA key.
@@ -483,7 +483,8 @@ function Get-CompanyRelease($Settings, [string]$KeyXml) {
 
 function Get-CompanyLaunchBundle {
     [CmdletBinding()]
-    param([Parameter(Mandatory=$true)][string]$InstallRoot, [switch]$Force)
+    param([Parameter(Mandatory=$true)][string]$InstallRoot, [switch]$Force,
+        [switch]$StageOnly, [scriptblock]$Progress)
     $original = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
     $fallback = $original
     $cacheRoot = $null
@@ -493,6 +494,7 @@ function Get-CompanyLaunchBundle {
     $download = $null
     $proofTarget = $null
     $installed = $false
+    $release = $null
     try {
         Initialize-CompanyUpdater
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -502,7 +504,20 @@ function Get-CompanyLaunchBundle {
         $keyXml = [Text.Encoding]::UTF8.GetString($keyBytes).TrimStart([char]0xFEFF)
         $key = New-CompanyPublicKey $keyXml
         $key.Dispose()
-        $running = Get-CompanyRunningBundle $original
+        if ($Progress) { & $Progress 'checking' $null | Out-Null }
+        # The live app stages an immutable replacement. It never changes files
+        # belonging to the running version, and checks discovery before doing a
+        # costly cached-tree verification on every poll.
+        if ($StageOnly) {
+            # Minute polling uses the small public signed manifest directly,
+            # avoiding GitHub's anonymous REST API hourly request quota.
+            $release = Get-CompanyRelease $settings $keyXml -Direct
+            if ((ConvertTo-CompanyVersion $release.Payload.version) -le (ConvertTo-CompanyVersion $settings.version)) {
+                if ($Progress) { & $Progress 'idle' $null | Out-Null }
+                return [string]$original
+            }
+        }
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'No local cache directory' }
         $scope = [CompanyUpdater.IO]::HashBytes([Text.Encoding]::UTF8.GetBytes($settings.repository + "`n" + $keyXml)).Substring(0,16)
@@ -513,27 +528,24 @@ function Get-CompanyLaunchBundle {
         try { $locked = $mutex.WaitOne(1500) } catch [Threading.AbandonedMutexException] { $locked = $true }
         $cached = Get-CompanyCachedBundle $cacheRoot $keyXml $settings
         if ($cached) { $fallback = $cached.Root }
-        $running = Get-CompanyRunningBundle $original
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         if (-not $locked) { return [string]$fallback }
-        $running = Get-CompanyRunningBundle $original
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
-        if (-not $Force) {
-            try {
-                $state = Read-CompanyJson (Join-CompanyPath $cacheRoot 'last-check.json')
-                Assert-CompanyObject $state @('schema','checkedUtc')
-                Assert-CompanySchema $state.schema
-                $checked = [DateTimeOffset]::ParseExact($state.checkedUtc,'o',[Globalization.CultureInfo]::InvariantCulture)
-                $age = [DateTimeOffset]::UtcNow - $checked
-                if ($age.TotalHours -ge 0 -and $age.TotalHours -lt $settings.checkIntervalHours) { return [string]$fallback }
-            } catch { }
-        }
+        # Every launch checks now. checkIntervalHours is retained only for signed
+        # package schema compatibility with older launchers; it is not a delay.
         Write-CompanyJson (Join-CompanyPath $cacheRoot 'last-check.json') @{ schema=1; checkedUtc=[DateTimeOffset]::UtcNow.ToString('o') }
-        $release = Get-CompanyRelease $settings $keyXml
+        if (-not $release) { $release = Get-CompanyRelease $settings $keyXml }
         $currentVersion = $settings.version
         if ($cached) { $currentVersion = $cached.Version }
-        if ((ConvertTo-CompanyVersion $release.Payload.version) -le (ConvertTo-CompanyVersion $currentVersion)) { return [string]$fallback }
-        $running = Get-CompanyRunningBundle $original
+        if ((ConvertTo-CompanyVersion $release.Payload.version) -le (ConvertTo-CompanyVersion $currentVersion)) {
+            if ($StageOnly -and $cached -and (ConvertTo-CompanyVersion $cached.Version) -gt (ConvertTo-CompanyVersion $settings.version)) {
+                if ($Progress) { & $Progress 'ready' $cached.Version | Out-Null }
+            } elseif ($Progress) { & $Progress 'idle' $null | Out-Null }
+            return [string]$fallback
+        }
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         $versions = Join-CompanyPath $cacheRoot 'versions'
         [CompanyUpdater.IO]::AssertPlainParents($versions)
@@ -541,14 +553,16 @@ function Get-CompanyLaunchBundle {
         $target = Join-CompanyPath $versions $release.Payload.version
         if ([CompanyUpdater.IO]::DirectoryExists($target) -or [CompanyUpdater.IO]::FileExists($target) -or [CompanyUpdater.IO]::FileExists($target + '.release.json') -or [CompanyUpdater.IO]::FileExists($target + '.zip')) { throw 'Version already exists' }
         $download = Join-CompanyPath $cacheRoot ('.download-' + [guid]::NewGuid().ToString('N') + '.zip')
+        if ($Progress) { & $Progress 'downloading' $release.Payload.version | Out-Null }
         Save-CompanyDownload $release.Url $download $release.Payload.bytes
+        if ($Progress) { & $Progress 'verifying' $release.Payload.version | Out-Null }
         if ([CompanyUpdater.IO]::Size($download) -ne $release.Payload.bytes -or [CompanyUpdater.IO]::Hash($download) -ine $release.Payload.sha256) { throw 'Downloaded asset integrity failure' }
-        $running = Get-CompanyRunningBundle $original
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         $stage = Join-CompanyPath $versions ('.stage-' + [guid]::NewGuid().ToString('N'))
         Expand-CompanyArchive $download $stage $release.Payload.rootFolder
         Assert-CompanyBundle $stage $release.Payload $keyXml
-        $running = Get-CompanyRunningBundle $original
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         $proofTarget = $target
         Write-CompanyJson ($target + '.release.json') $release.Envelope
@@ -558,16 +572,18 @@ function Get-CompanyLaunchBundle {
         [CompanyUpdater.IO]::MoveDirectory($stage,$target)
         $stage = $null
         $installed = $true
-        $running = Get-CompanyRunningBundle $original
+        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         Write-CompanyJson (Join-CompanyPath $cacheRoot 'current.json') @{schema=1;version=$release.Payload.version}
         Write-CompanyUpdateLog $cacheRoot 'update-installed'
+        if ($Progress) { & $Progress 'ready' $release.Payload.version | Out-Null }
         return [string]$target
     } catch {
+        if ($Progress) { try { & $Progress 'unavailable' $null | Out-Null } catch { } }
         if ($cacheRoot) { Write-CompanyUpdateLog $cacheRoot 'update-deferred-or-rejected' }
         try {
             if ('CompanyUpdater.IO' -as [type]) {
-                $running = Get-CompanyRunningBundle $original
+                $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
                 if ($running) { return [string]$running }
             }
         } catch { }

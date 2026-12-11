@@ -24,7 +24,7 @@ BASE_BYTES = 1157238946
 BASE_SHA256 = "8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7"
 TARGET_VERSION = "1.1.7"
 REVIEWED_CHANGES = frozenset({
-    "Start-Company.ps1", "Company-ProfileRepair.ps1", "Company-Update.ps1",
+    "Start-Company.ps1", "Company-ProfileRepair.ps1", "Company-Update.ps1", "Company-UpdateWorker.ps1",
     "company-config.toml", "company-cli.exe", "compaction-settings.json",
     "update-settings.json", "README.txt", "company-broker.exe",
     "app/resources/app.asar", "app/ChatGPT.exe",

@@ -337,7 +337,52 @@
   }
   function start() {
     if (!document.body) return;
+    // Dialogs are portals, so inherit the live app's font stack explicitly.
+    // Read it again when the theme/host font changes rather than naming a font.
+    function inheritAppFont() {
+      const family = getComputedStyle(document.body).fontFamily;
+      if (document.documentElement.style.getPropertyValue('--cube-gpt-font') !== family) document.documentElement.style.setProperty('--cube-gpt-font', family);
+    }
+    inheritAppFont();
+    document.fonts?.ready.then(inheritAppFont).catch(() => {});
     const css = node('style'); css.textContent = __CUBE_GPT_KEYS_CSS__; document.head.append(css);
+    let updateState = { state: 'checking', version: null }, updateIndicator = null;
+    function renderUpdate() {
+      if (!updateIndicator) {
+        updateIndicator = node('div', undefined, 'cube-update-indicator');
+        updateIndicator.id = 'cube-gpt-update-indicator';
+        updateIndicator.setAttribute('role', 'status'); updateIndicator.setAttribute('aria-live', 'polite');
+        const ring = node('span', undefined, 'cube-update-ring'); ring.setAttribute('aria-hidden', 'true');
+        const words = node('span', undefined, 'cube-update-words'); words.append(node('strong'), node('span'));
+        updateIndicator.append(ring, words); document.body.append(updateIndicator);
+      }
+      const visible = ['checking', 'downloading', 'verifying', 'ready'].includes(updateState.state);
+      updateIndicator.hidden = !visible;
+      updateIndicator.dataset.state = updateState.state;
+      updateIndicator.classList.toggle('cube-update-complete', updateState.state === 'ready');
+      const text = { checking: 'Checking for updates', downloading: 'Downloading update', verifying: 'Verifying update', ready: 'Update ready · restarting' }[updateState.state] || '';
+      updateIndicator.querySelector('strong').textContent = text;
+      updateIndicator.querySelector('.cube-update-words > span').textContent = 'Cube-GPT will restart automatically';
+      updateIndicator.title = updateState.version ? `${text} · ${updateState.version}. Cube-GPT will restart automatically.` : `${text}. Cube-GPT will restart automatically when an update is ready.`;
+      // Follow the real sidebar title. A fixed fallback remains visible if the
+      // sidebar is collapsed or a future vendor layout omits that title.
+      const title = [...document.querySelectorAll('button, h1, h2, span')].find(element => {
+        if (element.closest('#cube-gpt-update-indicator')) return false;
+        const rect = element.getBoundingClientRect();
+        return /^(?:ChatGPT(?: Work)?|Cube-GPT|Codex)$/.test(element.textContent.trim()) && rect.width > 30 && rect.width < 280 && rect.height > 10 && rect.height < 64 && rect.left < 320 && rect.top < 160;
+      });
+      const rect = title?.getBoundingClientRect();
+      updateIndicator.style.left = rect ? `${Math.max(12, rect.left)}px` : '16px';
+      updateIndicator.style.top = rect ? `${rect.bottom + 12}px` : '56px';
+    }
+    const onUpdate = (_event, value) => {
+      if (!value || !['checking', 'downloading', 'verifying', 'idle', 'unavailable', 'ready'].includes(value.state)) return;
+      updateState = value; renderUpdate();
+    };
+    if (typeof ipcRenderer.on === 'function') {
+      ipcRenderer.on('cube-gpt:update-state', onUpdate);
+      ipcRenderer.invoke('cube-gpt:update-state').then(value => onUpdate(null, value)).catch(() => {});
+    }
     document.addEventListener('click', event => {
       if (!(event.target instanceof Element) || event.target.closest('[data-cube-gpt-key-menu], #cube-gpt-keys')) return;
       const selected = event.target.closest('button, [role="button"]');
@@ -350,7 +395,7 @@
     }, true);
     const observer = new MutationObserver(() => {
       if (renderQueued) return;
-      renderQueued = true; queueMicrotask(() => { renderQueued = false; detectModel(); attachMenu(); });
+      renderQueued = true; queueMicrotask(() => { renderQueued = false; inheritAppFont(); detectModel(); attachMenu(); });
     });
     observer.observe(document.body, { subtree: true, childList: true });
     function detectModel() {
@@ -364,7 +409,8 @@
     pollTimer = setInterval(() => {
       if (activeModel) refresh();
     }, 2000);
-    window.addEventListener('pagehide', () => { observer.disconnect(); clearInterval(pollTimer); }, { once: true });
+    window.addEventListener('resize', renderUpdate);
+    window.addEventListener('pagehide', () => { observer.disconnect(); clearInterval(pollTimer); window.removeEventListener('resize', renderUpdate); ipcRenderer.removeListener?.('cube-gpt:update-state', onUpdate); }, { once: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
   else start();

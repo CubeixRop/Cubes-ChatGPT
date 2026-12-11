@@ -240,7 +240,7 @@ try {
     } finally { $null=$releaseSignal.Set(); $lockHolder.EndInvoke($lockRun); $lockHolder.Dispose(); $signal.Dispose(); $releaseSignal.Dispose() }
     $calls = $script:webCalls
     $result = Get-CompanyLaunchBundle -InstallRoot $original.Root
-    Check ($result -ceq $installed12 -and $script:webCalls -eq $calls) 'six-hour interval avoids metadata request'
+    Check ($result -ceq $installed12 -and $script:webCalls -gt $calls) 'every launch discovers immediately despite a fresh last-check record'
     Activate-Fixture $v13
     $script:downloadFailure=$true
     $result = Get-CompanyLaunchBundle -InstallRoot $original.Root -Force
@@ -303,6 +303,34 @@ try {
     $script:networkFailure=$true
     $result=Get-CompanyLaunchBundle -InstallRoot $original.Root -Force
     Check ($result -ceq (Join-CompanyPath $cache 'versions/1.2.0')) 'next startup recovers complete install after pointer failure'
+    # A live app can stage a complete verified immutable replacement while its
+    # current root stays in use; the full circle is never emitted on failures.
+    Reset-Cache
+    Activate-Fixture $v12
+    $script:runningBundle=$original.Root
+    $script:progressStates=New-Object 'Collections.Generic.List[string]'
+    $progress={param($state,$version) $script:progressStates.Add([string]$state)}
+    $originalHash=[CompanyUpdater.IO]::Hash((Join-CompanyPath $original.Root 'app/ChatGPT.exe'))
+    $staged=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($staged -ceq (Join-CompanyPath (Cache-Root) 'versions/1.2.0')) 'running app stages a newer verified bundle without touching its executable'
+    Check ([CompanyUpdater.IO]::Hash((Join-CompanyPath $original.Root 'app/ChatGPT.exe')) -ceq $originalHash) 'running executable remains byte identical'
+    Check (($script:progressStates -join ',') -ceq 'checking,downloading,verifying,ready') 'ready is emitted only after full verification and atomic install'
+    $script:progressStates.Clear()
+    $stagedAgain=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($stagedAgain -ceq $staged -and $script:downloadCalls -eq 1 -and $script:progressStates.Contains('ready')) 'already authenticated newer cache may become ready without a second download'
+    Reset-Cache
+    Activate-Fixture $v12
+    $script:runningBundle=$original.Root
+    $script:corruptDownload=$true
+    $script:progressStates.Clear()
+    $rejectedStage=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($rejectedStage -ceq $original.Root -and -not $script:progressStates.Contains('ready') -and $script:progressStates.Contains('unavailable')) 'bad signed-package hash never becomes ready or replaces running app'
+    $script:corruptDownload=$false; $script:networkFailure=$true; $script:progressStates.Clear()
+    $offlineStage=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($offlineStage -ceq $original.Root -and -not $script:progressStates.Contains('ready')) 'offline runtime check never requests restart'
+    $script:networkFailure=$false; Activate-Fixture $original; $script:progressStates.Clear()
+    $upToDate=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($upToDate -ceq $original.Root -and ($script:progressStates -join ',') -ceq 'checking,idle') 'up-to-date runtime check avoids expensive cached-tree scan and restart'
     $badManifest=Read-CompanyJson (Join-CompanyPath $v12.Root 'PACKAGE-MANIFEST.json')
     $badManifest.version='1.9.0'
     Write-CompanyJson (Join-CompanyPath $v12.Root 'PACKAGE-MANIFEST.json') $badManifest

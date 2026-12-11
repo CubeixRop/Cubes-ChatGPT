@@ -19,7 +19,9 @@ let state = {
 };
 const operations = [];
 let nextId = 0;
+let updateState = { state: 'idle', version: null };
 function broker(_channel, body) {
+  if (_channel === 'cube-gpt:update-state') return clone(updateState);
   assert.equal(_channel, 'cube-gpt:keys'); assert.equal(body.model, 'test-model');
   operations.push(body.op);
   const key = state.keys.find(item => item.id === body.id);
@@ -67,7 +69,7 @@ function broker(_channel, body) {
 (async () => {
   const server = http.createServer((_req, res) => {
     res.setHeader('Content-Type', 'text/html');
-    res.end('<!doctype html><html data-theme="dark"><head><title>Cube-GPT UI harness</title></head><body><div data-composer-model-picker><button id="model" aria-expanded="false"><span data-model-selection-label="test-model" class="ModelPickerTriggerLabel-fixture">Test model</span></button></div><script>document.getElementById("model").onclick=function(){let m=document.getElementById("native-menu");if(m){m.remove();this.setAttribute("aria-expanded","false")}else{m=document.createElement("div");m.id="native-menu";m.className="ModelPickerDropdownContent-fixture";m.textContent="Select model";document.body.append(m);this.setAttribute("aria-expanded","true")}}</script></body></html>');
+    res.end('<!doctype html><html data-theme="dark"><head><title>Cube-GPT UI harness</title></head><body style="font-family:Georgia,serif"><h1>ChatGPT Work</h1><div data-composer-model-picker><button id="model" aria-expanded="false"><span data-model-selection-label="test-model" class="ModelPickerTriggerLabel-fixture">Test model</span></button></div><script>document.getElementById("model").onclick=function(){let m=document.getElementById("native-menu");if(m){m.remove();this.setAttribute("aria-expanded","false")}else{m=document.createElement("div");m.id="native-menu";m.className="ModelPickerDropdownContent-fixture";m.textContent="Select model";document.body.append(m);this.setAttribute("aria-expanded","true")}}</script></body></html>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let browser;
@@ -77,13 +79,30 @@ function broker(_channel, body) {
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.exposeFunction('__nativeRequest', broker);
     await page.goto(`http://127.0.0.1:${server.address().port}`);
-    await page.evaluate(() => { window.require = name => { if (name !== 'electron') throw Error('Unexpected import'); return { ipcRenderer: { invoke: (...args) => window.__nativeRequest(...args) } }; }; });
+    await page.evaluate(() => { window.require = name => { if (name !== 'electron') throw Error('Unexpected import'); return { ipcRenderer: { invoke: (...args) => window.__nativeRequest(...args), on: (channel, callback) => { window.__updateCallback = callback; }, removeListener: () => {} } }; }; });
     await page.addScriptTag({ content: payload });
+    await page.evaluate(() => window.__updateCallback(null, { state: 'downloading', version: '1.2.0' }));
+    const update = page.locator('#cube-gpt-update-indicator');
+    await update.waitFor();
+    assert.match(await update.innerText(), /restart automatically/);
+    assert.equal(await update.getAttribute('data-state'), 'downloading');
+    const font = await page.evaluate(() => ({body:getComputedStyle(document.body).fontFamily, update:getComputedStyle(document.getElementById('cube-gpt-update-indicator')).fontFamily, animation:getComputedStyle(document.querySelector('.cube-update-ring')).animationName}));
+    assert.equal(font.update, font.body); assert.equal(font.animation, 'cube-update-spin');
+    assert.equal(await update.locator('button').count(), 0, 'Restart is automatic');
+    assert.equal(await update.evaluate(element => element.classList.contains('cube-update-complete')), false);
+    await page.evaluate(() => window.__updateCallback(null, { state: 'verifying', version: '1.2.0' }));
+    assert.equal(await update.evaluate(element => element.classList.contains('cube-update-complete')), false, 'Download completion alone does not fill the circle');
+    await page.evaluate(() => window.__updateCallback(null, { state: 'ready', version: '1.2.0' }));
+    assert.equal(await update.evaluate(element => element.classList.contains('cube-update-complete')), true);
+    assert.equal(await update.locator('.cube-update-ring').evaluate(element => getComputedStyle(element).animationName), 'none');
+    await page.evaluate(() => window.__updateCallback(null, { state: 'unavailable', version: null }));
+    assert.equal(await update.isVisible(), false);
     await page.locator('#model').click();
     await page.getByRole('button', { name: 'Manage API keys…' }).waitFor();
     assert.match(await page.locator('[data-cube-gpt-key-menu]').innerText(), /2 enabled/);
     await page.getByRole('button', { name: 'Manage API keys…' }).click();
     const panel = page.locator('#cube-gpt-keys'); await panel.waitFor({ state: 'visible' });
+    assert.equal(await panel.evaluate(element => getComputedStyle(element).fontFamily), font.body, 'API key manager inherits the ChatGPT font');
     assert.equal(await panel.getByRole('heading').innerText(), 'API keys for test-model');
     assert.equal(await page.locator('#native-menu').count(), 0, 'Native model menu closes before manager opens');
     assert.match(await panel.innerText(), /Provider endpoint: https:\/\/api\.xingchiapi\.com\/v1/);

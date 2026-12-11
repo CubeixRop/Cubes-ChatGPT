@@ -146,12 +146,12 @@ try {
     Check ($script:downloadCalls -eq 1 -and $script:webCalls -eq 2) 'normal first launch automatically discovers metadata and downloads once'
     $freshCalls = $script:webCalls
     $freshAutomatic = Get-CompanyLaunchBundle -InstallRoot $original.Root
-    Check ($freshAutomatic -ceq $automatic -and $script:webCalls -eq $freshCalls) 'normal relaunch reuses authenticated cache during automatic six-hour interval'
-    Write-CompanyJson (Join-CompanyPath (Cache-Root) 'last-check.json') @{schema=1;checkedUtc=[DateTimeOffset]::UtcNow.AddHours(-7).ToString('o')}
+    Check ($freshAutomatic -ceq $automatic -and $script:webCalls -gt $freshCalls) 'normal relaunch checks immediately and reuses matching authenticated bundle'
+    Write-CompanyJson (Join-CompanyPath (Cache-Root) 'last-check.json') @{schema=1;checkedUtc=[DateTimeOffset]::UtcNow.ToString('o')}
     Activate-Fixture $v12
     $automaticNext = Get-CompanyLaunchBundle -InstallRoot $original.Root
-    Check ($automaticNext -ceq (Join-CompanyPath (Cache-Root) 'versions/1.2.0')) 'normal launch automatically installs next signed version when six-hour interval expires'
-    Check ($script:downloadCalls -eq 2 -and $script:webCalls -gt $freshCalls) 'expired automatic check downloads update without manual check'
+    Check ($automaticNext -ceq (Join-CompanyPath (Cache-Root) 'versions/1.2.0')) 'normal launch installs next signed version even with a fresh last-check record'
+    Check ($script:downloadCalls -eq 2 -and $script:webCalls -gt $freshCalls) 'immediate automatic check downloads update without manual check'
     Reset-Cache
     Activate-Fixture $migration
     $migrationRelease = Get-CompanyRelease $settings $script:publicXml
@@ -303,7 +303,7 @@ try {
     } finally { $null=$releaseSignal.Set(); $lockHolder.EndInvoke($lockRun); $lockHolder.Dispose(); $signal.Dispose(); $releaseSignal.Dispose() }
     $calls = $script:webCalls
     $result = Get-CompanyLaunchBundle -InstallRoot $original.Root
-    Check ($result -ceq $installed12 -and $script:webCalls -eq $calls) 'six-hour interval avoids metadata request'
+    Check ($result -ceq $installed12 -and $script:webCalls -gt $calls) 'every launch discovers immediately despite a fresh last-check record'
     Activate-Fixture $v13
     $script:downloadFailure=$true
     $result = Get-CompanyLaunchBundle -InstallRoot $original.Root -Force

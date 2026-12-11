@@ -1,0 +1,72 @@
+/* Native update controller protocol checks with simulated OS/Electron plumbing.
+ * Signed ZIP integrity and live-stage behavior are tested by Test-CompanyUpdater.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const source = fs.readFileSync(path.join(__dirname, 'update-main.js'), 'utf8');
+function setup(overrides = {}) {
+  const app = new EventEmitter(); let quitCount = 0, handler;
+  app.whenReady = () => Promise.resolve(); app.quit = () => { quitCount++; app.emit('before-quit'); };
+  const sent = [], calls = [], timers = [];
+  const env = { SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Local', CUBE_GPT_COMPANY_DATA: 'C:\\Company Data',
+    OPENAI_API_KEY: 'fixture-secret-never-forward', CUBE_GPT_BROKER_SESSION: 'fixture-capability-file', GH_TOKEN: 'fixture-publisher-never-forward', PATH: 'C:\\Windows', ...overrides };
+  const child = () => { const value = new EventEmitter(); value.stdout = new EventEmitter(); value.kills = 0; value.kill = () => value.kills++; return value; };
+  const context = {
+    URL, Set, JSON, String, Error, process: { execPath: 'C:\\Cube\\app\\ChatGPT.exe', env, pid: 4321 },
+    setTimeout(fn, ms) { const timer = { fn, ms, cancelled: false }; timers.push(timer); return timer; },
+    clearTimeout(timer) { if (timer) timer.cancelled = true; },
+    require(name) {
+      if (name === 'electron') return { app, ipcMain: { handle(channel, fn) { assert.equal(channel, 'cube-gpt:update-state'); handler = fn; } }, BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: (channel, value) => sent.push({ channel, value }) } }] } };
+      if (name === 'node:path') return path.win32;
+      if (name === 'node:fs') return { statSync: () => ({ isFile: () => true }) };
+      if (name === 'node:child_process') return { spawn(exe, args, options) { const process = child(); calls.push({ exe, args, options, process }); return process; } };
+      throw Error(name);
+    },
+  };
+  vm.runInNewContext(source, context);
+  const frame = { url: 'app://-/index.html' }, event = { senderFrame: frame, sender: { mainFrame: frame } };
+  return { calls, sent, timers, app, event, read: (...args) => handler(...args), quitCount: () => quitCount,
+    emit(value) { calls.at(-1).process.stdout.emit('data', Buffer.from(JSON.stringify(value) + '\n')); } };
+}
+(async () => {
+  let tested = 0;
+  const test = setup(); await Promise.resolve();
+  assert.equal(test.calls.length, 1, 'First discovery starts as soon as app is ready');
+  assert.deepEqual(Array.from(test.calls[0].args.slice(-6)), ['-InstallRoot', 'C:\\Cube', '-CompanyDataDirectory', 'C:\\Company Data', '-AppProcessId', '4321']);
+  assert.equal(test.calls[0].options.windowsHide, true); assert.equal(test.calls[0].options.shell, undefined);
+  assert.equal(test.calls[0].options.detached, true, 'Relaunch helper may outlive the old app');
+  for (const key of ['OPENAI_API_KEY', 'CUBE_GPT_BROKER_SESSION', 'GH_TOKEN']) assert.equal(test.calls[0].options.env[key], undefined);
+  assert.equal(test.calls[0].args.includes('fixture-secret-never-forward'), false); tested++;
+  for (const url of ['https://evil.invalid/index.html', 'app://user@-/index.html', 'app://-/other.html']) {
+    const frame = { url }; const event = { senderFrame: frame, sender: { mainFrame: frame } };
+    assert.equal(test.read(event).state, 'unavailable');
+  }
+  assert.equal(test.read({ senderFrame: {}, sender: { mainFrame: {} } }).state, 'unavailable');
+  assert.equal(test.calls.length, 1, 'Read-only IPC cannot spawn work or pass commands'); tested++;
+  for (const state of ['checking', 'downloading', 'verifying']) {
+    test.emit({ state, version: '1.2.0' }); assert.equal(test.read(test.event).state, state); assert.equal(test.quitCount(), 0);
+  }
+  test.emit({ state: 'ready', version: '1.2.0' });
+  assert.equal(test.quitCount(), 0); assert.equal(test.read(test.event).state, 'ready');
+  test.emit({ state: 'ready', version: '1.2.0' });
+  assert.equal(test.timers.filter(t => t.ms === 1500).length, 1, 'One completion beat and one automatic restart');
+  test.timers.find(t => t.ms === 1500).fn(); assert.equal(test.quitCount(), 1); tested++;
+  const fail = setup(); await Promise.resolve(); fail.emit({ state: 'verifying', version: '1.2.0' });
+  fail.emit({ state: 'unavailable', version: null }); fail.calls[0].process.emit('close', 1);
+  assert.equal(fail.quitCount(), 0); assert.equal(fail.timers.at(-1).ms, 60000);
+  fail.timers.at(-1).fn(); assert.equal(fail.calls.length, 2);
+  fail.timers.at(-1).fn(); assert.equal(fail.calls.length, 2, 'An active worker prevents overlapping polls'); tested++;
+  const offline = setup(); await Promise.resolve(); offline.calls[0].process.emit('error', Error('offline')); offline.calls[0].process.emit('close', 1);
+  assert.equal(offline.quitCount(), 0); assert.equal(offline.read(offline.event).state, 'unavailable'); tested++;
+  const invalid = setup(); await Promise.resolve(); invalid.emit({ state: 'ready', version: 'https://evil.invalid' });
+  assert.equal(invalid.calls[0].process.kills, 1); assert.equal(invalid.quitCount(), 0); tested++;
+  const died = setup(); await Promise.resolve(); died.emit({ state: 'ready', version: '1.2.0' }); died.calls[0].process.emit('close', 1);
+  assert.equal(died.timers.find(t => t.ms === 1500).cancelled, true, 'A dead restart helper cannot strand the app by quitting it');
+  assert.equal(died.quitCount(), 0); tested++;
+  const closing = setup(); await Promise.resolve(); closing.app.emit('before-quit');
+  assert.equal(closing.calls[0].process.kills, 1, 'Normal user quit stops an incomplete background check'); tested++;
+  console.log(`${tested} native update-controller scenarios passed (simulated Electron/OS plumbing).`);
+})().catch(error => { console.error(error); process.exitCode = 1; });
