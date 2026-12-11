@@ -15,7 +15,7 @@ from unittest import mock
 import zipfile
 
 SPEC = importlib.util.spec_from_file_location(
-    "assemble_exe", Path(__file__).resolve().parents[1] / "cloud" / "assemble_exe.py")
+    "assemble_exe", Path(__file__).resolve().with_name("assemble_exe.py"))
 exe = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(exe)
 VERSION = "9.8.7"

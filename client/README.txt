@@ -1,8 +1,8 @@
 CUBE-GPT
-Version 1.1.5 | Windows x64 | December 9, 2026
+Version 1.1.6 | Windows x64 | December 10, 2026
 
 GET STARTED
-For the single-file version, double-click Cube-GPT.exe, enter your provider
+For the single-file version, double-click Cube-GPT.exe, enter your OpenAI
 API key in the masked window, and continue into the app. It prepares supporting
 files automatically. Later launches reuse the encrypted key for this Windows
 account. Reopening Cube-GPT shows the already-running company window; it does
@@ -17,7 +17,7 @@ For an extracted ZIP installation:
 3. Open ChatGPT-Company and double-click START-CHATGPT.cmd.
    The first launch prepares a private runtime copy before the app opens.
    Allow a few minutes and about 1.2 GB of extra free local disk space.
-4. Enter your own provider API key at the hidden prompt on first launch.
+4. Enter your own OpenAI API key at the hidden prompt on first launch.
    A GitHub token is NOT a chat API key. Do not enter one here.
    Close Cube-GPT, then use CHANGE-API-KEY.cmd to replace the saved key.
    Always start with Cube-GPT.exe or START-CHATGPT.cmd. Opening app\ChatGPT.exe directly skips
@@ -49,12 +49,12 @@ Downloads and prior versions live in the Cube-GPT data folder below.
 This ZIP uses its own updater; it does not use the installed app's MSIX updater.
 
 CHAT CONTEXT
-After every 90 completed user turns in each chat, the Cube-GPT bridge requests
+After every 80 completed user turns in each chat, the Cube-GPT bridge requests
 context compaction and retries at an idle boundary if the request fails.
 Each chat has its own counter, preserved across restarts.
-The bridge also requests compaction at the next idle boundary after 90 observed
+The bridge also requests compaction at the next idle boundary after 80 observed
 model response usage updates, which helps tool-heavy chats. This is separate
-from the 90 completed-user-turn schedule. If one long active request reaches
+from the 80 completed-user-turn schedule. If one long active request reaches
 the provider's 100-model-turn limit, it compacts after that request stops. Send
 Continue once compaction finishes; the stopped request is not replayed.
 The counter stores IDs and counts, without message text. Compaction summarizes
@@ -63,24 +63,23 @@ files/instructions. The engine may also compact earlier to fit its token limit.
 
 YOUR DATA AND KEYS
 This release includes no copied chats, attachments, personal sessions, account
-logins, cookies or API credentials. Each person supplies their own provider key.
+logins, cookies or API credentials. Each person supplies their own OpenAI API key.
 The key is encrypted with Windows DPAPI for the local Windows account. It is
 not portable to another account or PC, and is not a vault against software
 running as that same user.
 
-Chats, settings, encrypted provider keys and update state are kept outside the
-shared package, under:
-  %LOCALAPPDATA%\ChatGPT-Company-Xingchi
-The internal folder name is retained to preserve existing Cube-GPT data.
+Chats, settings, encrypted API keys and update state are kept outside the
+shared package, in the existing per-user Cube-GPT data folder. The folder location
+is retained on upgrades to preserve existing chats, settings and compaction counts.
 Updating or extracting another copy preserves this local data. Share the
 original release ZIP, never your Cube-GPT data folder or a profile backup.
 
 TROUBLESHOOTING
-Existing Cube-GPT configurations receive a targeted retry/authentication repair
-on launch, preserving preferences and credentials. GET /models validates the
-key before chat startup when the provider is available; no paid prompt is sent.
+Existing managed connection settings are migrated to the OpenAI API on launch. A
+protected backup preserves the previous configuration. GET /models validates the
+OpenAI key when the service is available; no paid prompt is sent.
 Transient stream interruptions get up to eight native retries. A persistent
-provider site error still requires the provider administrator; the app cannot
+OpenAI API error still requires the OpenAI account support; the app cannot
 repair an upstream outage.
 
 For the separately installed Windows app, close it completely and use
@@ -90,20 +89,20 @@ each time. The standalone small repair ZIP needs Python 3.11+ installed; this
 full Cube-GPT package supplies Python in primary-runtime.
 
 If a chat reports API_KEY_REQUIRED or HTTP 401, close this company app, run
-CHANGE-API-KEY.cmd and enter a valid provider key, then start through the
+CHANGE-API-KEY.cmd and enter a valid OpenAI API key, then start through the
 launcher. Opening an API endpoint in a browser normally sends no API key and
 can return 401 even when the app is configured correctly. Persistent failures
-may mean the key, provider account or requested model needs administrator help.
+may mean the key, OpenAI account or requested model needs administrator help.
 
 LIMITS
-- Internet access and provider model access are required. The provider endpoint
-  remains https://api.xingchiapi.com/v1 (Responses API).
+- Internet access, an OpenAI API key and access to the selected model are required.
+  Requests use https://api.openai.com/v1 with the Responses API.
 - App build 26.1201.41126; primary runtime 26.1205.12249.
 - The current app configuration permits full filesystem/network access with
   on-request approvals. The separate profile is a data separation feature,
   not a Windows sandbox. Review requests before granting access.
 - Analytics are disabled in the new default config. Existing local settings
-  are preserved. Provider requests and optional connected services use networks.
+  are preserved. OpenAI API requests and optional connected services use networks.
 - This is a portable build with unsigned Cube-GPT launchers, not a signed
   Windows installer. Some MSIX services, URL handlers and shell integrations
   require the separately installed app. Git/SSH may need setup in its Home.
@@ -115,3 +114,6 @@ LIMITS
 - A tiny live installed-client response succeeded during this repair. Installation
   on a second PC was not tested.
   Third-party notices remain in app\resources.
+
+ACCESS SETTINGS
+Close Cube-GPT and open the "Cube-GPT Access Settings" desktop shortcut to choose Standard or Full access.

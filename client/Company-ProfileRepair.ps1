@@ -69,8 +69,53 @@ def scan_line(line, state):
         i += 1
     return quote, depth
 
+def rewrite_top_level(text, desired):
+    newline = '\r\n' if '\r\n' in text else '\n'
+    lines = text.splitlines(keepends=True)
+    state = (None, 0)
+    assignments = {}
+    first_section = None
+    for index, line in enumerate(lines):
+        at_top = state == (None, 0)
+        if at_top:
+            header, _ = outside_comment(line.strip())
+            if header.startswith('[') and header.rstrip().endswith(']'):
+                if first_section is None:
+                    first_section = index
+            else:
+                match = re.match(r'^(\s*(?:[A-Za-z0-9_-]+|"[^"\r\n]+"|\'[^\'\r\n]+\')\s*=)(.*?)(\r?\n)?$', line)
+                if match:
+                    path = key_path(match.group(1).rsplit('=', 1)[0].strip())
+                    if len(path) == 1 and path[0] in desired:
+                        key = path[0]
+                        if key in assignments:
+                            raise ValueError('duplicate access setting')
+                        if scan_line(match.group(2), (None, 0)) != (None, 0):
+                            raise ValueError('unsupported access setting value')
+                        _, comment = outside_comment(match.group(2))
+                        suffix = (' ' + comment) if comment else ''
+                        lines[index] = match.group(1) + ' ' + desired[key] + suffix + (match.group(3) or '')
+                        assignments[key] = index
+        state = scan_line(line, state)
+    additions = [key + ' = ' + value + newline for key, value in desired.items() if key not in assignments]
+    if additions:
+        insert_at = first_section if first_section is not None else len(lines)
+        if insert_at and lines[insert_at - 1] and not lines[insert_at - 1].endswith(('\n', '\r')):
+            lines[insert_at - 1] += newline
+        lines[insert_at:insert_at] = additions
+    rewritten = ''.join(lines)
+    checked = tomllib.loads(rewritten)
+    for key, value in desired.items():
+        if checked.get(key) != tomllib.loads('v=' + value)['v']:
+            raise ValueError('access setting migration verification failed')
+    return rewritten
+
 def migrate(payload):
     text = payload['text']
+    original_text = text
+    access_mode = payload.get('access_mode') or ''
+    if access_mode not in ('', 'full', 'standard'):
+        raise ValueError('invalid access mode')
     data = tomllib.loads(text)
     provider_id = data.get('model_provider', 'openai')
     if not isinstance(provider_id, str):
@@ -80,15 +125,27 @@ def migrate(payload):
         raise ValueError('invalid provider table')
     base = provider.get('base_url', '')
     parsed = urlsplit(base) if isinstance(base, str) else None
-    applies = bool(parsed and parsed.scheme == 'https' and parsed.hostname == 'api.xingchiapi.com'
+    applies = bool(parsed and parsed.scheme == 'https' and parsed.hostname in ('api.openai.com', 'api.xingchiapi.com')
                    and parsed.port in (None, 443) and parsed.path.rstrip('/') == '/v1'
                    and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment)
     if not applies:
-        return {'text': text, 'applies': False, 'changed': False, 'provider_id': provider_id,
-                'env_key': '', 'auth_kind': 'OtherProvider', 'inline_key': ''}
+        access_status = ''
+        if access_mode:
+            values = {'sandbox_mode': '"danger-full-access"', 'approval_policy': '"on-request"'} if access_mode == 'full' else {'sandbox_mode': '"workspace-write"', 'approval_policy': '"on-request"'}
+            text = rewrite_top_level(text, values)
+            access_status = 'FullAccess' if access_mode == 'full' else 'StandardAccess'
+        return {'text': text, 'applies': False, 'changed': text != original_text, 'provider_id': provider_id,
+                'env_key': '', 'auth_kind': 'OtherProvider', 'inline_key': '', 'access_mode_status': access_status}
 
+    if payload.get('migrate') and data.get('model_reasoning_effort') == 'ultra':
+        text = rewrite_top_level(text, {'model_reasoning_effort': '"max"'})
     desired = {}
+    legacy_endpoint = bool(parsed and parsed.hostname == 'api.xingchiapi.com')
     if payload.get('migrate'):
+        if legacy_endpoint:
+            desired['base_url'] = '"https://api.openai.com/v1"'
+            if provider.get('model_catalog_url') == 'https://api.xingchiapi.com/v1/models':
+                desired['model_catalog_url'] = '"https://api.openai.com/v1/models"'
         for key, minimum in [('request_max_retries', 4), ('stream_max_retries', 8), ('stream_idle_timeout_ms', 600000)]:
             current = provider.get(key)
             if current is not None and (not isinstance(current, int) or isinstance(current, bool) or current < 0):
@@ -102,6 +159,9 @@ def migrate(payload):
     if not isinstance(env_key, str) or not isinstance(inline_key, str) or not isinstance(headers, dict):
         raise ValueError('invalid provider authentication settings')
     env_key = env_key.strip()
+    if payload.get('migrate') and payload.get('managed_auth') and env_key == 'XINGCHI_API_KEY':
+        desired['env_key'] = '"OPENAI_API_KEY"'
+        env_key = 'OPENAI_API_KEY'
     if env_key and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', env_key):
         raise ValueError('invalid key environment variable name')
     auth_headers = {str(k).lower(): v for k, v in headers.items()
@@ -120,8 +180,8 @@ def migrate(payload):
         # Keep explicit custom credentials intact. Only a profile with no usable
         # authentication mechanism receives the launcher's DPAPI-backed env key.
         if not env_key and not inline_key.strip() and not auth_headers and not auth_env_headers and not command_auth:
-            desired['env_key'] = '"XINGCHI_API_KEY"'
-            env_key = 'XINGCHI_API_KEY'
+            desired['env_key'] = '"OPENAI_API_KEY"'
+            env_key = 'OPENAI_API_KEY'
 
     if desired:
         newline = '\r\n' if '\r\n' in text else '\n'
@@ -183,6 +243,11 @@ def migrate(payload):
             if patched.get(key) != tomllib.loads('v=' + value)['v']:
                 raise ValueError('migration verification failed')
 
+    access_status = ''
+    if access_mode:
+        values = {'sandbox_mode': '"danger-full-access"', 'approval_policy': '"on-request"'} if access_mode == 'full' else {'sandbox_mode': '"workspace-write"', 'approval_policy': '"on-request"'}
+        text = rewrite_top_level(text, values)
+        access_status = 'FullAccess' if access_mode == 'full' else 'StandardAccess'
     mechanisms = int(bool(env_key)) + int(bool(inline_key.strip())) + int(bool(auth_headers)) + int(bool(auth_env_headers)) + int(bool(command_auth))
     kind = 'Missing'
     selected_inline = ''
@@ -204,8 +269,8 @@ def migrate(payload):
         kind = 'CustomHeaderEnvironment'
     elif command_auth:
         kind = 'Command'
-    return {'text': text, 'applies': True, 'changed': text != payload['text'], 'provider_id': provider_id,
-            'env_key': env_key, 'auth_kind': kind, 'inline_key': selected_inline}
+    return {'text': text, 'applies': True, 'changed': text != original_text, 'provider_id': provider_id,
+            'env_key': env_key, 'auth_kind': kind, 'inline_key': selected_inline, 'access_mode_status': access_status}
 
 try:
     print(json.dumps(migrate(json.load(sys.stdin.buffer)), ensure_ascii=True))
@@ -216,7 +281,7 @@ except Exception:
     sys.exit(2)
 '@
 
-function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [bool]$Migrate, [bool]$ManagedAuth) {
+function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [bool]$Migrate, [bool]$ManagedAuth, [string]$AccessMode) {
     if (-not [IO.File]::Exists($ConfigPath)) { throw 'The profile configuration file is missing.' }
     if (-not [IO.File]::Exists($PythonPath)) { throw 'The bundled configuration validator is missing. Extract the entire ZIP again.' }
     $inputBytes = [IO.File]::ReadAllBytes($ConfigPath)
@@ -240,7 +305,7 @@ function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [
     $process = New-Object Diagnostics.Process
     $process.StartInfo = $start
     try {
-        $payload = @{ text = $text; migrate = $Migrate; managed_auth = $ManagedAuth } | ConvertTo-Json -Compress
+        $payload = @{ text = $text; migrate = $Migrate; managed_auth = $ManagedAuth; access_mode = $AccessMode } | ConvertTo-Json -Compress
         [void]$process.Start()
         $payloadBytes = [Text.Encoding]::UTF8.GetBytes($payload)
         $process.StandardInput.BaseStream.Write($payloadBytes, 0, $payloadBytes.Length)
@@ -270,8 +335,8 @@ function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [
 }
 
 function Update-CompanyProfileConfig {
-    param([Parameter(Mandatory=$true)][string]$ConfigPath, [Parameter(Mandatory=$true)][string]$PythonPath, [switch]$ManagedAuth)
-    $result = Invoke-CompanyProfileParser $ConfigPath $PythonPath $true ([bool]$ManagedAuth)
+    param([Parameter(Mandatory=$true)][string]$ConfigPath, [Parameter(Mandatory=$true)][string]$PythonPath, [switch]$ManagedAuth, [ValidateSet('full','standard')][string]$AccessMode)
+    $result = Invoke-CompanyProfileParser $ConfigPath $PythonPath $true ([bool]$ManagedAuth) $AccessMode
     $backup = $null
     $temporary = $null
     if ($result.changed) {
@@ -304,7 +369,7 @@ function Update-CompanyProfileConfig {
         }
     }
     $result.text = $null; $result.inline_key = $null
-    return [PSCustomObject]@{ Changed = [bool]$result.changed; Applies = [bool]$result.applies; BackupPath = $backup; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind }
+    return [PSCustomObject]@{ Changed = [bool]$result.changed; Applies = [bool]$result.applies; BackupPath = $backup; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; AccessModeStatus = [string]$result.access_mode_status }
 }
 
 function Get-CompanyProfileProvider {
@@ -321,7 +386,7 @@ function Get-CompanyPreflightKey {
     param([Parameter(Mandatory=$true)]$ProviderInfo, [Security.SecureString]$ManagedSecureKey)
     if (-not $ProviderInfo.Applies) { return $null }
     if ($ProviderInfo.AuthKind -eq 'Environment') {
-        if ($ProviderInfo.EnvKey -ceq 'XINGCHI_API_KEY' -and $ManagedSecureKey) { return $ManagedSecureKey.Copy() }
+        if ($ProviderInfo.EnvKey -ceq 'OPENAI_API_KEY' -and $ManagedSecureKey) { return $ManagedSecureKey.Copy() }
         $value = [Environment]::GetEnvironmentVariable([string]$ProviderInfo.EnvKey, 'Process')
         try {
             if (-not [string]::IsNullOrWhiteSpace($value)) { return ConvertTo-SecureString -String $value -AsPlainText -Force }
@@ -336,7 +401,7 @@ function Invoke-CompanyPreflightRequest {
     param([uri]$Uri, [string]$BearerKey, [int]$TimeoutMilliseconds)
     # This exact host is the sole credential destination. Redirects are disabled
     # so a provider response cannot forward a recipient's key to another host.
-    if ($Uri.AbsoluteUri -cne 'https://api.xingchiapi.com/v1/models') { throw 'The API key check destination is invalid.' }
+    if ($Uri.AbsoluteUri -cne 'https://api.openai.com/v1/models') { throw 'The API key check destination is invalid.' }
     $response = $null
     $request = [Net.HttpWebRequest]::Create($Uri)
     $request.Method = 'GET'
@@ -371,7 +436,7 @@ function Test-CompanyProviderKey {
         if ([string]::IsNullOrWhiteSpace($key) -or [regex]::IsMatch($key, '\s')) {
             return [PSCustomObject]@{ Status = 'Missing'; Message = 'The API key must contain no spaces or line breaks.' }
         }
-        try { $status = Invoke-CompanyPreflightRequest -Uri ([uri]'https://api.xingchiapi.com/v1/models') -BearerKey $key -TimeoutMilliseconds ($RequestTimeoutSeconds * 1000) }
+        try { $status = Invoke-CompanyPreflightRequest -Uri ([uri]'https://api.openai.com/v1/models') -BearerKey $key -TimeoutMilliseconds ($RequestTimeoutSeconds * 1000) }
         catch { $status = 0 }
         switch ($status) {
             200 { return [PSCustomObject]@{ Status = 'Valid'; Message = 'API key accepted.' } }

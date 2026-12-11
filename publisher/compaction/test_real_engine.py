@@ -2,7 +2,11 @@
 import json,os,queue,subprocess,tempfile,threading
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-ROOT=Path(r'C:\Users\cubei\AppData\Local\Temp\ChatGPT-Company-1.1.0-build\ChatGPT-Company')
+# Keep the smoke test portable across release builds.  The old script pinned a
+# deleted 1.1.0 staging directory and failed before launching the current CLI.
+ROOT=Path(os.environ.get('COMPANY_REAL_SMOKE_ROOT', str(HERE.parent))).resolve()
+if not (ROOT/'company-cli.exe').is_file():
+    raise SystemExit('Set COMPANY_REAL_SMOKE_ROOT to a prepared ChatGPT-Company root containing company-cli.exe')
 with tempfile.TemporaryDirectory(prefix='company-real-smoke-') as state:
     (Path(state)/'isolated-code-home').mkdir()
     env=dict(os.environ,COMPANY_REAL_CODEX=str(ROOT/'app/resources/codex.exe'),COMPANY_COMPACTION_STATE_DIR=state,CODEX_HOME=str(Path(state)/'isolated-code-home'))

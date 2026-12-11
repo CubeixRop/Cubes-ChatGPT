@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+launcher/build/
+publisher/compaction/schema/
+publisher/compaction/*.exe
+publisher/compaction/*results.txt

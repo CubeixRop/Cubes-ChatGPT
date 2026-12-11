@@ -218,8 +218,8 @@ function Read-CompanyApiKey([string]$KeyPath, [bool]$Reset) {
         } catch { $secureKey = $null }
         finally { $encrypted = $null }
     }
-    if (-not $Reset -and $null -eq $secureKey -and $env:XINGCHI_API_KEY) {
-        $secureKey = ConvertTo-SecureString -String $env:XINGCHI_API_KEY -AsPlainText -Force
+    if (-not $Reset -and $null -eq $secureKey -and $env:OPENAI_API_KEY) {
+        $secureKey = ConvertTo-SecureString -String $env:OPENAI_API_KEY -AsPlainText -Force
         if (-not (Test-ApiKey $secureKey)) { $secureKey.Dispose(); $secureKey = $null }
     }
     if ($null -eq $secureKey) {
@@ -282,11 +282,11 @@ try {
     $preflightKey = $null
     try {
         if ($providerInfo.Applies) {
-            if ($providerInfo.AuthKind -eq 'Environment' -and $providerInfo.EnvKey -ceq 'XINGCHI_API_KEY') {
-                $keyFile = Join-Path $companyData 'xingchi-key.dpapi'
+            if ($providerInfo.AuthKind -eq 'Environment' -and $providerInfo.EnvKey -ceq 'OPENAI_API_KEY') {
+                $keyFile = Join-Path $companyData 'openai-api-key.dpapi'
                 $secureKey = Read-CompanyApiKey $keyFile ([bool]$ResetApiKey)
                 $keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
-                try { $env:XINGCHI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
+                try { $env:OPENAI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
                 finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
             } elseif ($ResetApiKey) {
                 throw 'This profile uses custom credentials. Update the selected provider credentials in its configuration before starting again.'
@@ -324,5 +324,5 @@ try {
     Write-Host ('Could not start Cube-GPT: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
 } finally {
-    [Environment]::SetEnvironmentVariable('XINGCHI_API_KEY', $null, 'Process')
+    [Environment]::SetEnvironmentVariable('OPENAI_API_KEY', $null, 'Process')
 }

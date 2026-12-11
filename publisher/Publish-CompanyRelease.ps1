@@ -38,6 +38,20 @@ $rsa = $null
 try {
     $rsa = Read-CompanySigningKey -Path $SigningKeyPath
     Assert-CompanyZipSettings -ZipPath $ZipPath -Repository $Repository -Version $Version -SigningKey $rsa
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $releaseArchive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $compactionEntry = $releaseArchive.GetEntry('ChatGPT-Company/compaction-settings.json')
+        if ($null -eq $compactionEntry) { throw 'Release ZIP is missing compaction-settings.json.' }
+        $compactionSettings = Read-CompanyZipText -Entry $compactionEntry -MaximumBytes 65536 | ConvertFrom-Json -ErrorAction Stop
+        if (-not (Test-CompanyManifestInteger $compactionSettings.completedTurnsPerChat) -or $compactionSettings.completedTurnsPerChat -lt 1) {
+            throw 'Release ZIP has an invalid completedTurnsPerChat setting.'
+        }
+        $completedTurnsPerChat = [long]$compactionSettings.completedTurnsPerChat
+    } finally {
+        $releaseArchive.Dispose()
+    }
     $hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $zipBytes = (Get-Item -LiteralPath $ZipPath).Length
     $assetName = 'ChatGPT-Company-' + $Version + '-win-x64.zip'
@@ -62,10 +76,10 @@ try {
         payload = [Convert]::ToBase64String($payloadBytes)
         signature = [Convert]::ToBase64String($signature)
     }
-    $releaseBody = 'Windows x64 company edition with a configured provider, verified startup updates and context compaction every 90 completed turns per chat. No chat history, personal sessions or API credentials are included. Extract the entire ZIP and run START-CHATGPT.cmd. Close the app before changing versions.'
+    $releaseBody = 'Windows x64 company edition with a configured provider, verified startup updates and context compaction every ' + $completedTurnsPerChat + ' completed turns per chat. No chat history, personal sessions or API credentials are included. Extract the entire ZIP and run START-CHATGPT.cmd. Close the app before changing versions.'
     $metadata = [ordered]@{
         tag_name = $tag
-        name = "Cube's ChatGPT " + $Version
+        name = 'Cube-GPT ' + $Version
         body = $releaseBody
         draft = (-not $Publish)
         prerelease = $false

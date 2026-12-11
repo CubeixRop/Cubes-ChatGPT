@@ -70,7 +70,7 @@ public static class CompanyCli {
     private static CounterFile Counters;
     private static string CounterPath;
     private static bool Enabled = true;
-    private const int Interval = 90;
+    private const int Interval = 80;
     private static bool StorageWarning;
     private static Mutex StorageMutex;
     private static int CompactTimeoutSeconds = 180;
