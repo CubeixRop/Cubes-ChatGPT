@@ -15,7 +15,7 @@ const payload = source.replace(guard, '  /* App-origin guard checked separately;
 const clone = value => JSON.parse(JSON.stringify(value));
 let state = {
   keys: [{ id: 'p', name: 'Main', masked: '••••MAIN', models: ['test-model'], status: 'Ready' }, { id: 'f', name: 'Backup', masked: '••••BACK', models: ['test-model'], status: 'Ready' }],
-  pool: { model: 'test-model', primaryId: 'p', fallbackIds: ['f'], automaticFallback: true, assignments: [{ id: 'p', enabled: true }, { id: 'f', enabled: true }] }, requests: [], status: ''
+  pool: { model: 'test-model', primaryId: 'p', fallbackIds: ['f'], automaticFallback: true, assignments: [{ id: 'p', enabled: true }, { id: 'f', enabled: true }] }, endpoint: 'https://api.xingchiapi.com/v1', requests: [], status: ''
 };
 const operations = [];
 let nextId = 0;
@@ -48,6 +48,11 @@ function broker(_channel, body) {
       state.pool.fallbackIds = state.pool.fallbackIds.filter(id => id !== body.id);
       if (state.pool.primaryId === body.id) state.pool.primaryId = null;
       key.models = []; break;
+    case 'retry':
+      assert.equal(body.requestId, 'deadline-request');
+      state.requests = state.requests.filter(item => item.requestId !== body.requestId); break;
+    case 'cancel':
+      state.requests = state.requests.filter(item => item.requestId !== body.requestId); break;
     case 'delete':
       assert.equal(body.confirm, true);
       state.keys = state.keys.filter(item => item.id !== body.id);
@@ -81,6 +86,7 @@ function broker(_channel, body) {
     const panel = page.locator('#cube-gpt-keys'); await panel.waitFor({ state: 'visible' });
     assert.equal(await panel.getByRole('heading').innerText(), 'API keys for test-model');
     assert.equal(await page.locator('#native-menu').count(), 0, 'Native model menu closes before manager opens');
+    assert.match(await panel.innerText(), /Provider endpoint: https:\/\/api\.xingchiapi\.com\/v1/);
     await panel.getByLabel('Automatic fallback').uncheck();
     await page.waitForFunction(() => document.querySelector('#cube-gpt-keys input[type=checkbox]')?.checked === false);
     assert.equal(state.pool.automaticFallback, false);
@@ -89,6 +95,7 @@ function broker(_channel, body) {
     assert.equal(state.pool.primaryId, 'p', 'Disabling does not promote Fallback');
     await panel.getByRole('button', { name: 'Add API key', exact: true }).click();
     let editor = page.locator('.cube-keys-editor');
+    assert.match(await editor.innerText(), /Use an API key issued for this endpoint/);
     await editor.getByLabel('Name', { exact: true }).fill('<img src=x onerror=alert(1)>');
     await editor.getByLabel('API key', { exact: true }).fill('fake-new-key');
     await editor.getByRole('button', { name: 'Add key', exact: true }).click();
@@ -118,8 +125,28 @@ function broker(_channel, body) {
     await page.locator('.cube-keys-editor').getByRole('button', { name: 'Delete saved key', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('#cube-gpt-keys tbody tr').length === 2);
     assert.equal(state.keys.length, 2);
+    state.requests = [{ requestId: 'deadline-request', model: 'test-model', canRetry: true, canCancel: true, status: 'Capacity recovery timed out', message: 'Recovery ended. Message and attachments retained.' }];
+    const retryRequest = panel.locator('.cube-key-request');
+    await retryRequest.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+    await retryRequest.getByRole('button', { name: 'Manage API keys…', exact: true }).click();
+    assert.equal(await panel.isVisible(), true, 'Manage can reopen an already open modal without InvalidStateError');
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    const deadline = page.locator('[data-cube-gpt-capacity-deadline]');
+    await deadline.waitFor();
+    await page.waitForTimeout(7200);
+    assert.equal(await deadline.isVisible(), true, 'Explicit deadline recovery controls do not auto-dismiss');
+    await deadline.getByRole('button', { name: 'Retry', exact: true }).click();
+    await deadline.waitFor({ state: 'detached' });
+    assert.equal(operations.filter(op => op === 'retry').length, 1, 'Retry sends one explicit request action');
+    state.requests = [{ requestId: 'cancel-request', model: '', canRetry: true, canCancel: true, status: 'Capacity recovery timed out' }];
+    await deadline.waitFor();
+    await deadline.getByRole('button', { name: 'Manage API keys…', exact: true }).click();
+    await panel.waitFor();
+    await panel.locator('.cube-key-request').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.cube-key-request'));
+    assert.equal(state.requests.length, 0);
     assert.deepEqual(errors, []);
-    assert.ok(['state', 'fallback', 'enable', 'add', 'rename', 'order', 'replace', 'delete'].every(op => operations.includes(op)));
-    console.log('Model-menu integration and 8 action paths passed in headless browser with simulated broker.');
+    assert.ok(['state', 'fallback', 'enable', 'add', 'rename', 'order', 'replace', 'delete', 'retry', 'cancel'].every(op => operations.includes(op)));
+    console.log('Model-menu integration and 10 action paths, including persistent deadline recovery, passed in headless browser with simulated broker.');
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

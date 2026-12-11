@@ -337,5 +337,22 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     echo.stdin.close();assert echo.wait(timeout=5)==0 and not echo.stderr.read()
     reports.append('PASS: raw passthrough flushes streaming stdin before EOF (desktop startup regression)')
 
+    s=Session(Path(td)/'credential-error-sanitization')
+    leaked_fixture='sk-fixture-invalid-credential-do-not-persist'
+    raw_error='Error running remote compact task: unexpected status 401 Unauthorized: Incorrect API key provided: '+leaked_fixture+'; auth error code: invalid_api_key'
+    s.event('error',{'threadId':'AUTH-ERROR','error':{'code':401,'message':raw_error}})
+    event=next(m for m in s.seen if m.get('method')=='error' and m.get('params',{}).get('threadId')=='AUTH-ERROR')
+    serialized=json.dumps(event)
+    assert leaked_fixture not in serialized
+    assert 'Manage API keys' in serialized and 'rejected this saved API key' in serialized
+    # Ordinary user content is passed through unchanged even if it discusses an
+    # authentication error; the guard is restricted to protocol error surfaces.
+    original='The docs explain what Incorrect API key provided means.'
+    s.event('assistant/message',{'threadId':'AUTH-ERROR','text':original})
+    ordinary=next(m for m in s.seen if m.get('method')=='assistant/message')
+    assert ordinary['params']['text']==original
+    s.close()
+    reports.append('PASS: invalid-key remote-task errors are actionable and redact credential text; ordinary assistant content remains unchanged')
+
 print('\n'.join(reports))
 (HERE/'test-results.txt').write_text('\n'.join(reports)+'\n',encoding='utf-8')

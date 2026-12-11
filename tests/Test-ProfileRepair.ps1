@@ -33,6 +33,29 @@ function Assert-FailedUnchanged([string]$Path, [string]$Label) {
     Assert-Repair (@(Get-ChildItem -LiteralPath $testRoot -Filter ((Split-Path $Path -Leaf) + '*.dpapi')).Count -eq 0) ($Label + ' no backup needed')
 }
 try {
+    # A new installation copies this exact shipped template. Validate its parsed
+    # destination through the production parser; do not read a user's profile.
+    $template = [IO.File]::ReadAllText((Join-Path $clientRoot 'company-config.toml'))
+    $path = New-TestProfile 'fresh-xingchi' $template
+    $freshInfo = Get-CompanyProfileProvider -ConfigPath $path -PythonPath $PythonPath
+    Assert-Repair ($freshInfo.Applies -and $freshInfo.BrokerEligible) 'fresh Xingchi profile uses managed broker configuration'
+    Assert-Repair ($freshInfo.BaseUrl -ceq 'https://api.xingchiapi.com/v1') 'fresh installation targets Xingchi'
+    Assert-Repair ($freshInfo.AuthKind -eq 'Environment' -and $freshInfo.EnvKey -ceq 'OPENAI_API_KEY' -and -not $freshInfo.SecureKey) 'fresh installation contains no credential'
+    Assert-Repair ($template.Contains('name = "Xingchi"') -and $template.Contains('model_catalog_url = "https://api.xingchiapi.com/v1/models"')) 'fresh display name and catalog match Xingchi endpoint'
+    $result = Invoke-TestRepair $path $true
+    Assert-Repair (-not $result.Changed -and [IO.File]::ReadAllText($path) -ceq $template) 'fresh managed setup preserves exact Xingchi defaults'
+
+    # An upgrade must not redirect an explicitly configured provider to the new
+    # default. Force a real supported migration while retaining both URLs.
+    $upstream = $template.Replace('api.xingchiapi.com', 'api.openai.com').Replace('name = "Xingchi"', 'name = "Existing provider"').Replace('model_reasoning_effort = "max"', 'model_reasoning_effort = "ultra"')
+    $path = New-TestProfile 'existing-openai' $upstream
+    $result = Invoke-TestRepair $path $true
+    $upgradedInfo = Get-CompanyProfileProvider -ConfigPath $path -PythonPath $PythonPath
+    $upgradedText = [IO.File]::ReadAllText($path)
+    Assert-Repair $result.Changed 'existing provider fixture actually migrated'
+    Assert-Repair ($upgradedInfo.BaseUrl -ceq 'https://api.openai.com/v1') 'upgrade preserves existing nondefault provider endpoint'
+    Assert-Repair ($upgradedText.Contains('model_catalog_url = "https://api.openai.com/v1/models"') -and $upgradedText.Contains('name = "Existing provider"')) 'upgrade preserves existing catalog and provider name'
+
     $legacy = @'
 # preference and credential fixture; never a real provider credential
 model = "gpt-6.1-sol"
@@ -55,6 +78,8 @@ appearanceTheme = "light"
     $result = Invoke-TestRepair $path $true
     $changed = [IO.File]::ReadAllText($path)
     Assert-Repair ($result.Changed -and $result.Applies) 'legacy profile migrated'
+    $legacyInfo = Get-CompanyProfileProvider -ConfigPath $path -PythonPath $PythonPath
+    Assert-Repair ($legacyInfo.BaseUrl -ceq 'https://api.xingchiapi.com/v1') 'upgrade preserves existing Xingchi endpoint'
     Assert-Repair ($changed.Contains('model_reasoning_effort = "max"') -and $changed.Contains('appearanceTheme = "light"')) 'personal preferences retained'
     Assert-Repair ($changed.Contains('[model_providers.Wrong]') -and $changed.Contains('stream_max_retries = 999')) 'header-looking multiline text retained'
     foreach ($expected in @('request_max_retries = 4', 'stream_max_retries = 8', 'stream_idle_timeout_ms = 600000', 'requires_openai_auth = false', 'env_key = "OPENAI_API_KEY"')) {
@@ -245,7 +270,7 @@ appearanceTheme = "light"
     Assert-Repair ($launcher.Contains('Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth')) 'launcher migrates existing company profile'
     Assert-Repair ($launcher.Contains('Start-CompanyBroker $bundle $companyData $providerInfo')) 'launcher starts the request-level manager'
     Assert-Repair (-not $launcher.Contains('Test-CompanyProviderKey -SecureKey $preflightKey')) 'single-key model-list checks do not block pool management at startup'
-    Assert-Repair ($launcher.Contains("'api-keys.dpapi'") -and $launcher.Contains("'xingchi-key.dpapi'")) 'existing library and legacy saved key migrate without re-entry'
+    Assert-Repair (-not [regex]::IsMatch($launcher, '(?im)^\s*[^#\r\n]*\bRead-Host\b')) 'startup never asks for an API key; managed entry is in the app'
     Write-Output ('PASS: ' + $script:checks + ' offline profile repair assertions; no provider requests or model completions sent.')
 } finally {
     # Delete only the isolated directory created by this test, never a profile.

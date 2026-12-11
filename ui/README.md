@@ -26,7 +26,7 @@ separate packaged-app check.
 Build into a new isolated output path:
 
 ```powershell
-python ui/patch_app.py --source '<original-app.asar>' --output '<new-app.asar>' --report '<new-audit.json>'
+python ui/patch_app.py --source '<original-app.asar>' --output '<new-app.asar>' --report '<new-audit.json>' --source-exe '<original-ChatGPT.exe>' --output-exe '<new-ChatGPT.exe>'
 ```
 
 Run offline integrity and native bridge checks:
@@ -50,6 +50,30 @@ the harness. It is neither a packaged-app test nor live-provider verification.
 The separate bridge checks verify rejection of untrusted frames, invalid
 operations, and invalid local endpoints.
 
-Before publishing, verify model-menu placement, actual native IPC, real broker
-CRUD, streaming status, cancellation, keyboard interaction, and screenshots in
-the packaged app using an isolated demonstration profile.
+The pinned native executable enforces the archive's header hash. The patcher
+updates its fixed-size integrity resource to match the new archive rather than
+disabling verification. This intentional executable change invalidates the
+original vendor Authenticode signature. Cube-GPT's signed package metadata must
+cover the resulting executable and archive together.
+
+The 1.1.7 packaged-app check used an isolated profile with fake credentials on a
+hidden native Windows desktop. Actual model-menu placement, native IPC, add,
+replace, rename, assignment, enabled controls, Primary selection, Fallback order,
+removal and deletion were exercised through the app. Nonsecret broker metadata
+was read back after the actions. A deliberately prepared second-model assignment
+verified the deletion warning and global scope; it was not a provider model.
+
+The finished UI also displayed real broker capacity states from a synthetic
+local provider: Primary cooling down, Fallback in use, and queued waiting.
+Clicking its actual Cancel control returned `499 cancelled` and left no queued
+request. These checks are not live Xingchi concurrency verification.
+
+The app, bundled CLI and broker were then launched from the signed updater's
+verified 1.1.7 target, using the same isolated profile. The key library and model
+assignments persisted, and the in-app management panel still opened. This empty
+demonstration profile does not establish preservation of existing chat history.
+
+Real captures and six rendered tutorial pictures are indexed in
+[`docs/tutorial-1.1.7/README.md`](../docs/tutorial-1.1.7/README.md). The tutorial
+uses framing and explanatory text around original captures; it does not
+fabricate application UI.

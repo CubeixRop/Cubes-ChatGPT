@@ -35,11 +35,16 @@
     if (!message || message === lastNotice) return;
     lastNotice = message;
     let toast = document.getElementById('cube-gpt-key-notice');
-    if (!toast) { toast = node('div', '', 'cube-key-notice'); toast.id = 'cube-gpt-key-notice'; toast.setAttribute('role', 'status'); document.body.append(toast); }
+    if (!toast) { toast = node('div', '', 'cube-key-notice'); toast.id = 'cube-gpt-key-notice'; toast.setAttribute('role', 'status'); noticeHost().append(toast); }
     toast.textContent = message;
     toast.hidden = false;
     clearTimeout(notice.timeout);
     notice.timeout = setTimeout(() => { toast.hidden = true; }, 7000);
+  }
+  function noticeHost() {
+    let host = document.getElementById('cube-gpt-key-notices');
+    if (!host) { host = node('div', undefined, 'cube-key-notices'); host.id = 'cube-gpt-key-notices'; document.body.append(host); }
+    return host;
   }
   async function refresh() {
     if (!activeModel || refreshBusy || mutationBusy) return;
@@ -51,14 +56,49 @@
       state = next;
       renderMenu();
       if (dialog?.open) renderState();
+      const timedOut = (state.requests || []).filter(request => request.canRetry);
+      renderCapacityDeadlines(timedOut);
       const message = typeof state.status === 'string' ? state.status : state.status?.message;
       if (message) notice(message);
-      const waiting = (state.requests || []).filter(request => request.model === activeModel && /waiting|capacity/i.test(request.status || ''));
+      const waiting = (state.requests || []).filter(request => request.model === activeModel && !request.canRetry && /waiting|capacity/i.test(request.status || ''));
       if (waiting.length) notice('All eligible keys are busy. Waiting for capacity. Open API keys to cancel.');
     } catch (e) {
       if (dialog?.open) error(e.message);
       if (menuHost?.isConnected) renderMenu(e.message);
     } finally { refreshBusy = false; }
+  }
+  function renderCapacityDeadlines(requests) {
+    const active = new Set(requests.map(request => request.requestId));
+    for (const toast of document.querySelectorAll('[data-cube-gpt-capacity-deadline]')) {
+      if (!active.has(toast.dataset.requestId)) toast.remove();
+    }
+    for (const request of requests) {
+      if (document.querySelector(`[data-cube-gpt-capacity-deadline][data-request-id="${CSS.escape(request.requestId)}"]`)) continue;
+      const toast = node('section', undefined, 'cube-key-notice');
+      toast.dataset.cubeGptCapacityDeadline = '';
+      toast.dataset.requestId = request.requestId;
+      toast.setAttribute('role', 'alert');
+      toast.append(node('strong', `Capacity recovery ended · ${request.model || 'provider metadata or files'}`));
+      toast.append(node('div', request.message || 'The 60-second capacity deadline ended. Your message and attachments are still waiting here.'));
+      const message = toast.lastChild;
+      const actions = node('div', undefined, 'cube-key-actions');
+      const retry = button('Retry', async () => {
+        retry.disabled = true;
+        try {
+          activeModel = request.model || activeModel; state = await api('retry', { requestId: request.requestId });
+          toast.remove(); renderState(); renderMenu(); await refresh();
+        } catch (e) { message.textContent = e.message; retry.disabled = false; }
+      }, 'cube-key-primary');
+      const manage = button('Manage API keys…', () => {
+        activeModel = request.model || activeModel; state = null; openPanel();
+      });
+      actions.append(retry, manage);
+      if (request.canCancel) actions.append(button('Cancel', async () => {
+        try { await api('cancel', { requestId: request.requestId }); toast.remove(); await refresh(); }
+        catch (e) { message.textContent = e.message; }
+      }));
+      toast.append(actions); noticeHost().append(toast);
+    }
   }
   async function mutate(op, fields) {
     if (mutationBusy) return;
@@ -145,6 +185,7 @@
     if (replacing) {
       form.append(node('p', `This replaces the credential for every model using “${key.name}”: ${(key.models || []).join(', ') || activeModel}.`, 'cube-key-scope'));
     }
+    if (state?.endpoint) form.append(node('p', `Provider endpoint: ${state.endpoint}. Use an API key issued for this endpoint.`, 'cube-key-scope'));
     const actions = node('div', undefined, 'cube-key-actions');
     actions.append(button('Cancel', () => formDialog.close()));
     const save = node('button', key ? 'Save changes' : 'Add key', 'cube-key-primary'); save.type = 'submit'; actions.append(save); form.append(actions);
@@ -192,6 +233,7 @@
     const tools = node('div', undefined, 'cube-key-toolbar');
     tools.append(toggle('Automatic fallback', !!state.pool.automaticFallback, enabled => mutate('fallback', { enabled })), button('Add API key', () => showEditor(), 'cube-key-primary'));
     tableHost.append(tools);
+    if (state.endpoint) tableHost.append(node('p', `Provider endpoint: ${state.endpoint}. Keys must be issued for this endpoint.`, 'cube-key-muted'));
     const scroll = node('div', undefined, 'cube-key-table-scroll'), table = node('table');
     const head = node('thead'), headers = node('tr');
     for (const name of ['Name', 'Masked API key', 'Enabled', 'Priority', 'Status', 'Actions']) headers.append(node('th', name));
@@ -237,6 +279,11 @@
     for (const request of requests) {
       const item = node('div', undefined, 'cube-key-request');
       item.append(node('span', request.message || request.status || 'Request in progress'));
+      if (request.canRetry) item.append(button('Retry', async () => {
+        try { state = await api('retry', { model: request.model || activeModel, requestId: request.requestId }); renderState(); await refresh(); }
+        catch (e) { error(e.message); }
+      }, 'cube-key-primary'));
+      if (request.canRetry) item.append(button('Manage API keys…', () => { activeModel = request.model || activeModel; openPanel(); }));
       if (request.canCancel && (request.requestId || request.id)) item.append(button('Cancel', () => mutate('cancel', { requestId: request.requestId || request.id })));
       tableHost.append(item);
     }
@@ -263,7 +310,8 @@
       dialog.addEventListener('close', () => { error(''); if (trigger?.isConnected) trigger.focus(); });
     }
     modelLabel.textContent = `API keys for ${activeModel}`;
-    dialog.showModal(); error('');
+    if (!dialog.open) dialog.showModal();
+    error('');
     if (state?.pool?.model === activeModel) renderState();
     await refresh();
   }

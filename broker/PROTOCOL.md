@@ -6,12 +6,18 @@ The result uses the Windows .NET Framework 4 runtime and no downloaded dependenc
 Start with:
 
 ```
-company-broker.exe --profile <company-data-directory> --provider <https-base-url> --model <default-model-id> --session <private-session-file> --owner-pid <startup-process-id>
+company-broker.exe --profile <company-data-directory> --provider <https-base-url> [--model <default-model-id>] --session <private-session-file> --owner-pid <startup-process-id>
 ```
 
 The profile directory is the directory containing the legacy
 `openai-api-key.dpapi`, rather than its nested CLI home. The provider base URL is
-the configured upstream base, for example `https://api.openai.com/v1`.
+the configured upstream base, for example `https://api.xingchiapi.com/v1`.
+An existing profile may legitimately omit `model`. The manager then leaves model
+selection to the bundled runtime and creates an assignment pool only when a real
+model is supplied. It does not write or invent a default model. Responses and image
+requests must identify a model if the profile has none. Model catalog reads and
+model-less file operations use the saved credential library with remote-object
+ownership restrictions instead of requiring a model pool.
 The server binds only `127.0.0.1`, chooses a random free port, and writes:
 
 ```json
@@ -56,7 +62,9 @@ library from the retained legacy file. Both `openai-api-key.dpapi` and the older
 ## Administration contract
 
 All administration uses JSON `POST /admin`. Each request has `op` and optionally
-`model` (the configured default is used when omitted).
+`model` (the configured default is used when omitted). Pool operations require a
+real model. `discover`, `owner`, and `shutdown` do not require a model or create a
+placeholder pool.
 
 | Operation | Additional fields |
 | --- | --- |
@@ -73,6 +81,7 @@ All administration uses JSON `POST /admin`. Each request has `op` and optionally
 | fallback | model, enabled: boolean |
 | discover | id |
 | cancel | requestId |
+| retry | requestId (only a request stopped at its capacity deadline) |
 
 State and mutation results are:
 
@@ -92,9 +101,25 @@ State and mutation results are:
 is specific to the selected model and assignment. `keys[].models` identifies the
 scope affected by replacing or deleting the saved credential.
 
-Discover is an isolated `/models` call using the selected saved credential and
+Discover is a `/models` call using only the explicitly selected saved credential and
 returns `{models:[...],credentialValid:true,canListModels:true,modelExecutionVerified:false}`.
-A 403 model-list failure does not claim that model execution is denied.
+It participates in the same fair queue, cancellation, in-flight accounting, and
+credential/endpoint cooldowns as ordinary requests. An explicit Check models action
+may revalidate a credential marked Needs attention; successful listing clears its
+authentication flag, while preserving model-specific permission failures. A 403
+model-list failure does not mark a model assignment denied or claim that model
+execution is denied.
+
+Native `GET /models` and `GET /models/{id}` also operate independently of model
+execution permissions and assignments. They prefer the configured default pool's
+saved Primary when present, then the stable library order. Listing is metadata
+access, so a disabled or removed model assignment does not prohibit checking that
+saved credential's catalog. An authentication or listing-permission rejection is
+returned without automatic credential rotation. Credential and endpoint cooldowns
+still apply; a model-specific execution cooldown alone does not block listing.
+When a recognized metadata rejection has model scope but no model identity, its
+cooldown is conservatively widened to endpoint scope (or credential scope for a
+credential-model rule).
 
 Errors use `{error:{code,message}}` and an appropriate HTTP status. Error bodies
 from upstream are not forwarded verbatim because they may echo credentials.
@@ -143,6 +168,15 @@ Fallback before retrying that rejected Primary. A new logical request prefers
 Primary again. After every candidate rejects a recovery round, another round may
 begin within the same original deadline. The manager counts in-flight work per credential;
 it does not invent a provider concurrency quota from that count.
+
+At the deadline, automatic attempts stop. The existing local HTTP request remains
+pending with its original body and attachments while its client stays connected.
+State exposes `canRetry:true`, `canCancel:true`, and an actionable message. The
+in-app persistent notice offers Retry, Manage API keys, and Cancel. Only an explicit
+Retry starts a new 60-second recovery period, queues the same provider request at
+the back, and clears its rejected-attempt round; cooldowns are still honored.
+It does not replay the entire chat turn. Disconnect or cancellation ends this
+pending request rather than persisting its potentially private body to disk.
 
 Remote response/file IDs are tracked by hashed identifier and credential revision
 inside encrypted storage. Known state is pinned to its creating credential.

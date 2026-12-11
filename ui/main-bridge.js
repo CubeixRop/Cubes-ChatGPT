@@ -5,7 +5,7 @@
   const fs = require('node:fs');
   const http = require('node:http');
   const channel = 'cube-gpt:keys';
-  const operations = new Set(['state', 'add', 'rename', 'replace', 'assign', 'enable', 'primary', 'order', 'remove', 'delete', 'fallback', 'discover', 'cancel']);
+  const operations = new Set(['state', 'add', 'rename', 'replace', 'assign', 'enable', 'primary', 'order', 'remove', 'delete', 'fallback', 'discover', 'cancel', 'retry']);
   function trustedFrame(event) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {

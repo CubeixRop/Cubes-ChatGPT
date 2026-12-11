@@ -7,7 +7,7 @@ The 1.1.7 implementation is being verified. Use the [published releases](https:/
 ## First launch
 
 1. Download the one-app **Cube-GPT Windows x64 EXE** from the release page. Open it to prepare the bundled app and runtime; manual ZIP extraction is unnecessary.
-2. Enter your API key in the masked credential window and choose **Open Cube-GPT**. A new installation uses the included endpoint, currently OpenAI. An upgrade preserves its existing endpoint, including an existing Xingchi configuration. Use a credential issued for that endpoint.
+2. Cube-GPT opens without asking for an API key. Select a model, open its menu, and choose **Manage API keys… → Add API key**. A new installation uses **Xingchi** at `https://api.xingchiapi.com/v1`; add a Xingchi credential in that panel. An upgrade preserves its existing provider endpoint. Use a credential issued for the endpoint shown in the key manager.
 3. Open **Cube-GPT** from the desktop shortcut on later launches. Existing managed installations migrate their saved credential to **Primary key** without asking for it again.
 4. Choose **New chat**, select a model, and send a message. Use models and tools allowed by your provider credential.
 
@@ -43,7 +43,7 @@ With Automatic fallback **On**, enabled Fallbacks can serve requests when the us
 
 Multiple credentials may share an account, project, model, or upstream-provider limit. More keys do not guarantee more capacity. Xingchi capacity codes can describe a user or upstream account limit, so this release applies a conservative endpoint-wide cooldown instead of assuming independent capacity. It honors `Retry-After` and never retries early to fit inside the deadline.
 
-Capacity recovery has one **60-second** deadline for a logical provider request, including all attempts and waiting. The panel shows waiting work and **Cancel**. Cancellation removes queued work and prevents further attempts. Once execution is accepted, that deadline stops applying and the answer can finish normally. At the deadline, retain the message and attachments and use Retry or Manage API keys to recover.
+Capacity recovery has one **60-second** deadline for a logical provider request, including all attempts and waiting. The panel shows waiting work and **Cancel**. Cancellation removes queued work and prevents further attempts. Once execution is accepted, that deadline stops applying and the answer can finish normally. At the deadline, automatic attempts stop and persistent **Retry**, **Manage API keys…**, and **Cancel** controls appear. The pending request retains the message and attachments while the app connection remains open. Retry explicitly starts a new 60-second recovery period for that request; it does not replay the whole chat turn. Closing or canceling the request ends that pending recovery.
 
 Authentication, exhausted credit, billing, model permissions, policy refusals, unknown HTTP 429 errors, and ambiguous network failures do not cause automatic rotation. An invalid Primary needs replacement, a different chosen Primary, or explicit disabling with Automatic fallback On. Partial output, accepted tool calls, and possibly completed operations are never automatically replayed on another key. Check the result before explicitly retrying an operation with side effects.
 
@@ -53,11 +53,13 @@ The same model, reasoning setting, instructions, tools, local history, summaries
 
 Provider-stored responses and uploaded files may belong to a credential, project, or account. Known remote IDs stay bound to their creating credential revision. Older unknown IDs are conservatively bound to the initial credential that uses them. If a Fallback cannot safely use required remote state, Cube-GPT reports the limitation and does not omit context. Replacing or deleting the owner credential may require a new conversation or uploading the relevant file again with a compatible credential. Retain original files when needed.
 
+Readable local history can follow permitted capacity fallback. Encrypted reasoning and compaction context stays bound to its creating credential; cross-account portability has not been verified. Unknown legacy encrypted context, conflicting owners, or a replaced or deleted owner produces an explicit error before sending the request. Cube-GPT does not omit that context or move it to another key. Keep the original credential available, or explicitly start a new chat with readable context you choose.
+
 The bundled runtime uses authenticated HTTP and streaming SSE through the local manager. Provider WebSocket transport is disabled for this release. The manager listens only on `127.0.0.1`, requires a private per-session capability, rejects browser-origin requests, and does not follow provider redirects. Profiles with unmanaged inline provider authorization retain their configuration; the managed key panel is unavailable until they use the supported managed credential configuration.
 
 ## Images, access, and compaction
 
-Ask **Create an image of a blue cube on a desk.** Image creation is enabled in company configuration, but the provider, model, and credential must support the tool. Image operations may consume separate credits. A model-list check does not verify image permissions. See release verification notes for checks actually completed.
+Ask **Create an image of a blue cube on a desk.** Image creation is enabled in company configuration, but the provider, model, and credential must support the tool. Image operations may consume separate credits. A model-list check does not verify image permissions. During 1.1.7 verification, both designated Xingchi credentials returned **Image generation is not enabled for this group**. A compatible local provider fixture completed the actual bundled app-server's native image operation, but live image creation remains blocked by provider permission. See the [image verification evidence](docs/1.1.7-image-verification.md).
 
 To change local tool access, close Cube-GPT and open **Cube-GPT Access Settings** from the desktop. Choose **Standard access** or **Full access**, review the description, and save. Full access allows local tools broader access to files and commands under your Windows account. It does not grant provider model or image permissions.
 
@@ -71,7 +73,7 @@ App updates include the matching native app, UI integration, request manager, an
 
 | Download | Use |
 | --- | --- |
-| Windows EXE | The one-app entry point. It prepares supporting files and asks for an initial credential when needed. |
+| Windows EXE | The one-app entry point. It prepares supporting files and opens Cube-GPT; add credentials in the model menu. |
 | Full Windows ZIP | Extract the entire package and run `START-CHATGPT.cmd`. |
 | 1.1.7 repair ZIP | Only for an unmodified, extracted **1.1.6 full ZIP** installation. Close it, extract the repair elsewhere, and run `APPLY-REPAIR.cmd` to select its `ChatGPT-Company` folder. |
 | `company-update.json` | Signed automatic-update metadata; users do not need to open it. |
@@ -87,6 +89,12 @@ The [picture guide](docs/Cube-GPT-Guide.html) uses isolated demonstration data a
 ![Add a Primary and ordered Fallback credentials](docs/Cube-GPT-Guide-2.png)
 
 ![Change assignments and understand capacity status](docs/Cube-GPT-Guide-3.png)
+
+![Observe capacity status, waiting, and cancellation](docs/Cube-GPT-Guide-4.png)
+
+![Replace a credential, remove an assignment, or delete a saved key](docs/Cube-GPT-Guide-5.png)
+
+![Choose access and understand images, updates, and compaction](docs/Cube-GPT-Guide-6.png)
 
 ## Privacy and package integrity
 

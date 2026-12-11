@@ -34,6 +34,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             payload = {}
         with self.server.lock:
             self.server.calls.append((key, self.path, payload))
+            self.server.request_headers.append({name.lower(): value for name, value in self.headers.items()})
             behaviour = self.server.behaviours.get(key)
         if callable(behaviour):
             return behaviour(self, payload)
@@ -73,6 +74,7 @@ class BrokerTests(unittest.TestCase):
         self.server.daemon_threads = True
         self.server.behaviours = {}
         self.server.calls = []
+        self.server.request_headers = []
         self.server.lock = threading.Lock()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -85,12 +87,12 @@ class BrokerTests(unittest.TestCase):
         self.process = None
         self.start()
 
-    def start(self, *extra):
+    def start(self, *extra, default_model='fixture-model'):
         self.session_path.unlink(missing_ok=True)
         self.process = subprocess.Popen([
             str(EXE), '--profile', str(self.profile), '--provider',
             f'http://127.0.0.1:{self.server.server_port}/v1',
-            '--model', 'fixture-model', '--session', str(self.session_path),
+            *(['--model', default_model] if default_model is not None else []), '--session', str(self.session_path),
             '--test-upstream-http', '--capacity-policy', str(self.policy),
             '--test-recovery-seconds', '2', *extra,
         ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -141,6 +143,15 @@ class BrokerTests(unittest.TestCase):
 
     def request(self, **kwargs):
         return self.call('/v1/responses', {'model': 'fixture-model', 'input': 'fixture input', **kwargs})
+
+    def wait_for_retry(self, timeout=4):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            request = next((item for item in self.admin('state')['requests'] if item.get('canRetry')), None)
+            if request:
+                return request
+            time.sleep(.025)
+        self.fail('Capacity deadline did not expose Retry and preserved waiting work.')
 
     def raw(self, suffix, body=b'', method='POST', path='/v1/responses'):
         port = int(self.session['baseUrl'].split(':')[2].split('/')[0])
@@ -255,23 +266,69 @@ class BrokerTests(unittest.TestCase):
         self.keys()
         third = self.add('Fallback 2', 'fixture-fallback2')
         self.server.behaviours.update({'fixture-primary': 'fixture_concurrency_full', 'fixture-fallback': 'fixture_concurrency_full'})
-        status, result = self.request(reasoning={'effort': 'max'}, tools=[{'type': 'image_generation'}])
+        payload = {
+            'model': 'fixture-model',
+            'input': [
+                {'type': 'message', 'role': 'user', 'content': [
+                    {'type': 'input_text', 'text': 'Describe this fixture and retain the task context.'},
+                    {'type': 'input_image', 'image_url': 'data:image/png;base64,aW1hZ2UtZml4dHVyZQ=='},
+                ]},
+                {'type': 'message', 'role': 'assistant', 'content': [
+                    {'type': 'output_text', 'text': 'Compaction summary: the fixture is a small blue square; the user asked for a concise description.'},
+                ]},
+                {'type': 'function_call', 'call_id': 'call_fixture_lookup', 'name': 'lookup_fixture', 'arguments': '{"item":"blue square"}'},
+                {'type': 'function_call_output', 'call_id': 'call_fixture_lookup', 'output': '{"matches":["blue square"],"count":1}'},
+            ],
+            'tools': [{
+                'type': 'function', 'name': 'lookup_fixture',
+                'description': 'Look up an item in the synthetic fixture catalog.',
+                'parameters': {'type': 'object', 'properties': {'item': {'type': 'string'}}, 'required': ['item'], 'additionalProperties': False},
+                'strict': True,
+            }],
+            'tool_choice': 'auto',
+            'reasoning': {'effort': 'high', 'summary': 'auto'},
+            'metadata': {'fixture': 'portable-context-fallback'},
+        }
+        status, result = self.call('/v1/responses', payload)
         self.assertEqual(status, 200, result)
         self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback', 'fixture-fallback2'])
-        self.assertEqual(self.server.calls[0][2], self.server.calls[-1][2])
+        self.assertEqual([x[2] for x in self.server.calls], [payload, payload, payload])
         self.assertEqual(self.admin('state')['pool']['fallbackIds'][-1], third)
 
     def test_fallback_off_waits_once_then_times_out_without_using_fallback(self):
         self.keys()
         self.admin('fallback', enabled=False)
-        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
-        start = time.monotonic()
-        status, result = self.request()
-        self.assertEqual(status, 429, result)
-        self.assertEqual(result['error']['code'], 'capacity_wait_timeout')
-        self.assertGreaterEqual(time.monotonic() - start, 1.8)
-        self.assertLess(time.monotonic() - start, 3.5)
-        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary'])
+        attempts = 0
+        payload = {'model': 'fixture-model', 'input': [{'type': 'message', 'role': 'user', 'content': [
+            {'type': 'input_text', 'text': 'Keep this user turn while waiting.'},
+            {'type': 'input_image', 'image_url': 'data:image/png;base64,aW1hZ2UtZml4dHVyZQ=='},
+        ]}]}
+        def primary(h, body):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return h.reply(429, {'error': {'code': 'fixture_concurrency_full'}}, {'Retry-After': '2'})
+            return h.reply(200, {'id': 'resp_after_user_retry', 'output': [{'text': 'fixture result'}]})
+        self.server.behaviours['fixture-primary'] = primary
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(self.call, '/v1/responses', payload)
+            deadline = time.monotonic() + 4
+            timed_out = None
+            while time.monotonic() < deadline:
+                requests = self.admin('state')['requests']
+                timed_out = next((item for item in requests if item.get('canRetry')), None)
+                if timed_out:
+                    break
+                time.sleep(.025)
+            self.assertIsNotNone(timed_out, 'The deadline must expose a user-controlled retry.')
+            self.assertTrue(timed_out['canCancel'])
+            self.assertIn('message', timed_out)
+            self.assertEqual(len(self.server.calls), 1, 'Automatic attempts must stop at the single deadline.')
+            self.admin('retry', requestId=timed_out['requestId'])
+            status, result = pending.result(timeout=5)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['id'], 'resp_after_user_retry')
+        self.assertEqual([x[2] for x in self.server.calls], [payload, payload])
 
     def test_missing_disabled_and_deleted_primary_never_promotes_fallback(self):
         first, second = self.keys()
@@ -314,7 +371,9 @@ class BrokerTests(unittest.TestCase):
                 time.sleep(.025)
             status, result = self.call('/v1/responses', {'model': 'fixture-model-2', 'input': 'fixture'})
             self.assertEqual(status, 200, result)
-            self.assertEqual(blocked.result(timeout=4)[0], 429)
+            expired = self.wait_for_retry()
+            self.admin('cancel', requestId=expired['requestId'])
+            self.assertEqual(blocked.result(timeout=2)[0], 499)
         self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-primary'])
 
     def test_model_denial_is_separate_from_tool_policy_failure(self):
@@ -349,13 +408,86 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual([x[0] for x in self.server.calls].count('fixture-primary'), 1)
         self.assertEqual([x[0] for x in self.server.calls].count('fixture-fallback'), 5)
 
-    def test_billing_and_unknown_429_do_not_rotate(self):
+    def test_unknown_429_billing_limit_exhausted_credit_and_policy_failures_do_not_rotate(self):
         self.keys()
-        self.server.behaviours['fixture-primary'] = 'insufficient_quota'
-        status, result = self.request()
-        self.assertEqual(status, 429)
-        self.assertEqual(result['error']['code'], 'insufficient_quota')
-        self.assertEqual(len(self.server.calls), 1)
+        failures = [
+            (429, 'unclassified_rate_event', 'provider_rejected'),
+            (429, 'organization_spend_limit_exceeded', 'organization_spend_limit_exceeded'),
+            (429, 'credit_balance_exhausted', 'credit_balance_exhausted'),
+            (403, 'content_policy_violation', 'content_policy_violation'),
+        ]
+        for index, (upstream_status, upstream_code, expected_code) in enumerate(failures):
+            with self.subTest(upstream_status=upstream_status, upstream_code=upstream_code):
+                self.server.behaviours['fixture-primary'] = lambda h, p, status=upstream_status, code=upstream_code: h.reply(status, {'error': {'code': code}})
+                status, result = self.request(input=f'failure fixture {index}')
+                self.assertEqual(status, upstream_status, result)
+                self.assertEqual(result['error']['code'], expected_code)
+                self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary'] * (index + 1))
+
+    def test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed(self):
+        primary_id, fallback_id = self.keys()
+        primary_attempts = 0
+        third_primary_entered = threading.Event()
+        release_third_primary = threading.Event()
+        first_fallback_entered = threading.Event()
+        release_first_fallback = threading.Event()
+        def primary(h, payload):
+            nonlocal primary_attempts
+            primary_attempts += 1
+            if primary_attempts == 1:
+                return h.reply(429, {'error': {'code': 'fixture_shared_capacity'}}, {'Retry-After': '1'})
+            if payload.get('input') == 'fifo-third':
+                third_primary_entered.set()
+                release_third_primary.wait(3)
+            return h.reply(200, {'output': 'fixture result'})
+        def fallback(h, payload):
+            if payload.get('input') == 'fifo-first':
+                first_fallback_entered.set()
+                release_first_fallback.wait(3)
+            return h.reply(200, {'output': 'fixture result'})
+        self.server.behaviours['fixture-primary'] = primary
+        self.server.behaviours['fixture-fallback'] = fallback
+        def await_waiters(count):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                requests = self.admin('state')['requests']
+                if len(requests) >= count and all(item['status'].startswith('All enabled keys are busy.') for item in requests[:count]):
+                    return requests
+                time.sleep(.025)
+            self.fail(f'Expected {count} capacity waiters; got {requests!r}')
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+            first = executor.submit(self.call, '/v1/responses', {'model': 'fixture-model', 'input': 'fifo-first'})
+            first_waiters = await_waiters(1)
+            second = executor.submit(self.call, '/v1/responses', {'model': 'fixture-model', 'input': 'fifo-cancelled'})
+            second_waiters = await_waiters(2)
+            third = executor.submit(self.call, '/v1/responses', {'model': 'fixture-model', 'input': 'fifo-third'})
+            queued = await_waiters(3)
+            first_id = first_waiters[0]['requestId']
+            second_id = next(item['requestId'] for item in second_waiters if item['requestId'] != first_id)
+            third_id = next(item['requestId'] for item in queued if item['requestId'] not in {first_id, second_id})
+            self.assertEqual([item['requestId'] for item in queued], [first_id, second_id, third_id])
+            self.admin('cancel', requestId=queued[1]['requestId'])
+            self.assertEqual(second.result(timeout=2)[0], 499)
+            try:
+                self.assertTrue(first_fallback_entered.wait(4), 'First request never became an in-flight Fallback request.')
+                self.assertTrue(third_primary_entered.wait(4), 'Third request never reached the Primary provider fixture.')
+                assigned = {item['requestId']: item for item in self.admin('state')['requests']}
+                self.assertEqual(assigned[first_id]['keyId'], fallback_id)
+                self.assertEqual(assigned[third_id]['keyId'], primary_id)
+            finally:
+                release_first_fallback.set()
+                release_third_primary.set()
+            first_result = first.result(timeout=6)
+            third_result = third.result(timeout=6)
+
+        self.assertEqual(first_result[0], 200, first_result)
+        self.assertEqual(third_result[0], 200, third_result)
+        self.assertCountEqual([(key, payload.get('input')) for key, _, payload in self.server.calls], [
+            ('fixture-primary', 'fifo-first'),
+            ('fixture-fallback', 'fifo-first'),
+            ('fixture-primary', 'fifo-third'),
+        ])
 
     def test_invalid_key_shared_health_and_no_automatic_rotation(self):
         first, second = self.keys()
@@ -373,8 +505,16 @@ class BrokerTests(unittest.TestCase):
     def test_shared_limit_does_not_try_other_key_before_retry_after(self):
         self.keys()
         self.server.behaviours['fixture-primary'] = 'fixture_shared_capacity'
-        status, result = self.request()
-        self.assertEqual(status, 429, result)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(self.request)
+            expired = self.wait_for_retry()
+            # Neither automatic attempts nor an early Fallback may escape the
+            # shared cooldown while the request awaits an explicit user action.
+            time.sleep(.2)
+            self.assertEqual(len(self.server.calls), 1)
+            self.admin('cancel', requestId=expired['requestId'])
+            status, result = pending.result(timeout=2)
+        self.assertEqual(status, 499, result)
         self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary'])
 
     def test_shared_cooldown_then_fallback_before_rejected_primary(self):
@@ -408,6 +548,115 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(result['models'], ['fixture-model', 'fixture-model-2'])
         self.assertFalse(result['modelExecutionVerified'])
         self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+        self.assertEqual(self.server.request_headers[-1]['user-agent'], 'Cube-GPT/1.1.7')
+        self.assertEqual(self.server.request_headers[-1]['accept'], 'application/json')
+
+    def test_native_catalog_does_not_depend_on_model_execution_or_assignments(self):
+        first, second = self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(404, {'error': {'code': 'model_not_found'}}) if h.path == '/v1/responses' else h.reply(200, {'data': [{'id': 'different-model'}]})
+        self.assertEqual(self.request()[0], 404)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Unavailable for this model')
+        status, catalog = self.call('/v1/models')
+        self.assertEqual(status, 200, catalog)
+        self.assertEqual(catalog['data'], [{'id': 'different-model'}])
+        self.admin('remove', id=first)
+        self.admin('remove', id=second)
+        self.admin('fallback', enabled=False)
+        self.assertEqual(self.call('/v1/models')[0], 200)
+        self.assertEqual(self.admin('state')['pool']['assignments'], [])
+        self.assertEqual(self.request()[1]['error']['code'], 'no_enabled_keys')
+
+    def test_catalog_auth_and_listing_denial_do_not_rotate_or_mark_model_denied(self):
+        first, second = self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(403, {'error': {'code': 'model_access_denied'}})
+        self.assertEqual(self.call('/v1/models')[0], 403)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Ready')
+        self.assertEqual(self.call('/admin', {'op': 'discover', 'id': first})[0], 403)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Ready')
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(401, {'error': {'code': 'invalid_api_key'}})
+        self.assertEqual(self.call('/v1/models')[0], 401)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Needs attention')
+        self.assertNotIn('fixture-fallback', [call[0] for call in self.server.calls])
+
+    def test_explicit_discovery_revalidates_only_named_key_and_shares_inflight_state(self):
+        first, second = self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(401, {'error': {'code': 'invalid_api_key'}})
+        self.assertEqual(self.request()[0], 401)
+        entered, release = threading.Event(), threading.Event()
+        def discovery(h, p):
+            entered.set()
+            release.wait(3)
+            return h.reply(200, {'data': [{'id': 'fixture-model'}]})
+        self.server.behaviours['fixture-primary'] = discovery
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            pending = executor.submit(self.call, '/admin', {'op': 'discover', 'model': 'fixture-model', 'id': first})
+            self.assertTrue(entered.wait(2))
+            try:
+                active = self.admin('state')['requests']
+                self.assertEqual(len(active), 1)
+                self.assertEqual(active[0]['keyId'], first)
+            finally:
+                release.set()
+            status, result = pending.result(timeout=3)
+        self.assertEqual(status, 200, result)
+        self.assertFalse(result['modelExecutionVerified'])
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Ready')
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary', 'fixture-primary'])
+
+    def test_discovery_respects_shared_credential_cooldown_without_model_cooldown(self):
+        first, second = self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(429, {'error': {'code': 'fixture_model_capacity'}}, {'Retry-After': '4'}) if h.path == '/v1/responses' else h.reply(200, {'data': [{'id': 'fixture-model'}]})
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            request = executor.submit(self.request)
+            deadline = time.monotonic() + 2
+            while not self.server.calls and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertEqual(self.call('/v1/models')[0], 200)
+            self.assertEqual(self.admin('discover', id=first)['models'], ['fixture-model'])
+            expired = self.wait_for_retry()
+            self.admin('cancel', requestId=expired['requestId'])
+            self.assertEqual(request.result(timeout=2)[0], 499)
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(429, {'error': {'code': 'fixture_concurrency_full'}}, {'Retry-After': '4'})
+        # Give only the named key a credential-wide cooldown through a supported rejection.
+        self.assertEqual(self.request(model='fixture-model-2')[1]['error']['code'], 'no_enabled_keys')
+        self.admin('assign', id=first, model='fixture-model-2')
+        self.admin('primary', id=first, model='fixture-model-2')
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            request = executor.submit(self.request, model='fixture-model-2')
+            deadline = time.monotonic() + 2
+            while len(self.server.calls) < 4 and time.monotonic() < deadline:
+                time.sleep(.025)
+            calls = len(self.server.calls)
+            discovery = executor.submit(self.call, '/admin', {'op': 'discover', 'id': first, 'model': 'fixture-model'})
+            time.sleep(.15)
+            self.assertEqual(len(self.server.calls), calls)
+            self.assertEqual(len(self.admin('state')['requests']), 2)
+            for item in self.admin('state')['requests']:
+                self.admin('cancel', requestId=item['requestId'])
+            self.assertEqual(request.result(timeout=3)[0], 499)
+            self.assertEqual(discovery.result(timeout=3)[0], 499)
+
+    def test_omitted_default_model_supports_catalog_then_explicit_model_without_phantom_pool(self):
+        self.stop()
+        self.start(default_model=None)
+        status, error = self.call('/admin', {'op': 'state'})
+        self.assertEqual(status, 400, error)
+        self.assertEqual(error['error']['code'], 'invalid_model')
+        key = self.admin('add', model='chosen-model', name='Named model key', key='fixture-chosen-key')['keys'][0]['id']
+        self.assertEqual(self.call('/v1/models')[0], 200)
+        self.assertEqual(self.call('/v1/responses', {'model': 'chosen-model', 'input': 'portable'})[0], 200)
+        self.assertEqual(self.call('/v1/responses', {'input': 'no model'})[1]['error']['code'], 'invalid_model')
+        self.assertEqual(self.admin('state', model='chosen-model')['pool']['primaryId'], key)
+
+    def test_session_turn_limit_code_survives_broker_sanitization_without_fallback(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(
+            400, {'error': {'code': 'session_turn_limit_exceeded', 'message': 'synthetic turn limit'}})
+        status, result = self.request()
+        self.assertEqual(status, 400, result)
+        self.assertEqual(result['error']['code'], 'session_turn_limit_exceeded')
+        self.assertIn('session_turn_limit_exceeded', result['error']['message'])
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary'])
 
     def test_discovery_failure_does_not_mark_replacement_credential_invalid(self):
         first, second = self.keys()
@@ -487,6 +736,120 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.request(previous_response_id='resp_fixture-primary')[0], 409)
         self.assertEqual(len(self.server.calls), 1)
 
+    def test_opaque_compaction_and_reasoning_context_stays_on_its_creator_after_restart(self):
+        first, second = self.keys()
+        compacted = {'type': 'compaction', 'encrypted_content': 'opaque-fixture-compaction-unique'}
+        reasoning = {'type': 'reasoning', 'encrypted_content': 'opaque-fixture-reasoning-unique', 'summary': []}
+        self.admin('enable', id=first, enabled=False)
+        self.server.behaviours['fixture-fallback'] = lambda h, p: h.reply(200, {'output': [compacted, reasoning]})
+        status, result = self.call('/v1/responses/compact', {'model': 'fixture-model', 'input': 'synthetic compaction'})
+        self.assertEqual(status, 200, result)
+        self.stop()
+        self.start()
+        self.admin('enable', id=first, enabled=True)
+        payload = {'model': 'fixture-model', 'input': [compacted, reasoning, {'role': 'user', 'content': 'continue'}]}
+        self.server.behaviours.pop('fixture-fallback')
+        status, result = self.call('/v1/responses', payload)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.server.calls[-1], ('fixture-fallback', '/v1/responses', payload))
+        self.server.behaviours['fixture-fallback'] = 'fixture_concurrency_full'
+        status, result = self.call('/v1/responses', payload)
+        self.assertEqual(status, 409, result)
+        self.assertEqual(result['error']['code'], 'context_credential_required')
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-fallback'] * 3)
+        # Stored/public state has only hashes and nonsecret metadata, not blob text.
+        self.assertNotIn(compacted['encrypted_content'], json.dumps(self.admin('state')))
+        self.assertNotIn(compacted['encrypted_content'].encode(), (self.profile / 'api-keys.dpapi').read_bytes())
+
+    def test_unknown_opaque_context_is_rejected_without_guessing_or_dropping_it(self):
+        self.keys()
+        for opaque in [{'type': 'compaction', 'encrypted_content': 'legacy-unknown-context'},
+                       {'type': 'reasoning', 'encrypted_content': 'legacy-unknown-reasoning', 'summary': []}]:
+            status, result = self.request(input=[opaque, {'role': 'user', 'content': 'keep this message'}])
+            self.assertEqual(status, 409, result)
+            self.assertEqual(result['error']['code'], 'opaque_context_credential_unknown')
+        self.assertEqual(self.server.calls, [])
+
+    def test_known_opaque_state_cannot_cross_replacement_deletion_or_other_context_owner(self):
+        first, second = self.keys()
+        compacted = {'type': 'compaction', 'encrypted_content': 'opaque-creator-revision'}
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'output': [compacted]})
+        self.assertEqual(self.request()[0], 200)
+        self.admin('enable', id=first, enabled=False)
+        self.assertEqual(self.request()[0], 200)  # server object belongs to Fallback
+        status, result = self.request(input=[compacted], previous_response_id='resp_fixture-fallback')
+        self.assertEqual((status, result['error']['code']), (409, 'incompatible_remote_objects'))
+        self.admin('enable', id=first, enabled=True)
+        self.admin('replace', id=first, key='fixture-primary-replacement', confirm=True)
+        status, result = self.request(input=[compacted])
+        self.assertEqual((status, result['error']['code']), (409, 'context_credential_unavailable'))
+        self.admin('delete', id=first, confirm=True)
+        self.assertEqual(self.request(input=[compacted])[0], 409)
+        self.assertEqual(len(self.server.calls), 2)
+
+    def test_sse_output_item_opaque_ownership_is_observed_without_response_id(self):
+        self.keys()
+        opaque = {'type': 'reasoning', 'encrypted_content': 'sse-opaque-reasoning', 'summary': []}
+        def event(h, p):
+            data = ('data: ' + json.dumps({'type': 'response.output_item.done', 'item': opaque}) + '\n\n').encode()
+            h.send_response(200)
+            h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Content-Length', str(len(data)))
+            h.send_header('Connection', 'close')
+            h.end_headers()
+            # Split across chunks so observation cannot rely on one transport read.
+            h.wfile.write(data[:35]); h.wfile.flush()
+            time.sleep(.02)
+            h.wfile.write(data[35:]); h.close_connection = True
+        self.server.behaviours['fixture-primary'] = event
+        payload = json.dumps({'model': 'fixture-model', 'stream': True}).encode()
+        status, result = self.raw(f'Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n'.encode(), payload)
+        self.assertEqual(status, 200, result)
+        self.assertIn(b'sse-opaque-reasoning', result)
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        status, result = self.request(input=[opaque])
+        self.assertEqual((status, result['error']['code']), (409, 'context_credential_required'))
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary'] * 2)
+
+    def test_opaque_ownership_storage_failure_does_not_return_new_context_or_replay(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(
+            200, {'output': [{'type': 'compaction', 'encrypted_content': 'not-persisted-opaque-context'}]})
+        handle = self.lock_store()
+        try:
+            status, result = self.request()
+            self.assertEqual((status, result['error']['code']), (503, 'credential_storage_failed'))
+            self.assertNotIn('not-persisted-opaque-context', json.dumps(result))
+            self.assertEqual(len(self.server.calls), 1)
+        finally:
+            self.unlock_store(handle)
+        status, result = self.request(input=[{'type': 'compaction', 'encrypted_content': 'not-persisted-opaque-context'}])
+        self.assertEqual((status, result['error']['code']), (409, 'opaque_context_credential_unknown'))
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_identical_opaque_bytes_from_different_credentials_do_not_prove_portability(self):
+        first, second = self.keys()
+        opaque = {'type': 'reasoning', 'summary': [], 'encrypted_content': 'ambiguous-opaque-fixture'}
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'output': [opaque]})
+        self.server.behaviours['fixture-fallback'] = lambda h, p: h.reply(200, {'output': [opaque]})
+        self.assertEqual(self.request()[0], 200)
+        self.admin('enable', id=first, enabled=False)
+        self.assertEqual(self.request()[0], 200)
+        status, result = self.request(input=[opaque])
+        self.assertEqual((status, result['error']['code']), (409, 'context_credential_unavailable'))
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary', 'fixture-fallback'])
+
+    def test_tool_schema_field_named_encrypted_content_is_not_opaque_provider_state(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        payload = {'model': 'fixture-model', 'input': 'portable context', 'tools': [
+            {'type': 'function', 'name': 'fixture', 'parameters': {
+                'type': 'object', 'properties': {'encrypted_content': {'type': 'string'}}}}]}
+        status, result = self.call('/v1/responses', payload)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary', 'fixture-fallback'])
+        self.assertTrue(all(call[2] == payload for call in self.server.calls))
+
     def test_upstream_error_cannot_echo_credential_as_error_code(self):
         self.keys()
         self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(400, {'error': {'code': 'fixture-primary', 'message': 'fixture-primary'}})
@@ -560,7 +923,7 @@ class BrokerTests(unittest.TestCase):
             pending = []
             while time.monotonic() < deadline:
                 pending = self.admin('state')['requests']
-                if pending and 'Waiting' in pending[0]['status']:
+                if pending and pending[0]['status'].startswith('All enabled keys are busy.') and len(self.server.calls) == 1:
                     break
                 time.sleep(.025)
             self.assertTrue(pending)
@@ -568,6 +931,29 @@ class BrokerTests(unittest.TestCase):
             status, result = future.result(timeout=3)
         self.assertEqual(status, 499, result)
         self.assertEqual(len(self.server.calls), 1)
+
+    def test_cancel_while_provider_has_not_accepted_does_not_replay(self):
+        self.keys()
+        entered, release = threading.Event(), threading.Event()
+        def not_accepted(h, payload):
+            entered.set()
+            release.wait(3)
+            try:
+                return h.reply(200, {'output': 'response after cancellation'})
+            except OSError:
+                pass
+        self.server.behaviours['fixture-primary'] = not_accepted
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            request = executor.submit(self.request)
+            self.assertTrue(entered.wait(2))
+            active = self.admin('state')['requests']
+            self.assertEqual(len(active), 1)
+            try:
+                self.admin('cancel', requestId=active[0]['requestId'])
+                self.assertEqual(request.result(timeout=3)[0], 499)
+            finally:
+                release.set()
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary'])
 
     def test_socket_disconnect_cancels_waiter_before_another_attempt(self):
         self.keys()

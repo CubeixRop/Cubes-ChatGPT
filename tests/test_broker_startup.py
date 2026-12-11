@@ -43,6 +43,55 @@ public static class Probe {
 ''')
         for target, inputs in ((cls.bridge, [ROOT / "publisher/compaction/CompanyCli.cs"]), (cls.probe, [source])):
             subprocess.run([str(CSC), "/nologo", "/target:winexe", "/r:System.Web.Extensions.dll", "/out:" + str(target), *map(str, inputs)], check=True, capture_output=True)
+        cls.launch_probe = cls.path / "launch-probe.exe"
+        launch_source = cls.path / "LaunchProbe.cs"
+        launch_source.write_text(r'''
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+public static class LaunchProbe {
+ static string Quote(string value) {
+  var output = new StringBuilder("\""); int slashes = 0;
+  foreach (char c in value) {
+   if (c == '\\') { slashes++; continue; }
+   if (c == '"') { output.Append('\\', slashes * 2 + 1); output.Append(c); slashes = 0; continue; }
+   output.Append('\\', slashes); output.Append(c); slashes = 0;
+  }
+  output.Append('\\', slashes * 2); output.Append('"'); return output.ToString();
+ }
+ public static int Main(string[] args) {
+  // Use the installed interpreter without copying its runtime or downloading one.
+  if (Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]) == "python") {
+   var command = new StringBuilder(); foreach (string arg in args) command.Append(Quote(arg)).Append(' ');
+   using (var process = Process.Start(new ProcessStartInfo(Environment.GetEnvironmentVariable("CUBE_FIXTURE_PYTHON"), command.ToString()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })) {
+    var output = process.StandardOutput.BaseStream.CopyToAsync(Console.OpenStandardOutput());
+    var error = process.StandardError.BaseStream.CopyToAsync(Console.OpenStandardError());
+    Console.OpenStandardInput().CopyTo(process.StandardInput.BaseStream); process.StandardInput.Close();
+    if (!process.WaitForExit(15000)) { process.Kill(); return 1; }
+    output.GetAwaiter().GetResult(); error.GetAwaiter().GetResult(); return process.ExitCode;
+   }
+  }
+  string sessionPath = Environment.GetEnvironmentVariable("CUBE_GPT_BROKER_SESSION");
+  var json = new JavaScriptSerializer();
+  var session = json.Deserialize<System.Collections.Generic.Dictionary<string, object>>(File.ReadAllText(sessionPath));
+  File.WriteAllText(Environment.GetEnvironmentVariable("CUBE_LAUNCH_PROBE_LOG"), json.Serialize(new {
+   pid = Process.GetCurrentProcess().Id, args = args,
+   codexHome = Environment.GetEnvironmentVariable("CODEX_HOME"),
+   profile = Environment.GetEnvironmentVariable("CODEX_ELECTRON_USER_DATA_PATH"),
+   provider = Environment.GetEnvironmentVariable("CUBE_GPT_PROVIDER_ID"),
+   hasLocalCapability = Environment.GetEnvironmentVariable("OPENAI_API_KEY") == (string)session["token"]
+  }));
+  string stopPath = Environment.GetEnvironmentVariable("CUBE_LAUNCH_PROBE_STOP");
+  var deadline = DateTime.UtcNow.AddSeconds(45);
+  while (!File.Exists(stopPath) && DateTime.UtcNow < deadline) Thread.Sleep(50);
+  return 0;
+ }
+}
+''')
+        subprocess.run([str(CSC), "/nologo", "/target:winexe", "/r:System.Web.Extensions.dll", "/out:" + str(cls.launch_probe), str(launch_source)], check=True, capture_output=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -200,6 +249,98 @@ Write-Output 'READY'
         command = command.replace("$args[0]", "'" + str(script).replace("'", "''") + "'")
         result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless((ROOT / "broker/build/company-broker.exe").exists(), "build the broker before full startup fixture checks")
+    def test_full_powershell_start_opens_with_empty_library_then_manager_adds_primary(self):
+        self.check_full_powershell_start()
+
+    @unittest.skipUnless((ROOT / "broker/build/company-broker.exe").exists(), "build the broker before full startup fixture checks")
+    def test_full_powershell_start_allows_omitted_model_without_inventing_one(self):
+        self.check_full_powershell_start(omit_model=True)
+
+    def check_full_powershell_start(self, omit_model=False):
+        """Run the real entry script with an isolated profile and a windowless app probe."""
+        with tempfile.TemporaryDirectory(dir=self.path) as temporary:
+            temp = Path(temporary)
+            bundle = temp / "bundle"
+            profile = temp / "new-company-profile"
+            log, stop = temp / "launch.json", temp / "stop"
+            files = {
+                "Start-Company.ps1": ROOT / "client/Start-Company.ps1",
+                "Company-ProfileRepair.ps1": ROOT / "client/Company-ProfileRepair.ps1",
+                "company-config.toml": ROOT / "client/company-config.toml",
+                "company-broker.exe": ROOT / "broker/build/company-broker.exe",
+                "company-cli.exe": self.bridge,
+                "app/ChatGPT.exe": self.launch_probe,
+                "app/resources/codex.exe": self.probe,
+                "primary-runtime/dependencies/python/python.exe": self.launch_probe,
+            }
+            for relative, source in files.items():
+                target = bundle / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+            if omit_model:
+                template = bundle / "company-config.toml"
+                template.write_text(re.sub(r'^model\s*=.*\n', '', template.read_text(), count=1, flags=re.M))
+            for relative in ("app/resources/app.asar", "compaction-settings.json", "primary-runtime/runtime.json", "primary-runtime/dependencies/node/bin/node.exe"):
+                target = bundle / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("{}")
+            manifest = {"files": [{"path": str(path.relative_to(bundle)).replace("\\", "/"), "bytes": path.stat().st_size} for path in bundle.rglob("*") if path.is_file()]}
+            (bundle / "PACKAGE-MANIFEST.json").write_text(json.dumps(manifest))
+            env = dict(os.environ, CUBE_FIXTURE_PYTHON=os.sys.executable,
+                       CUBE_LAUNCH_PROBE_LOG=str(log), CUBE_LAUNCH_PROBE_STOP=str(stop),
+                       OPENAI_API_KEY="fixture-parent-credential-must-not-be-used")
+            for name in ("CUBE_GPT_BROKER_SESSION", "CUBE_GPT_PROVIDER_ID"):
+                env.pop(name, None)
+            session = None
+            def admin(payload):
+                request = urllib.request.Request(session["adminUrl"], json.dumps(payload).encode(), {"Authorization": "Bearer " + session["token"], "Content-Type": "application/json"})
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    return json.loads(response.read())
+            try:
+                result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", str(bundle / "Start-Company.ps1"), "-SkipUpdate", "-CompanyDataDirectory", str(profile)], env=env, capture_output=True, text=True, timeout=35)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                deadline = time.monotonic() + 5
+                while not log.exists() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertTrue(log.exists(), "The app process was not launched.")
+                observed = json.loads(log.read_text())
+                session = json.loads((profile / "broker-session.json").read_text())
+                self.assertTrue(observed["hasLocalCapability"])
+                self.assertEqual(observed["provider"], "OpenAI")
+                self.assertEqual(Path(observed["codexHome"]), profile / "Home/.codex")
+                self.assertEqual(Path(observed["profile"]), profile / "Profile")
+                self.assertEqual(observed["args"], ["--user-data-dir=" + str(profile / "Profile")])
+                if omit_model:
+                    config = tomllib.loads((profile / "Home/.codex/config.toml").read_text())
+                    self.assertNotIn("model", config, "Startup must preserve the runtime's model selection.")
+                view = admin({"op": "state", "model": "gpt-6.1-sol"})
+                self.assertEqual(view["keys"], [])
+                self.assertIsNone(view["pool"]["primaryId"])
+                self.assertEqual(view["pool"]["fallbackIds"], [])
+                self.assertTrue((profile / "api-keys.dpapi").exists())
+                self.assertFalse((profile / "openai-api-key.dpapi").exists())
+                first = admin({"op": "add", "model": "gpt-6.1-sol", "name": "First manager key", "key": "fixture-first-manager-key"})
+                self.assertEqual(len(first["keys"]), 1)
+                self.assertEqual(first["pool"]["primaryId"], first["keys"][0]["id"])
+                self.assertEqual(first["pool"]["fallbackIds"], [])
+                self.assertNotIn("fixture-first-manager-key", json.dumps(first))
+                second = admin({"op": "add", "model": "gpt-6.1-sol", "name": "Second manager key", "key": "fixture-second-manager-key"})
+                self.assertEqual(second["pool"]["primaryId"], first["pool"]["primaryId"])
+                self.assertEqual(len(second["pool"]["fallbackIds"]), 1)
+                self.assertNotIn("fixture-parent-credential-must-not-be-used", result.stdout + result.stderr + log.read_text())
+            finally:
+                session_path = profile / "broker-session.json"
+                if session_path.exists():
+                    session = json.loads(session_path.read_text())
+                    try:
+                        admin({"op": "shutdown"})
+                    except OSError:
+                        pass
+                stop.touch()
+                # Give our app and its local manager time to release fixture files.
+                time.sleep(.5)
 
 
 if __name__ == "__main__":

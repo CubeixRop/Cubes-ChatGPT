@@ -85,6 +85,56 @@ public static class CompanyCli {
     private static string Str(object o) { return o == null ? null : Convert.ToString(o, System.Globalization.CultureInfo.InvariantCulture); }
     private static Dictionary<string, object> Parse(string s) { try { return Obj(Json.DeserializeObject(s)); } catch { return null; } }
     private static string IdKey(object id) { return id == null ? null : Json.Serialize(id); }
+    private const string InvalidCredentialHelp = "The provider rejected this saved API key (401). Open the model menu, choose Manage API keys…, then replace the affected key. Credentials are not switched automatically for authentication failures.";
+    private static bool InvalidCredentialText(string value) {
+        return !String.IsNullOrEmpty(value) && Regex.IsMatch(value,
+            @"(?i)(invalid_api_key|incorrect api key provided|invalid or incorrect api key|api key[^\r\n]{0,80}(?:invalid|incorrect))",
+            RegexOptions.CultureInvariant);
+    }
+    private static bool ContainsInvalidCredential(object value) {
+        string text = value as string;
+        if (text != null) return InvalidCredentialText(text);
+        Dictionary<string, object> map = Obj(value);
+        if (map != null) { foreach (object child in map.Values) if (ContainsInvalidCredential(child)) return true; return false; }
+        IEnumerable values = value as IEnumerable;
+        if (values != null && !(value is string)) foreach (object child in values) if (ContainsInvalidCredential(child)) return true;
+        return false;
+    }
+    private static object SanitizeErrorValue(object value, bool credentialFailure) {
+        string text = value as string;
+        if (text != null) {
+            if (credentialFailure && InvalidCredentialText(text)) return InvalidCredentialHelp;
+            // Some native compact-task errors embed the rejected credential in
+            // provider prose. Never relay a recognizable API-key value to UI/logs.
+            return Regex.Replace(text, @"(?i)\bsk-[A-Za-z0-9_-]{12,}\b", "[redacted API key]", RegexOptions.CultureInvariant);
+        }
+        Dictionary<string, object> map = Obj(value);
+        if (map != null) {
+            bool childCredentialFailure = credentialFailure || ContainsInvalidCredential(map);
+            foreach (string key in new List<string>(map.Keys)) {
+                if (key == "code" && Str(map[key]) == "invalid_api_key") continue;
+                if (childCredentialFailure && (key == "message" || key == "detail" || key == "description") && map[key] is string)
+                    map[key] = InvalidCredentialHelp;
+                else map[key] = SanitizeErrorValue(map[key], childCredentialFailure);
+            }
+            return map;
+        }
+        IList array = value as IList;
+        if (array != null) {
+            bool childCredentialFailure = credentialFailure || ContainsInvalidCredential(array);
+            for (int i = 0; i < array.Count; i++) array[i] = SanitizeErrorValue(array[i], childCredentialFailure);
+        }
+        return value;
+    }
+    private static string SanitizeErrorLine(string line, Dictionary<string, object> message) {
+        string method = Str(Get(message, "method"));
+        Dictionary<string, object> p = Obj(Get(message, "params"));
+        Dictionary<string, object> item = Obj(Get(p, "item"));
+        bool errorMessage = Get(message, "error") != null || Get(Obj(Get(p, "turn")), "error") != null || method == "error" || Str(Get(item, "type")) == "error";
+        if (!errorMessage) return line;
+        bool credentialFailure = ContainsInvalidCredential(message);
+        return Json.Serialize(SanitizeErrorValue(message, credentialFailure));
+    }
     private static LiveChat Chat(string id) {
         LiveChat c; if (!Live.TryGetValue(id, out c)) { c = new LiveChat(); Live[id] = c; } return c;
     }
@@ -304,6 +354,8 @@ public static class CompanyCli {
     }
     private static void ServerLine(string line) {
         Dictionary<string, object> message = Parse(line);
+        if (message != null) line = SanitizeErrorLine(line, message);
+        message = Parse(line);
         string id = IdKey(Get(message, "id"));
         string method = Str(Get(message, "method"));
         string internalThread;

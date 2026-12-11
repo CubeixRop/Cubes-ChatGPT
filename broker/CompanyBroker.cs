@@ -49,7 +49,7 @@ namespace CubeGpt.Broker {
     }
     internal sealed class Pending {
         public string id, model, status = "Waiting for capacity", keyId, pinned;
-        public long sequence; public bool cancelled;
+        public long sequence; public bool cancelled, retryRequested, libraryScope, credentialProbe;
         public DateTime? deadline;
         public HashSet<string> rejected = new HashSet<string>();
     }
@@ -171,7 +171,8 @@ namespace CubeGpt.Broker {
                 KeyRecord key = new KeyRecord { id = Id(), name = "Primary key", secret = legacy, endpoint = Endpoint };
                 State.keys.Add(key); State.migratedId = key.id; State.initialSetupComplete = true;
             }
-            EnsurePool(DefaultModel); Save();
+            if (!String.IsNullOrEmpty(DefaultModel)) EnsurePool(DefaultModel);
+            Save();
         }
         static Pool EnsurePool(string model) {
             Pool p;
@@ -193,7 +194,7 @@ namespace CubeGpt.Broker {
                 throw new BrokerError(400, "invalid_key", "Enter a nonempty API key without spaces or control characters.");
         }
         static string Name(string name) { if (String.IsNullOrWhiteSpace(name) || name.Length > 80 || name.Any(Char.IsControl)) throw new BrokerError(400, "invalid_name", "Use a key name between 1 and 80 characters."); return name.Trim(); }
-        static string Model(Dictionary<string, object> d) { string m = Str(Get(d, "model")) ?? DefaultModel; if (m.Length < 1 || m.Length > 256 || m.Any(Char.IsControl)) throw new BrokerError(400, "invalid_model", "The model identifier is invalid."); return m; }
+        static string Model(Dictionary<string, object> d) { string m = Str(Get(d, "model")) ?? DefaultModel; if (String.IsNullOrWhiteSpace(m) || m.Length > 256 || m.Any(Char.IsControl)) throw new BrokerError(400, "invalid_model", "Select a model before configuring its API keys or sending this request."); return m; }
         static DateTime Cooling(string key, string model) {
             DateTime until = DateTime.MinValue, d;
             foreach (string scope in new[] { "endpoint", "key:" + key, "model:" + model, "key-model:" + key + ":" + model })
@@ -211,15 +212,19 @@ namespace CubeGpt.Broker {
         static object Snapshot(string model) {
             Pool p = EnsurePool(model);
             return new {
+                endpoint = Endpoint,
                 keys = State.keys.Select(k => new { k.id, k.name, masked = "••••" + k.secret.Substring(Math.Max(0, k.secret.Length - 4)), models = State.pools.Values.Where(v => v.assignments.Any(a => a.id == k.id)).Select(v => v.model).ToArray(), status = Health(k, model, p.assignments.Find(a => a.id == k.id)) }).ToArray(),
                 pool = new { p.model, p.primaryId, fallbackIds = p.fallbackIds.ToArray(), p.automaticFallback, assignments = p.assignments.Select(a => new { a.id, a.enabled }).ToArray() },
-                requests = Requests.Values.Select(r => new { requestId = r.id, r.model, r.status, keyId = r.keyId, canCancel = true }).ToArray(),
+                requests = Requests.Values.Select(r => new { requestId = r.id, r.model, r.status, keyId = r.keyId, canCancel = !r.cancelled, canRetry = !r.cancelled && r.status == "Capacity recovery timed out", message = r.status == "Capacity recovery timed out" ? "The 60-second capacity deadline ended. Your message and attachments are still waiting here." : null }).ToArray(),
                 status = Notices.ContainsKey(model) && Notices[model].Item2 > DateTime.UtcNow ? Notices[model].Item1 : "Ready"
             };
         }
-        static object Admin(Dictionary<string, object> d) {
-            string op = Required(d, "op"), model = Model(d);
-            if (op == "discover") return Discover(Required(d, "id"));
+        static object Admin(Dictionary<string, object> d, Request client) {
+            string op = Required(d, "op");
+            if (op == "discover") return Discover(Required(d, "id"), client, Str(Get(d, "model")) ?? DefaultModel ?? "");
+            if (op == "owner") { SetOwner(Convert.ToInt32(Get(d, "pid"), CultureInfo.InvariantCulture)); return new { status = "Owner set" }; }
+            if (op == "shutdown") { new Thread(() => { Thread.Sleep(200); Environment.Exit(0); }) { IsBackground = true }.Start(); return new { status = "Stopping" }; }
+            string model = Model(d);
             lock (Gate) {
                 Library previous = Json().Deserialize<Library>(Json().Serialize(State));
                 try {
@@ -274,6 +279,14 @@ namespace CubeGpt.Broker {
                         Pending r; if (Requests.TryGetValue(Required(d, "requestId"), out r)) r.cancelled = true;
                         Monitor.PulseAll(Gate); return Snapshot(model);
                     }
+                    case "retry": {
+                        Pending r;
+                        if (!Requests.TryGetValue(Required(d, "requestId"), out r) || r.cancelled || r.retryRequested || r.status != "Capacity recovery timed out")
+                            throw new BrokerError(409, "request_not_retryable", "This request is no longer waiting at the capacity deadline.");
+                        r.retryRequested = true;
+                        Monitor.PulseAll(Gate);
+                        return Snapshot(model);
+                    }
                     case "owner": SetOwner(Convert.ToInt32(Get(d, "pid"), CultureInfo.InvariantCulture)); return Snapshot(model);
                     case "shutdown": new Thread(() => { Thread.Sleep(200); Environment.Exit(0); }) { IsBackground = true }.Start(); return new { status = "Stopping" };
                     default: throw new BrokerError(400, "unknown_operation", "Unsupported key management operation.");
@@ -296,32 +309,83 @@ namespace CubeGpt.Broker {
             h.Headers[HttpRequestHeader.Authorization] = "Bearer " + secret;
             return h;
         }
-        static object Discover(string id) {
-            string secret, revision; lock (Gate) { KeyRecord key = Key(id); secret = key.secret; revision = key.revision; }
-            HttpWebRequest h = Upstream("/models", "GET", secret);
+        static object Discover(string id, Request client, string model) {
+            lock (Gate) Key(id);
+            Pending pending = new Pending { id = Id(), model = model, pinned = id, libraryScope = true, credentialProbe = true, sequence = Interlocked.Increment(ref Sequence) };
+            lock (Gate) Requests.Add(pending.id, pending);
             try {
-                using (HttpWebResponse response = (HttpWebResponse)h.GetResponse()) {
-                    byte[] b = ReadLimited(response.GetResponseStream(), 16777216);
-                    Dictionary<string, object> result = Obj(Json().DeserializeObject(Utf8.GetString(b)));
-                    object[] data = Get(result, "data") as object[];
-                    lock (Gate) {
-                        KeyRecord current = State.keys.Find(k => k.id == id);
-                        if (current == null || current.revision != revision) throw new BrokerError(409, "credential_changed", "This credential changed while model discovery was running. Check the current saved key again.");
-                    }
-                    return new { models = data == null ? new string[0] : data.Select(o => Str(Get(Obj(o), "id"))).Where(x => x != null).ToArray(), credentialValid = true, canListModels = true, modelExecutionVerified = false };
+                while (true) {
+                    KeyRecord key = Allocate(pending, client, id);
+                    HttpWebRequest h = Upstream("/models", "GET", key.secret);
+                    h.UserAgent = "Cube-GPT/1.1.7"; h.Accept = "application/json";
+                    bool finished = false;
+                    Thread cancel = new Thread(() => {
+                        while (!Volatile.Read(ref finished)) {
+                            bool aborted; lock (Gate) aborted = pending.cancelled || (pending.deadline.HasValue && DateTime.UtcNow >= pending.deadline.Value);
+                            if (aborted || client.Closed) { h.Abort(); return; }
+                            Thread.Sleep(50);
+                        }
+                    }); cancel.IsBackground = true; cancel.Start();
+                    try {
+                        HttpWebResponse response;
+                        try { response = (HttpWebResponse)h.GetResponse(); }
+                        catch (WebException error) {
+                            response = error.Response as HttpWebResponse;
+                            if (response == null) throw new BrokerError(pending.cancelled || client.Closed ? 499 : 502, "discovery_failed", "Could not validate or list models for this credential. No model execution was attempted.");
+                        }
+                        using (response) {
+                            int status = (int)response.StatusCode;
+                            if (status >= 300) {
+                                byte[] errorBytes = ReadLimited(response.GetResponseStream(), 16777216);
+                                string scope = CapacityScope(response, errorBytes);
+                                if (scope != null) {
+                                    lock (Gate) { if (!pending.deadline.HasValue) pending.deadline = DateTime.UtcNow.AddSeconds(RecoverySeconds); pending.rejected.Add(key.id); }
+                                    Cooldown(scope == "credential-model" ? "credential" : scope == "model" ? "endpoint" : scope, id, "", response.Headers["Retry-After"]);
+                                    continue;
+                                }
+                                if (status == 401) lock (Gate) { KeyRecord current = State.keys.Find(k => k.id == id); if (current != null && current.revision == key.revision) { current.invalid = true; Save(); } }
+                                throw new BrokerError(status == 401 || status == 403 ? status : 502, "discovery_failed", status == 403 ? "This credential cannot list models. Model execution permission has not been determined." : "Could not validate or list models for this credential. No model execution was attempted.");
+                            }
+                            lock (Gate) { pending.status = "Response accepted"; pending.deadline = null; }
+                            byte[] bytes = ReadLimited(response.GetResponseStream(), 16777216);
+                            Dictionary<string, object> result = Obj(Json().DeserializeObject(Utf8.GetString(bytes)));
+                            object[] data = Get(result, "data") as object[];
+                            lock (Gate) {
+                                KeyRecord current = State.keys.Find(k => k.id == id);
+                                if (current == null || current.revision != key.revision) throw new BrokerError(409, "credential_changed", "This credential changed while model discovery was running. Check the current saved key again.");
+                                if (current.invalid) { current.invalid = false; try { Save(); } catch { current.invalid = true; throw; } }
+                            }
+                            return new { models = data == null ? new string[0] : data.Select(o => Str(Get(Obj(o), "id"))).Where(x => x != null).ToArray(), credentialValid = true, canListModels = true, modelExecutionVerified = false };
+                        }
+                    } finally { Volatile.Write(ref finished, true); h.Abort(); Release(key.id); }
                 }
-            } catch (WebException e) {
-                HttpWebResponse r = e.Response as HttpWebResponse;
-                int code = r == null ? 502 : (int)r.StatusCode;
-                if (r != null) r.Dispose();
-                if (code == 401) lock (Gate) { KeyRecord current = State.keys.Find(k => k.id == id); if (current != null && current.revision == revision) { current.invalid = true; Save(); } }
-                throw new BrokerError(code == 401 || code == 403 ? code : 502, "discovery_failed", code == 403 ? "This credential cannot list models. Model execution permission has not been determined." : "Could not validate or list models for this credential. No model execution was attempted.");
+            } finally {
+                lock (Gate) { Queue.Remove(pending); Requests.Remove(pending.id); Monitor.PulseAll(Gate); }
             }
         }
         static string[] Candidates(Pool p) {
             List<string> ids = new List<string>(); if (p.primaryId != null) ids.Add(p.primaryId);
             if (p.automaticFallback) ids.AddRange(p.fallbackIds);
             return ids.Where(id => p.assignments.Any(a => a.id == id && a.enabled)).Distinct().ToArray();
+        }
+        static string[] RequestCandidates(Pending pending) {
+            if (!pending.libraryScope) return Candidates(EnsurePool(pending.model));
+            if (pending.credentialProbe) return State.keys.Any(key => key.id == pending.pinned) ? new[] { pending.pinned } : new string[0];
+            // Catalog discovery configures model pools, so it cannot depend on
+            // an existing pool, its enabled assignments, or execution permission.
+            // Prefer its configured Primary when present, then stable library
+            // order. This is metadata access, never model execution or rotation.
+            List<string> ids = new List<string>(); Pool configured;
+            if (!String.IsNullOrEmpty(DefaultModel) && State.pools.TryGetValue(DefaultModel, out configured) && configured.primaryId != null) ids.Add(configured.primaryId);
+            ids.AddRange(State.keys.Select(key => key.id));
+            return ids.Where(id => State.keys.Any(key => key.id == id)).Distinct().ToArray();
+        }
+        static DateTime RequestCooling(Pending pending, string id) {
+            if (!pending.libraryScope) return Cooling(id, pending.model);
+            DateTime until = DateTime.MinValue, value;
+            foreach (string scope in new[] { "endpoint", "key:" + id })
+                if (Cooldowns.TryGetValue(scope, out value) && value > until) until = value;
+            return until;
         }
         static string[] RemoteObjects(Dictionary<string, object> body) {
             List<string> result = new List<string>();
@@ -335,13 +399,44 @@ namespace CubeGpt.Broker {
             };
             scan(body, null); return result.Distinct().ToArray();
         }
+        static string[] OpaqueContext(object value) {
+            // These blobs may be encrypted or scoped by the provider account.
+            // A successful capacity rejection says nothing about their portability.
+            // Hash them separately from remote IDs; never persist conversation data.
+            List<string> hashes = new List<string>();
+            Action<object> scan = null;
+            scan = item => {
+                Dictionary<string, object> d = Obj(item);
+                if (d != null) {
+                    string type = Str(Get(d, "type"));
+                    bool providerState = type == "reasoning" || type == "compaction";
+                    foreach (var kv in d) {
+                        string opaque = providerState && kv.Key == "encrypted_content" ? kv.Value as string : null;
+                        if (!String.IsNullOrEmpty(opaque)) hashes.Add("opaque:" + ObjectId(opaque));
+                        else if (providerState && kv.Key == "encrypted_content" && kv.Value != null && !(kv.Value is string))
+                            throw new BrokerError(400, "invalid_opaque_context", "Encrypted provider context must be a string. It was not omitted or sent to another credential.");
+                        scan(kv.Value);
+                    }
+                } else {
+                    object[] list = item as object[];
+                    if (list != null) foreach (object child in list) scan(child);
+                }
+            };
+            scan(value); return hashes.Distinct().ToArray();
+        }
+        static string ContextOwner(string identity) {
+            string[] parts = (identity ?? "").Split('@');
+            KeyRecord key = parts.Length == 2 ? State.keys.Find(k => k.id == parts[0]) : null;
+            if (key == null || key.revision != parts[1])
+                throw new BrokerError(409, "context_credential_unavailable", "Required remote or encrypted conversation state belongs to a deleted, replaced, or unverified credential. No context was omitted. Continue using verified portable context or the original credential.");
+            return key.id;
+        }
         static bool HasEligible(Pending pending) {
-            Pool pool = EnsurePool(pending.model);
-            string[] candidates = Candidates(pool), remaining = candidates.Where(id => !pending.rejected.Contains(id)).ToArray();
+            string[] candidates = RequestCandidates(pending), remaining = candidates.Where(id => !pending.rejected.Contains(id)).ToArray();
             foreach (string id in remaining.Length == 0 ? candidates : remaining) {
                 if (pending.pinned != null && pending.pinned != id) continue;
                 KeyRecord key = State.keys.Find(k => k.id == id);
-                if (key != null && !key.invalid && !key.deniedModels.ContainsKey(pending.model) && Cooling(id, pending.model) <= DateTime.UtcNow) return true;
+                if (key != null && (pending.credentialProbe || !key.invalid) && (pending.libraryScope || !key.deniedModels.ContainsKey(pending.model)) && RequestCooling(pending, id) <= DateTime.UtcNow) return true;
             }
             return false;
         }
@@ -350,9 +445,23 @@ namespace CubeGpt.Broker {
                 if (!Queue.Contains(r)) { Queue.Add(r); Queue.Sort((a, b) => a.sequence.CompareTo(b.sequence)); }
                 while (true) {
                     if (r.cancelled || client.Closed) throw new BrokerError(499, "cancelled", "Request cancelled.");
-                    if (r.deadline.HasValue && DateTime.UtcNow >= r.deadline.Value) throw new BrokerError(429, "capacity_wait_timeout", "All eligible keys remain busy. Retry or open Manage API keys.");
-                    Pool p = EnsurePool(r.model); string[] candidates = Candidates(p);
-                    if (candidates.Length == 0) throw new BrokerError(400, "no_enabled_keys", p.automaticFallback ? "Enable or assign an API key for this model." : "Choose or enable a Primary key.");
+                    if (r.deadline.HasValue && DateTime.UtcNow >= r.deadline.Value) {
+                        Queue.Remove(r);
+                        r.status = "Capacity recovery timed out";
+                        Monitor.PulseAll(Gate);
+                        while (!r.retryRequested && !r.cancelled && !client.Closed) Monitor.Wait(Gate, 100);
+                        if (r.cancelled || client.Closed) throw new BrokerError(499, "cancelled", "Request cancelled.");
+                        // A user-initiated Retry starts a new bounded recovery
+                        // window for the same preserved request body. Automatic
+                        // retries still share the preceding single deadline.
+                        r.retryRequested = false; r.deadline = DateTime.UtcNow.AddSeconds(RecoverySeconds); r.rejected.Clear();
+                        r.sequence = Interlocked.Increment(ref Sequence);
+                        if (!Queue.Contains(r)) { Queue.Add(r); Queue.Sort((a, b) => a.sequence.CompareTo(b.sequence)); }
+                        r.status = "Retrying capacity recovery";
+                        continue;
+                    }
+                    Pool p = r.libraryScope ? null : EnsurePool(r.model); string[] candidates = RequestCandidates(r);
+                    if (candidates.Length == 0) throw new BrokerError(400, "no_enabled_keys", r.libraryScope ? "Add a saved API key in the model menu to discover provider models." : p.automaticFallback ? "Enable or assign an API key for this model." : "Choose or enable a Primary key.");
                     if (pinned != null) candidates = candidates.Where(id => id == pinned).ToArray();
                     if (candidates.Length == 0) throw new BrokerError(409, "context_credential_required", "Required remote conversation state belongs to a different credential. Enable its assignment or continue with portable context.");
                     KeyRecord chosen = null;
@@ -364,14 +473,14 @@ namespace CubeGpt.Broker {
                     foreach (string id in remaining) {
                         KeyRecord k = Key(id);
                         // Do not silently bypass an invalid Primary as if it were capacity-limited.
-                        if (k.invalid) throw new BrokerError(401, "credential_needs_attention", "The selected key needs attention. Replace it, choose a Primary, or explicitly disable its assignment.");
-                        if (k.deniedModels.ContainsKey(r.model)) throw new BrokerError(403, "model_access_denied", "The selected credential is unavailable for this model. Change its assignment or permissions.");
-                        if (Cooling(id, r.model) <= DateTime.UtcNow) { chosen = k; break; }
+                        if (k.invalid && !r.credentialProbe) throw new BrokerError(401, "credential_needs_attention", "The selected key needs attention. Replace it, choose a Primary, or explicitly disable its assignment.");
+                        if (!r.libraryScope && k.deniedModels.ContainsKey(r.model)) throw new BrokerError(403, "model_access_denied", "The selected credential is unavailable for this model. Change its assignment or permissions.");
+                        if (RequestCooling(r, id) <= DateTime.UtcNow) { chosen = k; break; }
                     }
                     if (head && chosen != null) {
                         Queue.Remove(r); int count; Inflight.TryGetValue(chosen.id, out count); Inflight[chosen.id] = count + 1;
-                        r.keyId = chosen.id; r.status = p.primaryId == chosen.id ? "Using Primary" : "Primary is busy or unavailable. Using Fallback " + (p.fallbackIds.IndexOf(chosen.id) + 1).ToString(CultureInfo.InvariantCulture) + ".";
-                        if (p.primaryId != chosen.id) Notices[r.model] = Tuple.Create(r.status, DateTime.UtcNow.AddSeconds(7));
+                        r.keyId = chosen.id; r.status = r.libraryScope ? "Using saved credential" : p.primaryId == chosen.id ? "Using Primary" : "Primary is busy or unavailable. Using Fallback " + (p.fallbackIds.IndexOf(chosen.id) + 1).ToString(CultureInfo.InvariantCulture) + ".";
+                        if (!r.libraryScope && p.primaryId != chosen.id) Notices[r.model] = Tuple.Create(r.status, DateTime.UtcNow.AddSeconds(7));
                         Monitor.PulseAll(Gate);
                         // Snapshot credentials: replacement/deletion does not modify accepted work.
                         return new KeyRecord { id = chosen.id, name = chosen.name, secret = chosen.secret, endpoint = chosen.endpoint, revision = chosen.revision };
@@ -409,16 +518,26 @@ namespace CubeGpt.Broker {
                 Dictionary<string, object> obj = Obj(Json().DeserializeObject(Utf8.GetString(bytes)));
                 Dictionary<string, object> response = Obj(Get(obj, "response")) ?? obj;
                 string id = Str(Get(response, "id"));
-                if (id == null || !(id.StartsWith("resp_") || id.StartsWith("file-") || id.StartsWith("file_"))) return;
+                List<string> indices = OpaqueContext(obj).ToList();
+                if (id != null && (id.StartsWith("resp_") || id.StartsWith("file-") || id.StartsWith("file_"))) indices.Add(ObjectId(id));
+                if (indices.Count == 0) return;
                 lock (Gate) {
-                    string objectId = ObjectId(id), identity = key.id + "@" + key.revision, existing;
-                    if (State.objects.TryGetValue(objectId, out existing) && existing == identity) return;
+                    string identity = key.id + "@" + key.revision;
+                    Dictionary<string, string> previous = new Dictionary<string, string>(State.objects);
                     // This is a bounded identifier-to-key index, never conversation content.
-                    if (!State.objects.ContainsKey(objectId) && State.objects.Count >= 10000) throw new BrokerError(409, "object_index_full", "The local remote-object index is full. Use portable conversation context.");
-                    State.objects[objectId] = identity;
+                    if (State.objects.Count + indices.Count(index => !State.objects.ContainsKey(index)) > 10000) throw new BrokerError(409, "object_index_full", "The local remote-object index is full. Use portable conversation context.");
+                    bool changed = false;
+                    foreach (string index in indices) {
+                        string existing, owner = identity;
+                        // Identical opaque bytes observed under two credentials do
+                        // not prove cross-account portability; leave them ambiguous.
+                        if (index.StartsWith("opaque:") && State.objects.TryGetValue(index, out existing) && existing != identity) owner = "unverified";
+                        if (!State.objects.TryGetValue(index, out existing) || existing != owner) { State.objects[index] = owner; changed = true; }
+                    }
+                    if (!changed) return;
                     try { Save(); }
                     catch {
-                        if (existing == null) State.objects.Remove(objectId); else State.objects[objectId] = existing;
+                        State.objects = previous;
                         throw new BrokerError(503, "credential_storage_failed", "Required remote-state ownership could not be saved. The accepted response was not replayed.");
                     }
                     ObjectOwners = new Dictionary<string, string>(State.objects);
@@ -436,7 +555,9 @@ namespace CubeGpt.Broker {
             if (client.body.Length > 0 && GetHeader(client, "Content-Type").StartsWith("application/json", StringComparison.OrdinalIgnoreCase)) {
                 body = ParseJson(client.body);
             }
-            string model = body == null ? DefaultModel : Model(body), pinned = null;
+            bool discovery = client.method == "GET" && Regex.IsMatch(suffix, "^/models(?:/[^/?]+)?(?:\\?[^\\r\\n]*)?$");
+            bool neutralFile = String.IsNullOrEmpty(DefaultModel) && Regex.IsMatch(suffix, "^/files(?:/[^/?]+(?:/content)?)?(?:\\?[^\\r\\n]*)?$");
+            string model = discovery || neutralFile ? "" : body == null ? DefaultModel : Model(body), pinned = null;
             if (body == null && GetHeader(client, "Content-Type").StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase)) {
                 // Multipart image edits carry a small model field alongside binary files.
                 // Search bytes through an ASCII-preserving projection; never mutate the body.
@@ -444,22 +565,29 @@ namespace CubeGpt.Broker {
                 Match field = Regex.Match(multipart, "(?:^|\\r\\n)Content-Disposition:[^\\r\\n]*\\bname=\"model\"[^\\r\\n]*\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\n([^\\r\\n]{1,256})\\r\\n", RegexOptions.IgnoreCase);
                 if (field.Success) model = Model(new Dictionary<string, object> { { "model", field.Groups[1].Value } });
             }
+            if (!discovery && !neutralFile && String.IsNullOrWhiteSpace(model)) throw new BrokerError(400, "invalid_model", "Select a model before sending this provider request.");
             List<string> objects = RemoteObjects(body).ToList();
+            string[] opaqueContext = OpaqueContext(body);
             Match remotePath = Regex.Match(suffix, "^/files/([^/?]+)"); if (remotePath.Success) objects.Add(remotePath.Groups[1].Value);
             lock (Gate) {
+                foreach (string hash in opaqueContext) {
+                    string identity;
+                    if (!ObjectOwners.TryGetValue(hash, out identity))
+                        throw new BrokerError(409, "opaque_context_credential_unknown", "This conversation contains encrypted provider context whose credential ownership could not be verified. No context was omitted or sent to another key. Continue with the original verified context or start a new chat with readable context.");
+                    string owner = ContextOwner(identity);
+                    if (pinned != null && pinned != owner) throw new BrokerError(409, "incompatible_remote_objects", "Required encrypted conversation state belongs to different credentials. No context was omitted. Use portable conversation context.");
+                    pinned = owner;
+                }
                 foreach (string obj in objects) {
                     string owner;
                     if (ObjectOwners.TryGetValue(ObjectId(obj), out owner)) {
-                        string[] identity = owner.Split('@');
-                        KeyRecord current = State.keys.Find(k => k.id == identity[0]);
-                        if (current == null || identity.Length != 2 || current.revision != identity[1]) throw new BrokerError(409, "context_credential_unavailable", "Required remote state belongs to a deleted or replaced credential. Continue with portable conversation context.");
-                        owner = current.id;
+                        owner = ContextOwner(owner);
                         if (pinned != null && pinned != owner) throw new BrokerError(409, "incompatible_remote_objects", "Required remote objects belong to different credentials. Use portable conversation context.");
                         pinned = owner;
                     } else {
                         // Unknown legacy object scope: pin this request to its original eligible credential;
                         // never guess that a rejected request can move to another account.
-                        string[] c = Candidates(EnsurePool(model));
+                        string[] c = RequestCandidates(new Pending { model = model, libraryScope = discovery || neutralFile });
                         if (c.Length > 0) {
                             if (pinned != null && pinned != c[0]) throw new BrokerError(409, "incompatible_remote_objects", "This request mixes known and unknown credential-bound state. Use portable context.");
                             pinned = c[0];
@@ -467,7 +595,7 @@ namespace CubeGpt.Broker {
                     }
                 }
             }
-            Pending r = new Pending { id = Id(), model = model, pinned = pinned, sequence = Interlocked.Increment(ref Sequence) };
+            Pending r = new Pending { id = Id(), model = model, pinned = pinned, libraryScope = discovery || neutralFile, sequence = Interlocked.Increment(ref Sequence) };
             lock (Gate) Requests.Add(r.id, r);
             try {
                 while (true) {
@@ -504,7 +632,8 @@ namespace CubeGpt.Broker {
                                 string scope = CapacityScope(response, error);
                                 if (scope != null) {
                                     lock (Gate) { if (!r.deadline.HasValue) r.deadline = DateTime.UtcNow.AddSeconds(RecoverySeconds); r.rejected.Add(key.id); }
-                                    Cooldown(scope, key.id, model, response.Headers["Retry-After"]);
+                                    string cooldownScope = r.libraryScope ? scope == "credential-model" ? "credential" : scope == "model" ? "endpoint" : scope : scope;
+                                    Cooldown(cooldownScope, key.id, model, response.Headers["Retry-After"]);
                                     if (pinned != null) throw new BrokerError(409, "context_credential_required", "This request needs remote state bound to its original credential. Retry when it is available; it was not replayed on another key.");
                                     continue;
                                 }
@@ -512,11 +641,12 @@ namespace CubeGpt.Broker {
                                     KeyRecord saved = State.keys.Find(k => k.id == key.id);
                                     if (saved != null && saved.secret == key.secret) {
                                         if (status == 401) saved.invalid = true;
-                                        if ((status == 403 || status == 404) && ModelDenied(error)) saved.deniedModels[model] = true;
-                                        if (status == 401 || ((status == 403 || status == 404) && ModelDenied(error))) Save();
+                                        if (!r.libraryScope && (status == 403 || status == 404) && ModelDenied(error)) saved.deniedModels[model] = true;
+                                        if (status == 401 || (!r.libraryScope && (status == 403 || status == 404) && ModelDenied(error))) Save();
                                     }
                                 }
                                 // Never expose upstream redirects or raw error bodies that may echo secrets.
+                                if (discovery && status == 403) throw new BrokerError(403, "model_listing_denied", "This credential cannot list provider models. Permission to execute a selected model or tool has not been determined. Use Check models for a different saved credential.");
                                 throw ProviderError(status, error, key.secret);
                             }
                             lock (Gate) { r.status = "Response accepted"; r.deadline = null; }
@@ -550,6 +680,12 @@ namespace CubeGpt.Broker {
                             }
                             return;
                         }
+                    } catch (Exception) {
+                        // Cancel can abort while opening/writing the upstream
+                        // request, before GetResponse's WebException handler.
+                        // Preserve the cancellation outcome at every phase.
+                        if (r.cancelled || client.Closed) throw new BrokerError(499, "cancelled", "Request cancelled.");
+                        throw;
                     } finally { Volatile.Write(ref finished, true); Release(key.id); }
                 }
             } finally { lock (Gate) { Queue.Remove(r); Requests.Remove(r.id); Monitor.PulseAll(Gate); } }
@@ -557,7 +693,7 @@ namespace CubeGpt.Broker {
         static BrokerError ProviderError(int status, byte[] bytes, string secret) {
             string code = null;
             try { Dictionary<string, object> d = Obj(Json().DeserializeObject(Utf8.GetString(bytes))); code = Str(Get(Obj(Get(d, "error")) ?? d, "code")); } catch { }
-            string[] known = { "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "invalid_api_key", "model_not_found", "rate_limit_exceeded", "slow_down", "model_access_denied", "model_not_allowed", "permission_denied", "content_policy_violation", "billing_hard_limit_reached", "context_length_exceeded" };
+            string[] known = { "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "invalid_api_key", "model_not_found", "rate_limit_exceeded", "slow_down", "model_access_denied", "model_not_allowed", "permission_denied", "content_policy_violation", "billing_hard_limit_reached", "context_length_exceeded", "session_turn_limit_exceeded" };
             string safe = code != null && code != secret && known.Contains(code) ? code : "provider_rejected";
             string message = status == 401 ? "The provider rejected this credential. Replace it or change its assignment." : status == 403 ? "The provider denied this request. Check model and tool permissions." : status == 429 ? "The provider rejected this request for " + safe + ". It was not classified as a supported temporary capacity rejection." : status >= 300 && status < 400 ? "The provider redirected the request. Credentials were not forwarded." : "The provider rejected the request (" + safe + "). It was not automatically replayed.";
             return new BrokerError(status >= 300 && status < 400 ? 502 : status, safe, message);
@@ -643,7 +779,7 @@ namespace CubeGpt.Broker {
                     Dictionary<string, object> d;
                     d = ParseJson(r.body);
                     if (d == null) throw new BrokerError(400, "invalid_json", "Management JSON must be an object.");
-                    Reply(r, 200, Admin(d));
+                    Reply(r, 200, Admin(d, r));
                 } else if (r.path.StartsWith("/v1/", StringComparison.Ordinal)) Proxy(r);
                 else throw new BrokerError(404, "not_found", "Local operation not found.");
             } catch (BrokerError e) { try { if (r == null) r = new Request { stream = client.GetStream() }; if (!r.headersSent) Reply(r, e.status, new { error = new { code = e.code, message = e.Message } }); } catch { } }
@@ -666,7 +802,7 @@ namespace CubeGpt.Broker {
                 Dictionary<string, string> options = new Dictionary<string, string>();
                 bool importLegacy = false;
                 for (int i = 0; i < args.Length; i++) { if (args[i] == "--test-upstream-http") { TestHttp = true; continue; } if (args[i] == "--import-legacy") { importLegacy = true; continue; } if (i + 1 >= args.Length || !args[i].StartsWith("--")) throw new ArgumentException("Invalid manager arguments."); options.Add(args[i], args[++i]); }
-                Profile = Path.GetFullPath(options["--profile"]); Store = Path.Combine(Profile, "api-keys.dpapi"); Session = Path.GetFullPath(options["--session"]); DefaultModel = options["--model"];
+                Profile = Path.GetFullPath(options["--profile"]); Store = Path.Combine(Profile, "api-keys.dpapi"); Session = Path.GetFullPath(options["--session"]); options.TryGetValue("--model", out DefaultModel);
                 Uri provider;
                 if (!Uri.TryCreate(options["--provider"].TrimEnd('/'), UriKind.Absolute, out provider) || provider.UserInfo.Length > 0 || provider.Query.Length > 0 || provider.Fragment.Length > 0 || (provider.Scheme != "https" && !(TestHttp && provider.Scheme == "http" && provider.IsLoopback))) throw new ArgumentException("The provider must be an HTTPS endpoint.");
                 Endpoint = provider.AbsoluteUri.TrimEnd('/');
@@ -687,11 +823,12 @@ namespace CubeGpt.Broker {
                 if (importLegacy) {
                     string legacy = ReadLegacy(LegacyPath());
                     if (legacy == null) throw new IOException("The explicitly replaced credential is missing.");
-                    Pool pool = EnsurePool(DefaultModel); KeyRecord current = State.keys.Find(k => k.id == pool.primaryId);
+                    Pool pool = String.IsNullOrEmpty(DefaultModel) ? null : EnsurePool(DefaultModel); KeyRecord current = pool == null ? State.keys.Find(k => k.id == State.migratedId) : State.keys.Find(k => k.id == pool.primaryId);
                     if (current == null) {
                         current = new KeyRecord { id = Id(), name = "Primary key", endpoint = Endpoint, secret = legacy };
-                        State.keys.Add(current); pool.assignments.Add(new Assignment { id = current.id }); pool.primaryId = current.id;
-                    } else { current.secret = legacy; current.revision = Id(); current.invalid = false; current.deniedModels.Clear(); Assigned(pool, current.id).enabled = true; }
+                        State.keys.Add(current); State.migratedId = current.id;
+                        if (pool != null) { pool.assignments.Add(new Assignment { id = current.id }); pool.primaryId = current.id; }
+                    } else { current.secret = legacy; current.revision = Id(); current.invalid = false; current.deniedModels.Clear(); if (pool != null) Assigned(pool, current.id).enabled = true; }
                     Save();
                 }
                 string ownerPid; if (options.TryGetValue("--owner-pid", out ownerPid)) SetOwner(Int32.Parse(ownerPid, CultureInfo.InvariantCulture));

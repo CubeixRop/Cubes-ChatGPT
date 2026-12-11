@@ -229,8 +229,12 @@ function Start-CompanyBroker([string]$BundleRoot, [string]$CompanyData, $Provide
             if ($old -and -not $old.HasExited) { throw 'The previous local API key manager could not be closed safely.' }
         } finally { $oldSession = $null; $old = $null }
     }
-    if ([string]::IsNullOrWhiteSpace([string]$ProviderInfo.DefaultModel) -or [regex]::IsMatch([string]$ProviderInfo.DefaultModel, '["\x00-\x1f]')) { throw 'The configured default model is invalid.' }
-    $arguments = @('--profile', ('"' + $CompanyData + '"'), '--provider', ('"' + $ProviderInfo.BaseUrl + '"'), '--model', ('"' + $ProviderInfo.DefaultModel + '"'), '--session', ('"' + $sessionPath + '"'), '--owner-pid', [string]$PID)
+    $defaultModel = [string]$ProviderInfo.DefaultModel
+    if ($defaultModel -and ([string]::IsNullOrWhiteSpace($defaultModel) -or [regex]::IsMatch($defaultModel, '["\x00-\x1f]'))) { throw 'The configured default model is invalid.' }
+    $arguments = @('--profile', ('"' + $CompanyData + '"'), '--provider', ('"' + $ProviderInfo.BaseUrl + '"'), '--session', ('"' + $sessionPath + '"'), '--owner-pid', [string]$PID)
+    # Model is optional in a valid CLI profile. Let the runtime select its model;
+    # metadata discovery and manager startup must not force the shipped default.
+    if ($defaultModel) { $arguments += @('--model', ('"' + $defaultModel + '"')) }
     if ($ImportLegacy) { $arguments += '--import-legacy' }
     $broker = Start-Process -FilePath $brokerExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
     $session = $null
@@ -252,59 +256,6 @@ function Start-CompanyBroker([string]$BundleRoot, [string]$CompanyData, $Provide
     return $session
 }
 
-function Test-ApiKey($SecureKey) {
-    if ($null -eq $SecureKey -or $SecureKey.Length -eq 0) { return $false }
-    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecureKey)
-    try {
-        $plainKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
-        return (-not [string]::IsNullOrWhiteSpace($plainKey) -and -not [regex]::IsMatch($plainKey, '\s'))
-    } finally {
-        $plainKey = $null
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
-    }
-}
-
-function Write-EncryptedApiKey([string]$KeyPath, $SecureKey) {
-    $temporary = $KeyPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        $encrypted = ConvertFrom-SecureString -SecureString $SecureKey
-        [IO.File]::WriteAllText($temporary, $encrypted, (New-Object Text.UTF8Encoding($false)))
-        if ([IO.File]::Exists($KeyPath)) { [IO.File]::Replace($temporary, $KeyPath, [Management.Automation.Language.NullString]::Value) }
-        else { [IO.File]::Move($temporary, $KeyPath) }
-    } catch { throw 'The API key could not be saved securely for this Windows account.' }
-    finally {
-        $encrypted = $null
-        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
-    }
-}
-
-function Read-CompanyApiKey([string]$KeyPath, [bool]$Reset) {
-    $secureKey = $null
-    if (-not $Reset -and [IO.File]::Exists($KeyPath)) {
-        try {
-            # Older launchers wrote a trailing newline; DPAPI parsing needs it removed.
-            $encrypted = [IO.File]::ReadAllText($KeyPath).Trim()
-            $secureKey = ConvertTo-SecureString -String $encrypted
-            if (-not (Test-ApiKey $secureKey)) { $secureKey.Dispose(); $secureKey = $null }
-        } catch { $secureKey = $null }
-        finally { $encrypted = $null }
-    }
-    if (-not $Reset -and $null -eq $secureKey -and $env:OPENAI_API_KEY) {
-        $secureKey = ConvertTo-SecureString -String $env:OPENAI_API_KEY -AsPlainText -Force
-        if (-not (Test-ApiKey $secureKey)) { $secureKey.Dispose(); $secureKey = $null }
-    }
-    if ($null -eq $secureKey) {
-        Write-Host 'Enter your Cube-GPT provider API key. It is saved encrypted for this Windows account.'
-        $secureKey = Read-Host 'API key' -AsSecureString
-        if (-not (Test-ApiKey $secureKey)) {
-            if ($secureKey) { $secureKey.Dispose() }
-            throw 'Enter a nonempty API key with no spaces or line breaks. The saved key has not been changed.'
-        }
-        Write-EncryptedApiKey $KeyPath $secureKey
-    }
-    return $secureKey
-}
-
 try {
     $bundle = $PSScriptRoot
     $companyData = Join-Path $env:LOCALAPPDATA 'ChatGPT-Company-Xingchi'
@@ -319,6 +270,8 @@ try {
     $Host.UI.RawUI.WindowTitle = 'Start Cube-GPT'
 
     if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates) -ImportLegacyKey ([bool]$ImportLegacyKey)) { exit 0 }
+
+    if ($ResetApiKey) { Write-Host 'Add or replace API keys from Cube-GPT: open the model menu and choose Manage API keys.' }
 
     # A reset or update must not race a running app that still holds the old key/runtime.
     if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates) { Assert-CompanyClosed $app $electronProfile }
@@ -358,26 +311,18 @@ try {
     $providerInfo = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $validatorPython
     foreach ($name in @('CUBE_GPT_BROKER_SESSION','CUBE_GPT_PROVIDER_ID')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     $brokerSession = $null
-    $secureKey = $null
     try {
         $managedPool = $providerInfo.BrokerEligible -and $providerInfo.AuthKind -eq 'Environment' -and $providerInfo.EnvKey -ceq 'OPENAI_API_KEY'
         if ($managedPool) {
-            $libraryFile = Join-Path $companyData 'api-keys.dpapi'
-            $keyFile = Join-Path $companyData 'openai-api-key.dpapi'
-            $legacyKeyFile = Join-Path $companyData 'xingchi-key.dpapi'
-            # An existing library may intentionally have no enabled keys. Open the
-            # app so its model-menu panel can fix that state without a startup gate.
-            if ($ResetApiKey -or (-not [IO.File]::Exists($libraryFile) -and -not [IO.File]::Exists($keyFile) -and -not [IO.File]::Exists($legacyKeyFile))) {
-                $secureKey = Read-CompanyApiKey $keyFile ([bool]$ResetApiKey)
-            }
-            $brokerSession = Start-CompanyBroker $bundle $companyData $providerInfo ([bool]($ResetApiKey -or $ImportLegacyKey))
+            # First launch opens with an empty managed key library. Add or replace
+            # credentials in the app's model-menu manager, never in this startup.
+            $brokerSession = Start-CompanyBroker $bundle $companyData $providerInfo ([bool]$ImportLegacyKey)
         } elseif ($ResetApiKey -or $ImportLegacyKey) {
             throw 'This profile uses custom authentication. Update its configured provider credentials before starting again.'
         } else {
             Write-Host 'Keeping the custom provider authentication settings. The API key manager is unavailable for this profile.'
         }
     } finally {
-        if ($secureKey) { $secureKey.Dispose() }
         if ($providerInfo.SecureKey) { $providerInfo.SecureKey.Dispose() }
     }
     Initialize-CompanyRuntime $runtime $runtimeLink $app $electronProfile $manifest
