@@ -1,7 +1,9 @@
 param(
     [switch]$ResetApiKey,
+    [switch]$ImportLegacyKey,
     [switch]$CheckUpdates,
-    [switch]$SkipUpdate
+    [switch]$SkipUpdate,
+    [string]$CompanyDataDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,10 +90,10 @@ function Get-CompanyRunningMainProcess([string]$ProfilePath) {
     return $null
 }
 
-function Open-CompanyRunningApp([string]$ProfilePath, [bool]$ResetApiKey = $false, [bool]$CheckUpdates = $false) {
+function Open-CompanyRunningApp([string]$ProfilePath, [bool]$ResetApiKey = $false, [bool]$CheckUpdates = $false, [bool]$ImportLegacyKey = $false) {
     # Ordinary launches should ask Electron's existing instance to show its window.
     # Credential changes and forced updates still require a closed company app.
-    if ($ResetApiKey -or $CheckUpdates) { return $false }
+    if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates) { return $false }
     $running = Get-CompanyRunningMainProcess $ProfilePath
     if ($null -eq $running) { return $false }
     Start-Process -FilePath $running.ExecutablePath -ArgumentList ('--user-data-dir="' + $ProfilePath + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName([string]$running.ExecutablePath)) | Out-Null
@@ -146,7 +148,7 @@ function Assert-RuntimeFiles([string]$RuntimeRoot, $Manifest) {
 }
 
 function Assert-ApplicationFiles([string]$BundleRoot, $Manifest) {
-    foreach ($required in @('app/ChatGPT.exe', 'app/resources/app.asar', 'app/resources/codex.exe', 'company-cli.exe', 'compaction-settings.json', 'company-config.toml', 'Company-ProfileRepair.ps1')) {
+    foreach ($required in @('app/ChatGPT.exe', 'app/resources/app.asar', 'app/resources/codex.exe', 'company-cli.exe', 'company-broker.exe', 'compaction-settings.json', 'company-config.toml', 'Company-ProfileRepair.ps1')) {
         $filePath = Join-Path $BundleRoot $required.Replace('/', '\')
         $fileLength = [CompanyLauncherFile]::Length($filePath)
         if ($fileLength -lt 0) { throw ('A required application file is missing: ' + $required + '. Extract the entire ZIP again.') }
@@ -179,6 +181,75 @@ function Initialize-CompanyRuntime([string]$RuntimeRoot, [string]$RuntimeLink, [
     $copyExit = $LASTEXITCODE
     if ($copyExit -ge 8) { throw 'Could not prepare the Cube-GPT runtime. Close the app and try again.' }
     Assert-RuntimeFiles $RuntimeLink $Manifest
+}
+
+# Session capabilities are local-only; upstream credentials never enter argv.
+function Invoke-CompanyBrokerAdmin($Session, $Payload) {
+    $uri = [uri]$Session.adminUrl
+    if ($uri.Scheme -cne 'http' -or $uri.Host -cne '127.0.0.1' -or $uri.AbsolutePath -cne '/admin' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) {
+        throw 'The local API key manager returned an invalid address.'
+    }
+    $request = [Net.HttpWebRequest]::Create($uri)
+    $request.Method = 'POST'; $request.AllowAutoRedirect = $false; $request.Proxy = $null
+    $request.Timeout = 10000; $request.ReadWriteTimeout = 10000
+    $request.ContentType = 'application/json'
+    $request.Headers['Authorization'] = 'Bearer ' + [string]$Session.token
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($Payload | ConvertTo-Json -Compress))
+    $response = $null; $stream = $null
+    try {
+        $request.ContentLength = $bytes.Length
+        $stream = $request.GetRequestStream(); $stream.Write($bytes, 0, $bytes.Length); $stream.Dispose(); $stream = $null
+        $response = $request.GetResponse()
+        if ([int]$response.StatusCode -ne 200) { throw 'The local API key manager did not accept the operation.' }
+    } finally {
+        if ($stream) { $stream.Dispose() }
+        if ($response) { $response.Dispose() }
+        [Array]::Clear($bytes, 0, $bytes.Length)
+        $request.Headers.Remove('Authorization'); $request.Abort()
+    }
+}
+
+function Start-CompanyBroker([string]$BundleRoot, [string]$CompanyData, $ProviderInfo, [bool]$ImportLegacy) {
+    $brokerExe = Join-Path $BundleRoot 'company-broker.exe'
+    if (-not [IO.File]::Exists($brokerExe)) { throw 'The local API key manager is missing. Extract the entire ZIP again.' }
+    $sessionPath = Join-Path $CompanyData 'broker-session.json'
+    if ([IO.File]::Exists($sessionPath)) {
+        $item = Get-Item -LiteralPath $sessionPath -Force
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 16384) { throw 'The local API key manager session path is invalid.' }
+        # This function is called only after the company app has been confirmed
+        # closed. A leftover broker from the prior build must not hold old code.
+        try {
+            $oldSession = [IO.File]::ReadAllText($sessionPath) | ConvertFrom-Json
+            $old = Get-Process -Id ([int]$oldSession.pid) -ErrorAction Stop
+            if ($old.ProcessName -cne 'company-broker') { throw 'Unexpected local API key manager process.' }
+            Invoke-CompanyBrokerAdmin $oldSession @{ op = 'shutdown' }
+            [void]$old.WaitForExit(5000)
+            if (-not $old.HasExited) { throw 'The previous local API key manager is still closing.' }
+        } catch {
+            if ($old -and -not $old.HasExited) { throw 'The previous local API key manager could not be closed safely.' }
+        } finally { $oldSession = $null; $old = $null }
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$ProviderInfo.DefaultModel) -or [regex]::IsMatch([string]$ProviderInfo.DefaultModel, '["\x00-\x1f]')) { throw 'The configured default model is invalid.' }
+    $arguments = @('--profile', ('"' + $CompanyData + '"'), '--provider', ('"' + $ProviderInfo.BaseUrl + '"'), '--model', ('"' + $ProviderInfo.DefaultModel + '"'), '--session', ('"' + $sessionPath + '"'), '--owner-pid', [string]$PID)
+    if ($ImportLegacy) { $arguments += '--import-legacy' }
+    $broker = Start-Process -FilePath $brokerExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $session = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($broker.HasExited) { throw 'The local API key manager could not start. Check access to local application data.' }
+        if ([IO.File]::Exists($sessionPath)) {
+            try {
+                $candidate = [IO.File]::ReadAllText($sessionPath) | ConvertFrom-Json
+                if ([int]$candidate.pid -eq $broker.Id -and ([string]$candidate.token).Length -ge 32) { $session = $candidate; break }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $session) { try { $broker.Kill() } catch { }; throw 'The local API key manager did not become ready.' }
+    $env:CUBE_GPT_BROKER_SESSION = $sessionPath
+    $env:CUBE_GPT_PROVIDER_ID = [string]$ProviderInfo.ProviderId
+    $env:OPENAI_API_KEY = [string]$session.token
+    return $session
 }
 
 function Test-ApiKey($SecureKey) {
@@ -237,15 +308,20 @@ function Read-CompanyApiKey([string]$KeyPath, [bool]$Reset) {
 try {
     $bundle = $PSScriptRoot
     $companyData = Join-Path $env:LOCALAPPDATA 'ChatGPT-Company-Xingchi'
+    if ($CompanyDataDirectory) {
+        if (-not [IO.Path]::IsPathRooted($CompanyDataDirectory)) { throw 'The explicit company data directory must be an absolute path.' }
+        $companyData = [IO.Path]::GetFullPath($CompanyDataDirectory).TrimEnd('\')
+        if ($companyData -ieq [IO.Path]::GetPathRoot($companyData).TrimEnd('\')) { throw 'The company data directory cannot be a drive root.' }
+    }
     $electronProfile = Join-Path $companyData 'Profile'
     $app = Join-Path $bundle 'app\ChatGPT.exe'
     $runtime = Join-Path $bundle 'primary-runtime'
     $Host.UI.RawUI.WindowTitle = 'Start Cube-GPT'
 
-    if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates)) { exit 0 }
+    if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates) -ImportLegacyKey ([bool]$ImportLegacyKey)) { exit 0 }
 
     # A reset or update must not race a running app that still holds the old key/runtime.
-    if ($ResetApiKey -or $CheckUpdates) { Assert-CompanyClosed $app $electronProfile }
+    if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates) { Assert-CompanyClosed $app $electronProfile }
     if (-not $SkipUpdate -and [IO.File]::Exists((Join-Path $bundle 'Company-Update.ps1'))) {
         $selected = $bundle
         try {
@@ -257,6 +333,8 @@ try {
             Assert-CompanyClosed $app $electronProfile
             $launchArgs = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', (Join-Path $selected 'Start-Company.ps1'), '-SkipUpdate')
             if ($ResetApiKey) { $launchArgs += '-ResetApiKey' }
+            if ($ImportLegacyKey) { $launchArgs += '-ImportLegacyKey' }
+            if ($CompanyDataDirectory) { $launchArgs += @('-CompanyDataDirectory', $companyData) }
             & powershell.exe @launchArgs
             exit $LASTEXITCODE
         }
@@ -278,30 +356,27 @@ try {
     $migration = Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth
     if ($migration.Changed) { Write-Host 'Updated the Cube-GPT connection settings. Your previous configuration was saved encrypted for this Windows account.' }
     $providerInfo = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $validatorPython
+    foreach ($name in @('CUBE_GPT_BROKER_SESSION','CUBE_GPT_PROVIDER_ID')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+    $brokerSession = $null
     $secureKey = $null
-    $preflightKey = $null
     try {
-        if ($providerInfo.Applies) {
-            if ($providerInfo.AuthKind -eq 'Environment' -and $providerInfo.EnvKey -ceq 'OPENAI_API_KEY') {
-                $keyFile = Join-Path $companyData 'openai-api-key.dpapi'
+        $managedPool = $providerInfo.BrokerEligible -and $providerInfo.AuthKind -eq 'Environment' -and $providerInfo.EnvKey -ceq 'OPENAI_API_KEY'
+        if ($managedPool) {
+            $libraryFile = Join-Path $companyData 'api-keys.dpapi'
+            $keyFile = Join-Path $companyData 'openai-api-key.dpapi'
+            $legacyKeyFile = Join-Path $companyData 'xingchi-key.dpapi'
+            # An existing library may intentionally have no enabled keys. Open the
+            # app so its model-menu panel can fix that state without a startup gate.
+            if ($ResetApiKey -or (-not [IO.File]::Exists($libraryFile) -and -not [IO.File]::Exists($keyFile) -and -not [IO.File]::Exists($legacyKeyFile))) {
                 $secureKey = Read-CompanyApiKey $keyFile ([bool]$ResetApiKey)
-                $keyPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
-                try { $env:OPENAI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($keyPointer) }
-                finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($keyPointer) }
-            } elseif ($ResetApiKey) {
-                throw 'This profile uses custom credentials. Update the selected provider credentials in its configuration before starting again.'
             }
-            if ($providerInfo.AuthKind -in @('Environment', 'InlineBearer', 'HeaderBearer', 'Missing')) {
-                $preflightKey = Get-CompanyPreflightKey -ProviderInfo $providerInfo -ManagedSecureKey $secureKey
-                $preflight = Test-CompanyProviderKey -SecureKey $preflightKey
-                if ($preflight.Status -in @('Missing', 'Unauthorized')) { throw $preflight.Message }
-                if ($preflight.Status -in @('Unavailable', 'Forbidden')) { Write-Host $preflight.Message -ForegroundColor Yellow }
-            } else {
-                Write-Host 'Keeping the custom provider authentication settings. The automatic key check is skipped.'
-            }
+            $brokerSession = Start-CompanyBroker $bundle $companyData $providerInfo ([bool]($ResetApiKey -or $ImportLegacyKey))
+        } elseif ($ResetApiKey -or $ImportLegacyKey) {
+            throw 'This profile uses custom authentication. Update its configured provider credentials before starting again.'
+        } else {
+            Write-Host 'Keeping the custom provider authentication settings. The API key manager is unavailable for this profile.'
         }
     } finally {
-        if ($preflightKey) { $preflightKey.Dispose() }
         if ($secureKey) { $secureKey.Dispose() }
         if ($providerInfo.SecureKey) { $providerInfo.SecureKey.Dispose() }
     }
@@ -318,11 +393,13 @@ try {
     $env:COMPANY_COMPACTION_STATE_DIR = Join-Path $companyData 'Compaction'
     $runtimeBins = @('dependencies\node\bin', 'dependencies\python', 'dependencies\python\Scripts', 'dependencies\native\git\cmd', 'dependencies\native\powershell', 'dependencies\native\poppler\Library\bin', 'dependencies\native\tectonic') | ForEach-Object { Join-Path $runtime $_ }
     $env:PATH = ($runtimeBins -join ';') + ';' + $env:PATH
-    Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle | Out-Null
+    $appProcess = Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle -PassThru
+    if ($brokerSession) { Invoke-CompanyBrokerAdmin $brokerSession @{ op = 'owner'; pid = $appProcess.Id } }
     exit 0
 } catch {
     Write-Host ('Could not start Cube-GPT: ' + $_.Exception.Message) -ForegroundColor Red
     exit 1
 } finally {
-    [Environment]::SetEnvironmentVariable('OPENAI_API_KEY', $null, 'Process')
+    $brokerSession = $null
+    foreach ($name in @('OPENAI_API_KEY','CUBE_GPT_BROKER_SESSION','CUBE_GPT_PROVIDER_ID')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
 }

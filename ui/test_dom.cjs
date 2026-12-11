@@ -1,0 +1,125 @@
+/* Real headless browser DOM checks with a simulated native broker.
+ * This is not a packaged-app or live-provider test.
+ * Set PLAYWRIGHT_MODULE if playwright is outside normal Node resolution.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const source = fs.readFileSync(path.join(__dirname, 'keys-preload.js'), 'utf8');
+const guard = "  if (window.top !== window || !/^app:\\/\\/-\\/(?:index|detached-window)\\.html(?:[?#]|$)/.test(window.location.href)) return;";
+assert.equal(source.split(guard).length, 2, 'Pinned app-origin guard must remain present exactly once');
+const payload = source.replace(guard, '  /* App-origin guard checked separately; HTTP DOM harness only. */')
+  .replace('__CUBE_GPT_KEYS_CSS__', JSON.stringify(fs.readFileSync(path.join(__dirname, 'keys.css'), 'utf8')));
+const clone = value => JSON.parse(JSON.stringify(value));
+let state = {
+  keys: [{ id: 'p', name: 'Main', masked: '••••MAIN', models: ['test-model'], status: 'Ready' }, { id: 'f', name: 'Backup', masked: '••••BACK', models: ['test-model'], status: 'Ready' }],
+  pool: { model: 'test-model', primaryId: 'p', fallbackIds: ['f'], automaticFallback: true, assignments: [{ id: 'p', enabled: true }, { id: 'f', enabled: true }] }, requests: [], status: ''
+};
+const operations = [];
+let nextId = 0;
+function broker(_channel, body) {
+  assert.equal(_channel, 'cube-gpt:keys'); assert.equal(body.model, 'test-model');
+  operations.push(body.op);
+  const key = state.keys.find(item => item.id === body.id);
+  switch (body.op) {
+    case 'state': break;
+    case 'fallback': state.pool.automaticFallback = body.enabled; break;
+    case 'enable': state.pool.assignments.find(item => item.id === body.id).enabled = body.enabled; break;
+    case 'primary': {
+      const previous = state.pool.primaryId;
+      state.pool.primaryId = body.id;
+      state.pool.fallbackIds = state.pool.fallbackIds.filter(id => id !== body.id);
+      if (previous) state.pool.fallbackIds.unshift(previous);
+      break;
+    }
+    case 'order': state.pool.fallbackIds = [...body.ids]; break;
+    case 'rename': key.name = body.name; break;
+    case 'replace': assert.equal(body.confirm, true); assert.equal(body.key, 'fake-replacement'); key.masked = '••••ment'; break;
+    case 'add': {
+      assert.equal(body.key, 'fake-new-key');
+      const id = `added-${++nextId}`;
+      state.keys.push({ id, name: body.name, masked: '••••-key', models: ['test-model'], status: 'Ready' });
+      state.pool.assignments.push({ id, enabled: true }); state.pool.fallbackIds.push(id); break;
+    }
+    case 'remove':
+      state.pool.assignments = state.pool.assignments.filter(item => item.id !== body.id);
+      state.pool.fallbackIds = state.pool.fallbackIds.filter(id => id !== body.id);
+      if (state.pool.primaryId === body.id) state.pool.primaryId = null;
+      key.models = []; break;
+    case 'delete':
+      assert.equal(body.confirm, true);
+      state.keys = state.keys.filter(item => item.id !== body.id);
+      state.pool.assignments = state.pool.assignments.filter(item => item.id !== body.id);
+      state.pool.fallbackIds = state.pool.fallbackIds.filter(id => id !== body.id);
+      if (state.pool.primaryId === body.id) state.pool.primaryId = null;
+      break;
+    default: throw Error(`Unexpected operation ${body.op}`);
+  }
+  return clone(state);
+}
+(async () => {
+  const server = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<!doctype html><html data-theme="dark"><head><title>Cube-GPT UI harness</title></head><body><div data-composer-model-picker><button id="model" aria-expanded="false"><span data-model-selection-label="test-model" class="ModelPickerTriggerLabel-fixture">Test model</span></button></div><script>document.getElementById("model").onclick=function(){let m=document.getElementById("native-menu");if(m){m.remove();this.setAttribute("aria-expanded","false")}else{m=document.createElement("div");m.id="native-menu";m.className="ModelPickerDropdownContent-fixture";m.textContent="Select model";document.body.append(m);this.setAttribute("aria-expanded","true")}}</script></body></html>');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, ...(process.env.EDGE_PATH ? { executablePath: process.env.EDGE_PATH } : {}) });
+    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, colorScheme: 'dark' });
+    const errors = []; page.on('pageerror', error => errors.push(error.message));
+    await page.exposeFunction('__nativeRequest', broker);
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.evaluate(() => { window.require = name => { if (name !== 'electron') throw Error('Unexpected import'); return { ipcRenderer: { invoke: (...args) => window.__nativeRequest(...args) } }; }; });
+    await page.addScriptTag({ content: payload });
+    await page.locator('#model').click();
+    await page.getByRole('button', { name: 'Manage API keys…' }).waitFor();
+    assert.match(await page.locator('[data-cube-gpt-key-menu]').innerText(), /2 enabled/);
+    await page.getByRole('button', { name: 'Manage API keys…' }).click();
+    const panel = page.locator('#cube-gpt-keys'); await panel.waitFor({ state: 'visible' });
+    assert.equal(await panel.getByRole('heading').innerText(), 'API keys for test-model');
+    assert.equal(await page.locator('#native-menu').count(), 0, 'Native model menu closes before manager opens');
+    await panel.getByLabel('Automatic fallback').uncheck();
+    await page.waitForFunction(() => document.querySelector('#cube-gpt-keys input[type=checkbox]')?.checked === false);
+    assert.equal(state.pool.automaticFallback, false);
+    await panel.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Main', exact: true }) }).getByLabel('On', { exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.cube-key-summary')?.textContent === 'Choose or enable a Primary key.');
+    assert.equal(state.pool.primaryId, 'p', 'Disabling does not promote Fallback');
+    await panel.getByRole('button', { name: 'Add API key', exact: true }).click();
+    let editor = page.locator('.cube-keys-editor');
+    await editor.getByLabel('Name', { exact: true }).fill('<img src=x onerror=alert(1)>');
+    await editor.getByLabel('API key', { exact: true }).fill('fake-new-key');
+    await editor.getByRole('button', { name: 'Add key', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#cube-gpt-keys tbody tr').length === 3);
+    assert.equal(await panel.locator('img').count(), 0, 'Names use textContent, not HTML');
+    assert.equal(await panel.locator('input[type=password]').count(), 0, 'Saved credential entry removed');
+    const added = panel.getByRole('row').filter({ has: page.getByRole('cell', { name: '<img src=x onerror=alert(1)>', exact: true }) });
+    await added.getByRole('button', { name: 'Rename', exact: true }).click();
+    editor = page.locator('.cube-keys-editor'); await editor.getByLabel('Name', { exact: true }).fill('Fallback Two');
+    await editor.getByRole('button', { name: 'Save changes' }).click();
+    const renamed = panel.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Fallback Two', exact: true }) });
+    await renamed.waitFor();
+    await renamed.getByRole('button', { name: 'Move Fallback Two up' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#cube-gpt-keys tbody tr')].some(row => row.textContent.includes('Fallback Two') && row.textContent.includes('Fallback 1')));
+    assert.equal(state.pool.fallbackIds[0], 'added-1');
+    await renamed.getByRole('button', { name: 'Replace key', exact: true }).click();
+    editor = page.locator('.cube-keys-editor');
+    assert.match(await editor.innerText(), /every model/);
+    await editor.getByLabel('API key', { exact: true }).fill('fake-replacement');
+    await editor.getByRole('button', { name: 'Save changes' }).click();
+    await page.waitForFunction(() => document.querySelector('#cube-gpt-keys')?.textContent.includes('••••ment'));
+    await renamed.getByRole('button', { name: 'Delete saved key', exact: true }).click();
+    editor = page.locator('.cube-keys-editor'); assert.match(await editor.innerText(), /Affected models: test-model/);
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(state.keys.length, 3);
+    await renamed.getByRole('button', { name: 'Delete saved key', exact: true }).click();
+    await page.locator('.cube-keys-editor').getByRole('button', { name: 'Delete saved key', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#cube-gpt-keys tbody tr').length === 2);
+    assert.equal(state.keys.length, 2);
+    assert.deepEqual(errors, []);
+    assert.ok(['state', 'fallback', 'enable', 'add', 'rename', 'order', 'replace', 'delete'].every(op => operations.includes(op)));
+    console.log('Model-menu integration and 8 action paths passed in headless browser with simulated broker.');
+  } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

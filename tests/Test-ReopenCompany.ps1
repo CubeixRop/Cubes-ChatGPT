@@ -1,5 +1,8 @@
 param([string]$Launcher = (Join-Path $PSScriptRoot '..\client\Start-Company.ps1'))
 $ErrorActionPreference = 'Stop'
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
+    Import-Module -Name ([IO.Path]::Combine($PSHOME, ('Modules\' + $moduleName + '\' + $moduleName + '.psd1'))) -ErrorAction Stop
+}
 $script:Assertions = 0
 function Assert([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }

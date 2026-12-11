@@ -1,0 +1,80 @@
+"""Prepare a signed, version-restricted repair without reading a user profile."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import zipfile
+
+from build_full_release import BASE_BYTES, BASE_SHA256, inventory
+from raw_zip_release import PUBLIC_KEY_XML, ROOT, check_file, require, sha256_file
+
+HERE = Path(__file__).resolve().parent
+
+
+def prepare(baseline, target, output):
+    baseline, target, output = map(Path, (baseline, target, output))
+    check_file(baseline, BASE_SHA256, BASE_BYTES, "Pinned repair baseline")
+    require(not output.exists(), "Repair output directory already exists")
+    output.mkdir(parents=True)
+    files = []
+    with zipfile.ZipFile(baseline) as old, zipfile.ZipFile(target) as new:
+        old_manifest, old_entries = inventory(old)
+        new_manifest, new_entries = inventory(new)
+        require(old_manifest["version"] == "1.1.6" and new_manifest["version"] == "1.1.7", "Unsupported repair range")
+        changes = [n for n, row in new_entries.items() if old_entries.get(n) != row]
+        changes.append("PACKAGE-MANIFEST.json")
+        for name in changes:
+            data = new.read(ROOT + "/" + name)
+            path = output / "repair-payload" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            files.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        metadata = {"schema": 1, "kind": "Cube-GPT-portable-repair", "sourceVersion": "1.1.6", "targetVersion": "1.1.7",
+                    "sourceManifestSha256": hashlib.sha256(old.read(ROOT + "/PACKAGE-MANIFEST.json")).hexdigest(),
+                    "targetManifestSha256": hashlib.sha256(new.read(ROOT + "/PACKAGE-MANIFEST.json")).hexdigest(),
+                    "files": files, "removals": sorted(old_entries.keys() - new_entries.keys())}
+    script = (HERE / "Apply-CubeGPT-Repair.ps1").read_text("utf-8")
+    require(script.count("__PINNED_PUBLIC_KEY_XML__") == 1, "Repair key insertion point changed")
+    (output / "Apply-CubeGPT-Repair.ps1").write_text(script.replace("__PINNED_PUBLIC_KEY_XML__", PUBLIC_KEY_XML), "utf-8-sig")
+    (output / "APPLY-REPAIR.cmd").write_text('@echo off\r\npowershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Apply-CubeGPT-Repair.ps1"\r\npause\r\n', "ascii")
+    (output / "READ-ME-FIRST.txt").write_text(
+        "CUBE-GPT 1.1.7 REPAIR\n\n"
+        "Supported source: the unmodified extracted 1.1.6 full ZIP only.\n"
+        "For EXE-managed installations or other versions, download the full 1.1.7 EXE or ZIP.\n\n"
+        "Close Cube-GPT completely. Extract this repair into its own folder.\n"
+        "Run APPLY-REPAIR.cmd, then select your existing ChatGPT-Company folder.\n"
+        "Do not extract repair-payload over your application folder manually.\n"
+        "The installer verifies the repair signature, source version and files before applying changes.\n"
+        "It verifies the completed installation and retains a rollback backup beside it.\n"
+        "After repair, run START-CHATGPT.cmd in the application folder.\n"
+        "Chats and saved credentials are kept outside the application folder and are not included here.\n", "utf-8")
+    payload = output / "repair-payload.json"
+    payload.write_text(json.dumps(metadata, separators=(",", ":")), "utf-8")
+    return payload
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--baseline", type=Path, required=True)
+    p.add_argument("--target", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--zip", type=Path, required=True)
+    a = p.parse_args()
+    require(not a.zip.exists(), "Repair ZIP already exists")
+    payload = prepare(a.baseline, a.target, a.output)
+    subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File",
+                    str(HERE.parent / "publisher/Sign-RepairMetadata.ps1"), "-PayloadPath", str(payload),
+                    "-OutputPath", str(a.output / "repair-update.json")], check=True)
+    with zipfile.ZipFile(a.zip, "x", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for path in sorted(a.output.rglob("*")):
+            if path.is_file() and path != payload:
+                z.write(path, path.relative_to(a.output).as_posix())
+    with zipfile.ZipFile(a.zip) as z:
+        require(z.testzip() is None, "Repair archive CRC failure")
+    print(json.dumps({"name": a.zip.name, "bytes": a.zip.stat().st_size, "sha256": sha256_file(a.zip),
+                      "supportedSource": "unmodified extracted 1.1.6 ZIP", "target": "1.1.7"}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

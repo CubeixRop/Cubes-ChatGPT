@@ -125,6 +125,18 @@ class NativeAuthTests(unittest.TestCase):
         self.assertIn("result=CredentialRequiredException", output)
         self.assertFalse(key.exists())
 
+    def test_existing_library_allows_in_app_recovery_without_legacy_key(self):
+        # This gate checks only whether to open setup. The broker owns DPAPI
+        # validation and must be allowed to present an intentionally empty pool.
+        library = self.work / "api-keys.dpapi"
+        library.write_bytes(b"opaque-protected-library-fixture")
+        try:
+            output, key = self.run_case(self.managed, "<null>")
+            self.assertIn("result=ok", output)
+            self.assertFalse(key.exists())
+        finally:
+            library.unlink()
+
     def test_running_guard_precedes_managed_key_write(self):
         output, key = self.run_case(self.managed, "synthetic-only-key", "running")
         self.assertIn("result=StartupException", output)

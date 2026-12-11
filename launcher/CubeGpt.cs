@@ -90,7 +90,7 @@ namespace CubeGpt {
           ProfileCredentials.PrepareLaunch(bundle,ProfileCredentials.ConfigPath(Path.GetDirectoryName(keyPath)),keyPath,replacement,()=>CompanyProcess.IsRunning(Path.GetDirectoryName(keyPath)));
           CreateShortcut(installed);
           Report(100,"Starting the app and checking for signed updates…");
-          StartEngine(bundle);
+          StartEngine(bundle,replacement!=null);
         });
         allowClose=true;Close();
       } catch(Exception error) {
@@ -177,9 +177,9 @@ namespace CubeGpt {
       } catch { /* A company policy can disable desktop shortcuts; the EXE still opens. */ }
       finally{if(link!=null)Marshal.FinalReleaseComObject(link);if(shell!=null)Marshal.FinalReleaseComObject(shell);}
     }
-    void StartEngine(string bundle) {
+    void StartEngine(string bundle,bool importLegacyKey=false) {
       string powershell=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe");
-      var psi=new ProcessStartInfo(powershell,"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""+Path.Combine(bundle,"Start-Company.ps1")+"\"");
+      var psi=new ProcessStartInfo(powershell,"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""+Path.Combine(bundle,"Start-Company.ps1")+"\""+(importLegacyKey?" -ImportLegacyKey":""));
       psi.WorkingDirectory=bundle;psi.UseShellExecute=false;psi.CreateNoWindow=true;psi.WindowStyle=ProcessWindowStyle.Hidden;psi.RedirectStandardOutput=true;psi.RedirectStandardError=true;psi.RedirectStandardInput=true;
       // The saved DPAPI key is read by the existing launcher. Never put an API
       // key in command arguments, logs, source, global environment or this EXE.
@@ -196,7 +196,18 @@ namespace CubeGpt {
   // Only metadata crosses this process boundary; never echo profile credentials.
   internal static class ProfileCredentials {
     internal static string ConfigPath(string companyData){return Path.Combine(companyData,"Home",".codex","config.toml");}
-    internal static bool NeedsInitialKey(string config,string keyPath){return !File.Exists(config)&&!CredentialStore.HasUsableKey(keyPath);}
+    internal static bool HasKeyLibrary(string keyPath){
+      string library=Path.Combine(Path.GetDirectoryName(keyPath),"api-keys.dpapi");
+      try {
+        for(string p=library;!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))
+          if((File.Exists(p)||Directory.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)return false;
+          return File.Exists(library)&&new FileInfo(library).Length>0&&new FileInfo(library).Length<=16777216;
+      } catch {return false;}
+    }
+    internal static bool HasLegacyKey(string keyPath) {
+      return CredentialStore.HasUsableKey(keyPath)||CredentialStore.HasUsableKey(Path.Combine(Path.GetDirectoryName(keyPath),"xingchi-key.dpapi"));
+    }
+    internal static bool NeedsInitialKey(string config,string keyPath){return !File.Exists(config)&&!HasLegacyKey(keyPath)&&!HasKeyLibrary(keyPath);}
     internal static string EnsureSettingsConfig(string bundle,string config) {
       string parent=Path.GetDirectoryName(config);if(String.IsNullOrEmpty(parent))throw new StartupException("The profile configuration location is invalid.");
       Directory.CreateDirectory(parent);
@@ -260,7 +271,10 @@ namespace CubeGpt {
     internal static void PrepareLaunch(string bundle,string config,string keyPath,string value,Func<bool> isRunning) {
       bool managed=IsManaged(bundle,config);
       if(value!=null&&!managed)throw new CustomProfileException();
-      if(managed&&value==null&&!CredentialStore.HasUsableKey(keyPath))throw new CredentialRequiredException();
+      // An intentionally empty/disabled pool must still open the in-app manager.
+      // The broker validates/decrypts the library and never silently remigrates a
+      // deleted credential from the retained legacy single-key file.
+      if(managed&&value==null&&!HasLegacyKey(keyPath)&&!HasKeyLibrary(keyPath))throw new CredentialRequiredException();
       if(value!=null){
         if(isRunning())throw new StartupException("Close Cube-GPT completely, then save your new API key. Your saved key has not changed.");
         CredentialStore.Save(keyPath,value);

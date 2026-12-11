@@ -4,3 +4,5 @@ launcher/build/
 publisher/compaction/schema/
 publisher/compaction/*.exe
 publisher/compaction/*results.txt
+broker/build/
+ui/build/

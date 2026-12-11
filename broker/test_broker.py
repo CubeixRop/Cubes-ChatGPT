@@ -1,0 +1,639 @@
+"""Executable-level, isolated local-provider protocol checks. No live API calls."""
+import concurrent.futures
+import ctypes
+import gzip
+import http.client
+import http.server
+import json
+import pathlib
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent
+EXE = ROOT / 'build' / 'company-broker.exe'
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *args):
+        pass
+
+    def handle_request(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        key = self.headers.get('Authorization', '').removeprefix('Bearer ')
+        try:
+            payload = json.loads(body) if body else {}
+        except ValueError:
+            payload = {}
+        with self.server.lock:
+            self.server.calls.append((key, self.path, payload))
+            behaviour = self.server.behaviours.get(key)
+        if callable(behaviour):
+            return behaviour(self, payload)
+        if isinstance(behaviour, str):
+            return self.reply(429, {'error': {'code': behaviour}}, {'Retry-After': '2'})
+        if self.path == '/v1/models':
+            return self.reply(200, {'data': [{'id': 'fixture-model'}, {'id': 'fixture-model-2'}]})
+        return self.reply(200, {'id': 'resp_' + key, 'output': [{'text': 'fixture result'}]})
+
+    do_GET = do_POST = do_DELETE = handle_request
+
+    def reply(self, status, value, headers=None):
+        raw = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Connection', 'close')
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(raw)
+        self.close_connection = True
+
+
+class BrokerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run(['python', str(ROOT / 'build_broker.py'), '--output', str(EXE)], check=True)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='cube-gpt-broker-fixture-')
+        self.root = pathlib.Path(self.temp.name)
+        self.profile = self.root / 'profile'
+        self.profile.mkdir()
+        self.session_path = self.root / 'session.json'
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
+        self.server.daemon_threads = True
+        self.server.behaviours = {}
+        self.server.calls = []
+        self.server.lock = threading.Lock()
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.policy = self.root / 'fixture-capacity-policy.json'
+        self.policy.write_text(json.dumps([
+            {'code': 'fixture_concurrency_full', 'scope': 'credential'},
+            {'code': 'fixture_shared_capacity', 'scope': 'endpoint'},
+            {'code': 'fixture_model_capacity', 'scope': 'model'},
+        ]))
+        self.process = None
+        self.start()
+
+    def start(self, *extra):
+        self.session_path.unlink(missing_ok=True)
+        self.process = subprocess.Popen([
+            str(EXE), '--profile', str(self.profile), '--provider',
+            f'http://127.0.0.1:{self.server.server_port}/v1',
+            '--model', 'fixture-model', '--session', str(self.session_path),
+            '--test-upstream-http', '--capacity-policy', str(self.policy),
+            '--test-recovery-seconds', '2', *extra,
+        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if self.session_path.exists():
+                self.session = json.loads(self.session_path.read_text())
+                return
+            if self.process.poll() is not None:
+                raise RuntimeError(self.process.communicate())
+            time.sleep(.025)
+        raise TimeoutError('Manager did not produce session metadata.')
+
+    def stop(self):
+        if self.process:
+            self.process.terminate()
+            self.process.communicate(timeout=5)
+            self.process = None
+
+    def tearDown(self):
+        self.stop()
+        self.server.shutdown()
+        self.server.server_close()
+        self.temp.cleanup()
+
+    def call(self, path, payload=None, token=True, headers=None):
+        h = {'Content-Type': 'application/json', **(headers or {})}
+        if token:
+            h['Authorization'] = 'Bearer ' + self.session['token']
+        request = urllib.request.Request(
+            self.session['baseUrl'].removesuffix('/v1') + path,
+            data=json.dumps(payload).encode() if payload is not None else None,
+            headers=h)
+        try:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def admin(self, op, **kwargs):
+        status, result = self.call('/admin', {'op': op, **kwargs})
+        self.assertEqual(status, 200, result)
+        return result
+
+    def add(self, name, secret):
+        result = self.admin('add', name=name, key=secret)
+        return next(k['id'] for k in result['keys'] if k['name'] == name)
+
+    def request(self, **kwargs):
+        return self.call('/v1/responses', {'model': 'fixture-model', 'input': 'fixture input', **kwargs})
+
+    def raw(self, suffix, body=b'', method='POST', path='/v1/responses'):
+        port = int(self.session['baseUrl'].split(':')[2].split('/')[0])
+        connection = socket.create_connection(('127.0.0.1', port), timeout=4)
+        prefix = (f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n'
+                  f'Authorization: Bearer {self.session["token"]}\r\n').encode()
+        connection.sendall(prefix + suffix + body)
+        result = b''
+        try:
+            while chunk := connection.recv(16384):
+                result += chunk
+        except ConnectionResetError:
+            pass
+        finally:
+            connection.close()
+        return int(result.split(b' ', 2)[1]), result
+
+    def lock_store(self):
+        create = ctypes.windll.kernel32.CreateFileW
+        create.restype = ctypes.c_void_p
+        create.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_void_p]
+        handle = create(str(self.profile / 'api-keys.dpapi'), 0x80000000, 1, None, 3, 0, None)
+        self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+        return handle
+
+    def unlock_store(self, handle):
+        close = ctypes.windll.kernel32.CloseHandle
+        close.argtypes = [ctypes.c_void_p]
+        self.assertTrue(close(handle))
+
+    def keys(self):
+        return self.add('Main', 'fixture-primary'), self.add('Fallback', 'fixture-fallback')
+
+    def test_masks_persists_encrypts_and_never_returns_saved_plaintext(self):
+        first, second = self.keys()
+        state = self.admin('state')
+        self.assertEqual(state['pool']['primaryId'], first)
+        self.assertEqual(state['pool']['fallbackIds'], [second])
+        self.assertTrue(state['pool']['automaticFallback'])
+        serialized = json.dumps(state)
+        self.assertNotIn('fixture-primary', serialized)
+        self.assertNotIn('fixture-fallback', serialized)
+        self.assertNotIn(b'fixture-primary', (self.profile / 'api-keys.dpapi').read_bytes())
+        self.admin('enable', id=second, enabled=False)
+        self.stop()
+        self.start()
+        self.assertFalse(self.admin('state')['pool']['assignments'][1]['enabled'])
+
+    def test_failed_storage_does_not_apply_credential_or_assignment_mutations(self):
+        first, second = self.keys()
+        handle = self.lock_store()
+        try:
+            for op, args in [('replace', {'id': first, 'key': 'fixture-uncommitted', 'confirm': True}),
+                             ('enable', {'id': first, 'enabled': False}),
+                             ('rename', {'id': first, 'name': 'Uncommitted'}),
+                             ('delete', {'id': first, 'confirm': True})]:
+                status, result = self.call('/admin', {'op': op, **args})
+                self.assertEqual(status, 503, result)
+                self.assertEqual(result['error']['code'], 'credential_storage_failed')
+            state = self.admin('state')
+            self.assertEqual(state['keys'][0]['name'], 'Main')
+            self.assertTrue(state['pool']['assignments'][0]['enabled'])
+            self.assertEqual(state['pool']['primaryId'], first)
+        finally:
+            self.unlock_store(handle)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+
+    def test_remote_object_is_not_returned_when_ownership_cannot_be_saved(self):
+        self.keys()
+        handle = self.lock_store()
+        try:
+            status, result = self.request()
+            self.assertEqual(status, 503, result)
+            self.assertEqual(result['error']['code'], 'credential_storage_failed')
+            self.assertNotIn('resp_fixture-primary', json.dumps(result))
+            self.assertEqual(len(self.server.calls), 1)
+        finally:
+            self.unlock_store(handle)
+
+    def test_http_framing_is_strict_and_admin_limit_is_applied_before_reading_body(self):
+        self.keys()
+        for invalid in [b'Content-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n',
+                        b'Content-Length: 0\r\nContent-Length: 0\r\n\r\n',
+                        b'Content-Length : 0\r\n\r\n', b'Content-Length: +0\r\n\r\n',
+                        b'Transfer-Encoding: chunked, identity\r\n\r\n',
+                        b'Content-Length: 0\n\n']:
+            self.assertEqual(self.raw(invalid)[0], 400)
+        self.assertEqual(self.raw(b'Content-Length: 131073\r\n\r\n', path='/admin')[0], 413)
+        self.assertEqual(self.raw(b'Content-Length: 67108865\r\n\r\n')[0], 413)
+        self.assertEqual(self.server.calls, [])
+
+    def test_duplicate_json_members_are_rejected_before_provider_interpretation(self):
+        self.keys()
+        for body in [b'{"model":"fixture-model","model":"other"}',
+                     b'{"model":"fixture-model","mo\\u0064el":"other"}',
+                     b'{"model":"fixture-model","input":[{"file_id":"one","file_id":"two"}]}']:
+            status, result = self.raw(f'Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode(), body)
+            self.assertEqual(status, 400, result)
+            self.assertIn(b'duplicate_json_member', result)
+        self.assertEqual(self.server.calls, [])
+
+    def test_chunked_provider_body_has_same_semantics(self):
+        self.keys()
+        payload = b'{"model":"fixture-model","input":"chunked fixture"}'
+        chunks = b''.join(f'{len(part):x}\r\n'.encode() + part + b'\r\n' for part in [payload[:10], payload[10:]]) + b'0\r\n\r\n'
+        status, result = self.raw(b'Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n', chunks)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.server.calls[-1][2], {'model': 'fixture-model', 'input': 'chunked fixture'})
+
+    def test_capacity_rejection_uses_ordered_fallback_same_payload(self):
+        self.keys()
+        third = self.add('Fallback 2', 'fixture-fallback2')
+        self.server.behaviours.update({'fixture-primary': 'fixture_concurrency_full', 'fixture-fallback': 'fixture_concurrency_full'})
+        status, result = self.request(reasoning={'effort': 'max'}, tools=[{'type': 'image_generation'}])
+        self.assertEqual(status, 200, result)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback', 'fixture-fallback2'])
+        self.assertEqual(self.server.calls[0][2], self.server.calls[-1][2])
+        self.assertEqual(self.admin('state')['pool']['fallbackIds'][-1], third)
+
+    def test_fallback_off_waits_once_then_times_out_without_using_fallback(self):
+        self.keys()
+        self.admin('fallback', enabled=False)
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        start = time.monotonic()
+        status, result = self.request()
+        self.assertEqual(status, 429, result)
+        self.assertEqual(result['error']['code'], 'capacity_wait_timeout')
+        self.assertGreaterEqual(time.monotonic() - start, 1.8)
+        self.assertLess(time.monotonic() - start, 3.5)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary'])
+
+    def test_missing_disabled_and_deleted_primary_never_promotes_fallback(self):
+        first, second = self.keys()
+        self.admin('enable', id=first, enabled=False)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+        self.admin('fallback', enabled=False)
+        self.assertEqual(self.request()[1]['error']['code'], 'no_enabled_keys')
+        self.admin('remove', id=first)
+        self.assertIsNone(self.admin('state')['pool']['primaryId'])
+        self.admin('delete', id=second, confirm=True)
+        new = self.add('New fallback', 'fixture-new')
+        self.assertIsNone(self.admin('state')['pool']['primaryId'])
+        self.assertIn(new, self.admin('state')['pool']['fallbackIds'])
+
+    def test_assignment_scope_and_delete_scope(self):
+        first, second = self.keys()
+        self.admin('assign', id=first, model='fixture-model-2')
+        self.admin('primary', id=first, model='fixture-model-2')
+        self.admin('enable', id=first, enabled=False, model='fixture-model-2')
+        self.assertTrue(self.admin('state')['pool']['assignments'][0]['enabled'])
+        state = self.admin('delete', id=first, confirm=True)
+        self.assertIsNone(state['pool']['primaryId'])
+        self.assertEqual(state['pool']['fallbackIds'], [second])
+        self.assertEqual(self.admin('state', model='fixture-model-2')['pool']['assignments'], [])
+
+    def test_model_cooldown_is_shared_between_credentials_but_not_other_models(self):
+        first, second = self.keys()
+        self.admin('assign', id=first, model='fixture-model-2')
+        self.admin('primary', id=first, model='fixture-model-2')
+        def scoped(h, p):
+            if p.get('model') == 'fixture-model':
+                return h.reply(429, {'error': {'code': 'fixture_model_capacity'}}, {'Retry-After': '4'})
+            return h.reply(200, {'output': 'other model'})
+        self.server.behaviours['fixture-primary'] = scoped
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            blocked = executor.submit(self.request)
+            deadline = time.monotonic() + 2
+            while not self.server.calls and time.monotonic() < deadline:
+                time.sleep(.025)
+            status, result = self.call('/v1/responses', {'model': 'fixture-model-2', 'input': 'fixture'})
+            self.assertEqual(status, 200, result)
+            self.assertEqual(blocked.result(timeout=4)[0], 429)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-primary'])
+
+    def test_model_denial_is_separate_from_tool_policy_failure(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(403, {'error': {'code': 'content_policy_violation'}})
+        self.assertEqual(self.request()[0], 403)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Ready')
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(404, {'error': {'code': 'model_not_found'}})
+        self.assertEqual(self.request()[0], 404)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Unavailable for this model')
+        self.assertEqual(len(self.server.calls), 2)
+
+    def test_cooling_down_primary_is_not_probed_and_recovers_for_new_requests(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback', 'fixture-fallback'])
+        time.sleep(2.05)
+        self.server.behaviours.pop('fixture-primary')
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+
+    def test_concurrent_requests_fall_back_after_shared_primary_cooldown(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        # Establish the provider's credential-scoped cooldown before simultaneous work.
+        self.assertEqual(self.request()[0], 200)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            results = list(executor.map(lambda _: self.request(), range(4)))
+        self.assertTrue(all(status == 200 for status, _ in results))
+        self.assertEqual([x[0] for x in self.server.calls].count('fixture-primary'), 1)
+        self.assertEqual([x[0] for x in self.server.calls].count('fixture-fallback'), 5)
+
+    def test_billing_and_unknown_429_do_not_rotate(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'insufficient_quota'
+        status, result = self.request()
+        self.assertEqual(status, 429)
+        self.assertEqual(result['error']['code'], 'insufficient_quota')
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_invalid_key_shared_health_and_no_automatic_rotation(self):
+        first, second = self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(401, {'error': {'code': 'invalid_api_key', 'message': 'echo fixture-primary'}})
+        status, result = self.request()
+        self.assertEqual(status, 401)
+        self.assertNotIn('fixture-primary', json.dumps(result))
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Needs attention')
+        self.assertEqual(self.request()[1]['error']['code'], 'credential_needs_attention')
+        self.assertEqual(len(self.server.calls), 1)
+        self.admin('enable', id=first, enabled=False)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+
+    def test_shared_limit_does_not_try_other_key_before_retry_after(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'fixture_shared_capacity'
+        status, result = self.request()
+        self.assertEqual(status, 429, result)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary'])
+
+    def test_shared_cooldown_then_fallback_before_rejected_primary(self):
+        self.keys()
+        seen = []
+        def shared(h, p):
+            seen.append(time.monotonic())
+            return h.reply(429, {'error': {'code': 'fixture_shared_capacity'}}, {'Retry-After': '1'})
+        self.server.behaviours['fixture-primary'] = shared
+        started = time.monotonic()
+        status, result = self.request()
+        self.assertEqual(status, 200, result)
+        self.assertGreaterEqual(time.monotonic() - started, .95)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback'])
+        # Attempt history is per logical request. A new request prefers Primary again.
+        self.server.behaviours.pop('fixture-primary')
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+
+    def test_local_auth_origin_and_redirect_protection(self):
+        self.keys()
+        self.assertEqual(self.call('/admin', {'op': 'state'}, token=False)[0], 401)
+        self.assertEqual(self.call('/admin', {'op': 'state'}, headers={'Origin': 'https://untrusted.example'})[0], 403)
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(302, {}, {'Location': 'https://untrusted.example/credential-target'})
+        self.assertEqual(self.request()[0], 502)
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_discovery_is_per_key_and_does_not_claim_execution_permission(self):
+        first, second = self.keys()
+        result = self.admin('discover', id=second)
+        self.assertEqual(result['models'], ['fixture-model', 'fixture-model-2'])
+        self.assertFalse(result['modelExecutionVerified'])
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+
+    def test_discovery_failure_does_not_mark_replacement_credential_invalid(self):
+        first, second = self.keys()
+        entered, release = threading.Event(), threading.Event()
+        def invalid(h, p):
+            entered.set()
+            release.wait(3)
+            return h.reply(401, {'error': {'code': 'invalid_api_key'}})
+        self.server.behaviours['fixture-primary'] = invalid
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future = executor.submit(self.call, '/admin', {'op': 'discover', 'id': first})
+            self.assertTrue(entered.wait(2))
+            self.admin('replace', id=first, key='fixture-replacement', confirm=True)
+            release.set()
+            self.assertEqual(future.result(timeout=3)[0], 401)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Ready')
+
+    def test_gzipped_provider_response_is_decoded_and_object_state_retained(self):
+        self.keys()
+        def compressed(h, p):
+            body = gzip.compress(json.dumps({'id': 'resp_compressed', 'output': 'fixture'}).encode())
+            h.send_response(200)
+            h.send_header('Content-Type', 'application/json')
+            h.send_header('Content-Length', str(len(body)))
+            h.send_header('Content-Encoding', 'gzip')
+            h.send_header('Connection', 'close')
+            h.end_headers()
+            h.wfile.write(body)
+            h.close_connection = True
+        self.server.behaviours['fixture-primary'] = compressed
+        status, result = self.request()
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['id'], 'resp_compressed')
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        self.assertEqual(self.request(previous_response_id='resp_compressed')[1]['error']['code'], 'context_credential_required')
+
+    def test_accepted_response_outlives_capacity_recovery_deadline(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        def slow(h, p):
+            body = b'{"output":"accepted fixture"}'
+            h.send_response(200)
+            h.send_header('Content-Type', 'application/json')
+            h.send_header('Content-Length', str(len(body)))
+            h.send_header('Connection', 'close')
+            h.end_headers()
+            h.wfile.flush()
+            time.sleep(2.3)
+            h.wfile.write(body)
+            h.close_connection = True
+        self.server.behaviours['fixture-fallback'] = slow
+        status, result = self.request()
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['output'], 'accepted fixture')
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback'])
+
+    def test_remote_response_state_pins_credential_and_survives_restart(self):
+        self.keys()
+        self.assertEqual(self.request()[0], 200)
+        self.stop()
+        self.start()
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        status, result = self.request(previous_response_id='resp_fixture-primary')
+        self.assertEqual(status, 409, result)
+        self.assertEqual(result['error']['code'], 'context_credential_required')
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-primary'])
+
+    def test_replaced_or_deleted_credential_cannot_reuse_its_old_remote_objects(self):
+        first, second = self.keys()
+        self.assertEqual(self.request()[0], 200)
+        self.admin('replace', id=first, key='fixture-replaced', confirm=True)
+        status, result = self.request(previous_response_id='resp_fixture-primary')
+        self.assertEqual(status, 409, result)
+        self.assertEqual(result['error']['code'], 'context_credential_unavailable')
+        self.assertEqual(len(self.server.calls), 1)
+        self.admin('delete', id=first, confirm=True)
+        self.assertEqual(self.request(previous_response_id='resp_fixture-primary')[0], 409)
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_upstream_error_cannot_echo_credential_as_error_code(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(400, {'error': {'code': 'fixture-primary', 'message': 'fixture-primary'}})
+        status, result = self.request()
+        self.assertEqual(status, 400)
+        self.assertNotIn('fixture-primary', json.dumps(result))
+
+    def test_runtime_headers_are_preserved_without_forwarding_local_token(self):
+        self.keys()
+        observed = {}
+        def headers(h, p):
+            for name in ['User-Agent', 'Accept-Language', 'x-openai-actor-authorization', 'Authorization']:
+                observed[name] = h.headers.get(name)
+            return h.reply(200, {'output': 'fixture'})
+        self.server.behaviours['fixture-primary'] = headers
+        status, result = self.call('/v1/responses', {'model': 'fixture-model'}, headers={
+            'User-Agent': 'codex_cli_fixture/1', 'Accept-Language': 'en',
+            'x-openai-actor-authorization': 'local-image-extension'})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(observed, {'User-Agent': 'codex_cli_fixture/1', 'Accept-Language': 'en', 'x-openai-actor-authorization': 'local-image-extension', 'Authorization': 'Bearer fixture-primary'})
+
+    def test_compressed_body_is_rejected_before_uninspected_routing(self):
+        self.keys()
+        status, result = self.call('/v1/responses', {'model': 'fixture-model'}, headers={'Content-Encoding': 'zstd'})
+        self.assertEqual(status, 415, result)
+        self.assertEqual(result['error']['code'], 'unsupported_content_encoding')
+        self.assertEqual(self.server.calls, [])
+
+    def test_multipart_image_edit_uses_its_selected_model_pool(self):
+        first, second = self.keys()
+        self.admin('assign', id=second, model='image-model')
+        self.admin('primary', id=second, model='image-model')
+        boundary = 'cubeFixtureBoundary'
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nimage-model\r\n'
+                f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="fixture.png"\r\nContent-Type: image/png\r\n\r\nfixture\r\n--{boundary}--\r\n').encode()
+        req = urllib.request.Request(self.session['baseUrl'] + '/images/edits', data=body,
+            headers={'Authorization': 'Bearer ' + self.session['token'], 'Content-Type': f'multipart/form-data; boundary={boundary}'})
+        with urllib.request.urlopen(req, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            response.read()
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+
+    def test_stream_disconnect_is_never_replayed_or_appended_with_json_error(self):
+        self.keys()
+        def broken(h, payload):
+            h.send_response(200)
+            h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Content-Length', '10000')
+            h.end_headers()
+            h.wfile.write(b'data: {"type":"response.output_text.delta","delta":"partial"}\n\n')
+            h.wfile.flush()
+            h.close_connection = True
+        self.server.behaviours['fixture-primary'] = broken
+        req = urllib.request.Request(self.session['baseUrl'] + '/responses', data=json.dumps({'model': 'fixture-model'}).encode(), headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.session['token']})
+        output = b''
+        with urllib.request.urlopen(req, timeout=8) as response:
+            try:
+                output = response.read()
+            except http.client.IncompleteRead as error:
+                output = error.partial
+        self.assertIn(b'partial', output)
+        self.assertNotIn(b'local_request_failed', output)
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_queue_cancellation_prevents_future_attempt(self):
+        self.keys()
+        self.server.behaviours.update({'fixture-primary': 'fixture_shared_capacity'})
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future = executor.submit(self.request)
+            deadline = time.monotonic() + 3
+            pending = []
+            while time.monotonic() < deadline:
+                pending = self.admin('state')['requests']
+                if pending and 'Waiting' in pending[0]['status']:
+                    break
+                time.sleep(.025)
+            self.assertTrue(pending)
+            self.admin('cancel', requestId=pending[0]['requestId'])
+            status, result = future.result(timeout=3)
+        self.assertEqual(status, 499, result)
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_socket_disconnect_cancels_waiter_before_another_attempt(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = 'fixture_shared_capacity'
+        port = int(self.session['baseUrl'].split(':')[2].split('/')[0])
+        client = socket.create_connection(('127.0.0.1', port))
+        body = json.dumps({'model': 'fixture-model'}).encode()
+        head = f'POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {self.session["token"]}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode()
+        client.sendall(head + body)
+        deadline = time.monotonic() + 3
+        while not self.server.calls and time.monotonic() < deadline:
+            time.sleep(.025)
+        client.close()
+        time.sleep(.3)
+        self.assertEqual(self.admin('state')['requests'], [])
+        self.assertEqual(len(self.server.calls), 1)
+
+    def test_accepted_stream_survives_disable_and_shared_inflight_is_visible(self):
+        first, second = self.keys()
+        entered = threading.Event()
+        release = threading.Event()
+        def slow(h, payload):
+            h.send_response(200)
+            h.send_header('Content-Type', 'application/json')
+            raw = json.dumps({'output': 'done'}).encode()
+            h.send_header('Content-Length', str(len(raw)))
+            h.send_header('Connection', 'close')
+            h.end_headers()
+            h.wfile.flush()
+            entered.set()
+            release.wait(3)
+            h.wfile.write(raw)
+            h.close_connection = True
+        self.server.behaviours['fixture-primary'] = slow
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            future = executor.submit(self.request)
+            self.assertTrue(entered.wait(3))
+            self.assertEqual(self.admin('state')['keys'][0]['status'], 'In use')
+            self.admin('enable', id=first, enabled=False)
+            self.assertEqual(self.request()[0], 200)
+            release.set()
+            self.assertEqual(future.result(timeout=3)[0], 200)
+        self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback'])
+
+    def test_legacy_dpapi_migration(self):
+        self.stop()
+        (self.profile / 'api-keys.dpapi').unlink()
+        # Generate a PowerShell-compatible CurrentUser fixture credential with Windows DPAPI.
+        class Blob(ctypes.Structure):
+            _fields_ = [('size', ctypes.c_ulong), ('data', ctypes.POINTER(ctypes.c_ubyte))]
+        clear = 'fixture-migrated'.encode('utf-16le')
+        buffer = (ctypes.c_ubyte * len(clear)).from_buffer_copy(clear)
+        source, target = Blob(len(clear), buffer), Blob()
+        self.assertTrue(ctypes.windll.crypt32.CryptProtectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target)))
+        try:
+            encrypted = ctypes.string_at(target.data, target.size)
+        finally:
+            ctypes.windll.kernel32.LocalFree(target.data)
+        (self.profile / 'openai-api-key.dpapi').write_text(encrypted.hex())
+        self.start()
+        state = self.admin('state')
+        self.assertEqual(state['keys'][0]['name'], 'Primary key')
+        self.assertEqual(state['pool']['primaryId'], state['keys'][0]['id'])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-migrated')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

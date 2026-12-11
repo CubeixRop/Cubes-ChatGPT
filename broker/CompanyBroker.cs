@@ -1,0 +1,709 @@
+// Cube-GPT local request manager. .NET Framework 4.x; no third-party dependencies.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace CubeGpt.Broker {
+    public sealed class KeyRecord {
+        public string id, name, secret, endpoint;
+        public string revision = Guid.NewGuid().ToString("N");
+        public bool invalid;
+        public Dictionary<string, bool> deniedModels = new Dictionary<string, bool>();
+    }
+    public sealed class Assignment { public string id; public bool enabled = true; }
+    public sealed class Pool {
+        public string model, primaryId;
+        public bool automaticFallback = true;
+        public List<string> fallbackIds = new List<string>();
+        public List<Assignment> assignments = new List<Assignment>();
+    }
+    public sealed class Library {
+        public int version = 1;
+        public string endpoint, migratedId;
+        public bool initialSetupComplete;
+        public List<KeyRecord> keys = new List<KeyRecord>();
+        public Dictionary<string, Pool> pools = new Dictionary<string, Pool>();
+        public Dictionary<string, string> objects = new Dictionary<string, string>();
+    }
+    public sealed class CapacityRule { public string code, scope; }
+    internal sealed class Request {
+        public TcpClient client; public NetworkStream stream;
+        public string method, path;
+        public Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public byte[] body;
+        public bool headersSent;
+        public bool Closed { get { try { return client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0; } catch { return true; } } }
+    }
+    internal sealed class Pending {
+        public string id, model, status = "Waiting for capacity", keyId, pinned;
+        public long sequence; public bool cancelled;
+        public DateTime? deadline;
+        public HashSet<string> rejected = new HashSet<string>();
+    }
+    internal sealed class BrokerError : Exception {
+        public int status; public string code;
+        public BrokerError(int status, string code, string message) : base(message) { this.status = status; this.code = code; }
+    }
+    public static class Program {
+        static readonly object Gate = new object();
+        static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+        static Library State;
+        static string Profile, Store, Endpoint, DefaultModel, Token, Session;
+        static Dictionary<string, DateTime> Cooldowns = new Dictionary<string, DateTime>();
+        static Dictionary<string, int> Inflight = new Dictionary<string, int>();
+        static Dictionary<string, string> Capacity = new Dictionary<string, string>(StringComparer.Ordinal);
+        static Dictionary<string, string> ObjectOwners = new Dictionary<string, string>();
+        static List<Pending> Queue = new List<Pending>();
+        static Dictionary<string, Pending> Requests = new Dictionary<string, Pending>();
+        static Dictionary<string, Tuple<string, DateTime>> Notices = new Dictionary<string, Tuple<string, DateTime>>();
+        static long Sequence;
+        static int RecoverySeconds = 60;
+        static bool TestHttp;
+        static TcpListener Listener;
+        static Process Owner;
+        static readonly object OwnerGate = new object();
+        static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = 134217728, RecursionLimit = 256 }; }
+        static Dictionary<string, object> Obj(object value) { return value as Dictionary<string, object>; }
+        static object Get(Dictionary<string, object> value, string key) { object result; return value != null && value.TryGetValue(key, out result) ? result : null; }
+        static string Str(object value) { return value == null ? null : Convert.ToString(value, CultureInfo.InvariantCulture); }
+        static string Required(Dictionary<string, object> value, string key) { string s = Str(Get(value, key)); if (String.IsNullOrWhiteSpace(s)) throw new BrokerError(400, "missing_field", "Missing " + key + "."); return s; }
+        static Dictionary<string, object> ParseJson(byte[] bytes) {
+            try {
+                string text = Utf8.GetString(bytes);
+                // Reject duplicate member names before handing an unchanged body to a
+                // provider that might otherwise interpret those names differently.
+                Dictionary<string, object> result = Obj(Json().DeserializeObject(text));
+                Stack<HashSet<string>> scopes = new Stack<HashSet<string>>();
+                MatchCollection tokens = Regex.Matches(text, "\"(?:\\\\.|[^\"\\\\])*\"|[{}\\[\\]:,]|[^\\s{}\\[\\]:,]+", RegexOptions.CultureInvariant);
+                for (int i = 0; i < tokens.Count; i++) {
+                    string token = tokens[i].Value;
+                    if (token == "{") scopes.Push(new HashSet<string>(StringComparer.Ordinal));
+                    else if (token == "}") scopes.Pop();
+                    else if (token.StartsWith("\"") && i + 1 < tokens.Count && tokens[i + 1].Value == ":") {
+                        string name = Json().Deserialize<string>(token);
+                        if (scopes.Count == 0 || !scopes.Peek().Add(name)) throw new BrokerError(400, "duplicate_json_member", "JSON member names must be unique.");
+                    }
+                }
+                if (result == null) throw new BrokerError(400, "invalid_json", "JSON must be an object.");
+                return result;
+            } catch (BrokerError) { throw; }
+            catch { throw new BrokerError(400, "invalid_json", "JSON is invalid."); }
+        }
+        static bool Bool(Dictionary<string, object> value, string key) { object v = Get(value, key); if (!(v is bool)) throw new BrokerError(400, "invalid_field", key + " must be true or false."); return (bool)v; }
+        static string Id() { return Guid.NewGuid().ToString("N"); }
+        static string ObjectId(string value) { using (SHA256 sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(Utf8.GetBytes(value))); }
+        static void PlainPath(string path) {
+            string current = Path.GetFullPath(path);
+            while (!String.IsNullOrEmpty(current)) {
+                if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The local manager's storage cannot use links.");
+                string next = Path.GetDirectoryName(current); if (next == current) break; current = next;
+            }
+        }
+        static FileSecurity PrivateAcl() {
+            FileSecurity acl = new FileSecurity(); acl.SetAccessRuleProtection(true, false);
+            acl.SetOwner(WindowsIdentity.GetCurrent().User);
+            acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.FullControl, AccessControlType.Allow));
+            acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
+            return acl;
+        }
+        static void AtomicWrite(string path, byte[] bytes, bool privateFile) {
+            PlainPath(path); Directory.CreateDirectory(Path.GetDirectoryName(path)); PlainPath(path);
+            string temp = path + "." + Id() + ".tmp";
+            try {
+                using (FileStream f = privateFile ? new FileStream(temp, FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, PrivateAcl()) : new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { f.Write(bytes, 0, bytes.Length); f.Flush(true); }
+                PlainPath(path);
+                // File.Replace preserves the target ACL; restrict an existing target before
+                // replacing its bytes so a stale broad ACL cannot expose a fresh token.
+                if (privateFile && File.Exists(path)) File.SetAccessControl(path, PrivateAcl());
+                if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            } finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        static void Save() {
+            byte[] clear = Utf8.GetBytes(Json().Serialize(State)), encrypted = null;
+            try { encrypted = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser); AtomicWrite(Store, encrypted, true); }
+            finally { Array.Clear(clear, 0, clear.Length); if (encrypted != null) Array.Clear(encrypted, 0, encrypted.Length); }
+        }
+        static string ReadLegacy(string path) {
+            PlainPath(path); if (!File.Exists(path)) return null;
+            if (new FileInfo(path).Length > 131072) throw new IOException("Existing credential is too large.");
+            string hex = File.ReadAllText(path, Utf8).Trim();
+            if (hex.Length < 2 || hex.Length % 2 != 0) throw new IOException("Existing credential is not valid.");
+            byte[] cipher = new byte[hex.Length / 2], clear = null;
+            try {
+                for (int i = 0; i < cipher.Length; i++) cipher[i] = Byte.Parse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                clear = ProtectedData.Unprotect(cipher, null, DataProtectionScope.CurrentUser);
+                string key = new UnicodeEncoding(false, false, true).GetString(clear); ValidateSecret(key); return key;
+            } finally { Array.Clear(cipher, 0, cipher.Length); if (clear != null) Array.Clear(clear, 0, clear.Length); }
+        }
+        static string LegacyPath() {
+            string current = Path.Combine(Profile, "openai-api-key.dpapi");
+            return File.Exists(current) ? current : Path.Combine(Profile, "xingchi-key.dpapi");
+        }
+        static void Load() {
+            PlainPath(Store); Directory.CreateDirectory(Profile);
+            if (File.Exists(Store)) {
+                if (new FileInfo(Store).Length > 16777216) throw new IOException("Credential library is too large.");
+                byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(Store), null, DataProtectionScope.CurrentUser);
+                try { State = Json().Deserialize<Library>(Utf8.GetString(clear)); } finally { Array.Clear(clear, 0, clear.Length); }
+                if (State == null || State.version != 1 || State.endpoint != Endpoint || State.keys == null || State.pools == null || State.objects == null)
+                    throw new IOException("Credential library belongs to a different provider or is invalid. It was not overwritten.");
+                foreach (KeyRecord k in State.keys) { ValidateSecret(k.secret); if (k.endpoint != Endpoint || k.deniedModels == null) throw new IOException("Credential provider mismatch."); }
+                ObjectOwners = new Dictionary<string, string>(State.objects);
+                return;
+            }
+            State = new Library { endpoint = Endpoint };
+            string legacy = ReadLegacy(LegacyPath());
+            if (legacy != null) {
+                KeyRecord key = new KeyRecord { id = Id(), name = "Primary key", secret = legacy, endpoint = Endpoint };
+                State.keys.Add(key); State.migratedId = key.id; State.initialSetupComplete = true;
+            }
+            EnsurePool(DefaultModel); Save();
+        }
+        static Pool EnsurePool(string model) {
+            Pool p;
+            if (!State.pools.TryGetValue(model, out p)) {
+                p = new Pool { model = model };
+                // Initial assignment for a newly encountered model uses the migrated key.
+                // An existing pool is never silently repaired or promoted after removal.
+                if (State.migratedId != null && State.keys.Any(k => k.id == State.migratedId)) {
+                    p.primaryId = State.migratedId; p.assignments.Add(new Assignment { id = State.migratedId });
+                }
+                State.pools.Add(model, p);
+            }
+            return p;
+        }
+        static KeyRecord Key(string id) { KeyRecord k = State.keys.Find(x => x.id == id); if (k == null) throw new BrokerError(404, "key_not_found", "The saved key no longer exists."); return k; }
+        static Assignment Assigned(Pool p, string id) { Assignment a = p.assignments.Find(x => x.id == id); if (a == null) throw new BrokerError(400, "not_assigned", "Assign the key to this model first."); return a; }
+        static void ValidateSecret(string key) {
+            if (String.IsNullOrEmpty(key) || key.Length > 8192 || key.Any(c => Char.IsWhiteSpace(c) || Char.IsControl(c) || c > 126))
+                throw new BrokerError(400, "invalid_key", "Enter a nonempty API key without spaces or control characters.");
+        }
+        static string Name(string name) { if (String.IsNullOrWhiteSpace(name) || name.Length > 80 || name.Any(Char.IsControl)) throw new BrokerError(400, "invalid_name", "Use a key name between 1 and 80 characters."); return name.Trim(); }
+        static string Model(Dictionary<string, object> d) { string m = Str(Get(d, "model")) ?? DefaultModel; if (m.Length < 1 || m.Length > 256 || m.Any(Char.IsControl)) throw new BrokerError(400, "invalid_model", "The model identifier is invalid."); return m; }
+        static DateTime Cooling(string key, string model) {
+            DateTime until = DateTime.MinValue, d;
+            foreach (string scope in new[] { "endpoint", "key:" + key, "model:" + model, "key-model:" + key + ":" + model })
+                if (Cooldowns.TryGetValue(scope, out d) && d > until) until = d;
+            return until;
+        }
+        static string Health(KeyRecord k, string model, Assignment a) {
+            if (a != null && !a.enabled) return "Off";
+            if (k.invalid) return "Needs attention";
+            if (k.deniedModels.ContainsKey(model)) return "Unavailable for this model";
+            if (Cooling(k.id, model) > DateTime.UtcNow) return "Cooling down";
+            int n; if (Inflight.TryGetValue(k.id, out n) && n > 0) return "In use";
+            return "Ready";
+        }
+        static object Snapshot(string model) {
+            Pool p = EnsurePool(model);
+            return new {
+                keys = State.keys.Select(k => new { k.id, k.name, masked = "••••" + k.secret.Substring(Math.Max(0, k.secret.Length - 4)), models = State.pools.Values.Where(v => v.assignments.Any(a => a.id == k.id)).Select(v => v.model).ToArray(), status = Health(k, model, p.assignments.Find(a => a.id == k.id)) }).ToArray(),
+                pool = new { p.model, p.primaryId, fallbackIds = p.fallbackIds.ToArray(), p.automaticFallback, assignments = p.assignments.Select(a => new { a.id, a.enabled }).ToArray() },
+                requests = Requests.Values.Select(r => new { requestId = r.id, r.model, r.status, keyId = r.keyId, canCancel = true }).ToArray(),
+                status = Notices.ContainsKey(model) && Notices[model].Item2 > DateTime.UtcNow ? Notices[model].Item1 : "Ready"
+            };
+        }
+        static object Admin(Dictionary<string, object> d) {
+            string op = Required(d, "op"), model = Model(d);
+            if (op == "discover") return Discover(Required(d, "id"));
+            lock (Gate) {
+                Library previous = Json().Deserialize<Library>(Json().Serialize(State));
+                try {
+                Pool p = EnsurePool(model); string id = Str(Get(d, "id"));
+                switch (op) {
+                    case "state": if (!previous.pools.ContainsKey(model)) Save(); return Snapshot(model);
+                    case "add": {
+                        if (State.keys.Count >= 100) throw new BrokerError(400, "key_limit", "The local key library is limited to 100 entries.");
+                        string secret = Required(d, "key"); ValidateSecret(secret);
+                        if (State.keys.Any(k => k.secret == secret)) throw new BrokerError(400, "duplicate_key", "This credential is already saved. Assign the existing key instead.");
+                        KeyRecord key = new KeyRecord { id = Id(), name = Name(Required(d, "name")), secret = secret, endpoint = Endpoint };
+                        State.keys.Add(key); p.assignments.Add(new Assignment { id = key.id });
+                        // The first key of an empty new installation is explicitly added as Primary.
+                        if (!State.initialSetupComplete && State.keys.Count == 1 && p.assignments.Count == 1 && p.primaryId == null && p.fallbackIds.Count == 0) p.primaryId = key.id;
+                        else p.fallbackIds.Add(key.id);
+                        State.initialSetupComplete = true;
+                        break;
+                    }
+                    case "rename": Key(id).name = Name(Required(d, "name")); break;
+                    case "replace": {
+                        if (!Bool(d, "confirm")) throw new BrokerError(400, "confirmation_required", "Replacing this credential affects every assigned model.");
+                        string secret = Required(d, "key"); ValidateSecret(secret);
+                        if (State.keys.Any(k => k.id != id && k.secret == secret)) throw new BrokerError(400, "duplicate_key", "This credential is already saved.");
+                        KeyRecord replaced = Key(id); replaced.secret = secret; replaced.revision = Id(); replaced.invalid = false; replaced.deniedModels.Clear();
+                        break;
+                    }
+                    case "assign": Key(id); if (!p.assignments.Any(a => a.id == id)) { p.assignments.Add(new Assignment { id = id }); p.fallbackIds.Add(id); } break;
+                    case "enable": Assigned(p, id).enabled = Bool(d, "enabled"); break;
+                    case "primary": {
+                        Assigned(p, id); string old = p.primaryId; p.fallbackIds.Remove(id); p.primaryId = id;
+                        if (old != null && old != id && p.assignments.Any(a => a.id == old) && !p.fallbackIds.Contains(old)) p.fallbackIds.Insert(0, old);
+                        break;
+                    }
+                    case "order": {
+                        object[] raw = Get(d, "ids") as object[]; if (raw == null) throw new BrokerError(400, "invalid_order", "Provide the complete Fallback order.");
+                        List<string> ids = raw.Select(Str).ToList();
+                        if (ids.Distinct().Count() != ids.Count || ids.Count != p.fallbackIds.Count || ids.Any(x => !p.fallbackIds.Contains(x))) throw new BrokerError(400, "invalid_order", "Provide every assigned Fallback exactly once.");
+                        p.fallbackIds = ids; break;
+                    }
+                    case "remove": Assigned(p, id); p.assignments.RemoveAll(a => a.id == id); p.fallbackIds.Remove(id); if (p.primaryId == id) p.primaryId = null; break;
+                    case "delete": {
+                        if (!Bool(d, "confirm")) throw new BrokerError(400, "confirmation_required", "Deleting a saved key removes it from every assigned model; it does not revoke it at the provider.");
+                        Key(id); State.keys.RemoveAll(k => k.id == id);
+                        foreach (Pool pool in State.pools.Values) { pool.assignments.RemoveAll(a => a.id == id); pool.fallbackIds.Remove(id); if (pool.primaryId == id) pool.primaryId = null; }
+                        if (State.migratedId == id) State.migratedId = null;
+                        // Keep hashed remote-object ownership tombstones after deletion so an old
+                        // object cannot be silently retried with an unrelated replacement key.
+                        break;
+                    }
+                    case "fallback": p.automaticFallback = Bool(d, "enabled"); break;
+                    case "cancel": {
+                        Pending r; if (Requests.TryGetValue(Required(d, "requestId"), out r)) r.cancelled = true;
+                        Monitor.PulseAll(Gate); return Snapshot(model);
+                    }
+                    case "owner": SetOwner(Convert.ToInt32(Get(d, "pid"), CultureInfo.InvariantCulture)); return Snapshot(model);
+                    case "shutdown": new Thread(() => { Thread.Sleep(200); Environment.Exit(0); }) { IsBackground = true }.Start(); return new { status = "Stopping" };
+                    default: throw new BrokerError(400, "unknown_operation", "Unsupported key management operation.");
+                }
+                Save(); Monitor.PulseAll(Gate); return Snapshot(model);
+                } catch (BrokerError) { State = previous; ObjectOwners = new Dictionary<string, string>(State.objects); throw; }
+                catch {
+                    State = previous; ObjectOwners = new Dictionary<string, string>(State.objects);
+                    throw new BrokerError(503, "credential_storage_failed", "The key settings could not be saved. No credential or assignment change was applied. Check the profile storage and try again.");
+                }
+            }
+        }
+        static HttpWebRequest Upstream(string path, string method, string secret) {
+            Uri uri = new Uri(Endpoint + path);
+            if (uri.GetLeftPart(UriPartial.Authority) != new Uri(Endpoint).GetLeftPart(UriPartial.Authority)) throw new BrokerError(400, "invalid_destination", "Provider destination mismatch.");
+            HttpWebRequest h = (HttpWebRequest)WebRequest.Create(uri);
+            h.Method = method; h.AllowAutoRedirect = false; h.Proxy = null; h.KeepAlive = true;
+            h.Timeout = 600000; h.ReadWriteTimeout = 600000; h.AllowWriteStreamBuffering = false;
+            h.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            h.Headers[HttpRequestHeader.Authorization] = "Bearer " + secret;
+            return h;
+        }
+        static object Discover(string id) {
+            string secret, revision; lock (Gate) { KeyRecord key = Key(id); secret = key.secret; revision = key.revision; }
+            HttpWebRequest h = Upstream("/models", "GET", secret);
+            try {
+                using (HttpWebResponse response = (HttpWebResponse)h.GetResponse()) {
+                    byte[] b = ReadLimited(response.GetResponseStream(), 16777216);
+                    Dictionary<string, object> result = Obj(Json().DeserializeObject(Utf8.GetString(b)));
+                    object[] data = Get(result, "data") as object[];
+                    lock (Gate) {
+                        KeyRecord current = State.keys.Find(k => k.id == id);
+                        if (current == null || current.revision != revision) throw new BrokerError(409, "credential_changed", "This credential changed while model discovery was running. Check the current saved key again.");
+                    }
+                    return new { models = data == null ? new string[0] : data.Select(o => Str(Get(Obj(o), "id"))).Where(x => x != null).ToArray(), credentialValid = true, canListModels = true, modelExecutionVerified = false };
+                }
+            } catch (WebException e) {
+                HttpWebResponse r = e.Response as HttpWebResponse;
+                int code = r == null ? 502 : (int)r.StatusCode;
+                if (r != null) r.Dispose();
+                if (code == 401) lock (Gate) { KeyRecord current = State.keys.Find(k => k.id == id); if (current != null && current.revision == revision) { current.invalid = true; Save(); } }
+                throw new BrokerError(code == 401 || code == 403 ? code : 502, "discovery_failed", code == 403 ? "This credential cannot list models. Model execution permission has not been determined." : "Could not validate or list models for this credential. No model execution was attempted.");
+            }
+        }
+        static string[] Candidates(Pool p) {
+            List<string> ids = new List<string>(); if (p.primaryId != null) ids.Add(p.primaryId);
+            if (p.automaticFallback) ids.AddRange(p.fallbackIds);
+            return ids.Where(id => p.assignments.Any(a => a.id == id && a.enabled)).Distinct().ToArray();
+        }
+        static string[] RemoteObjects(Dictionary<string, object> body) {
+            List<string> result = new List<string>();
+            Action<object, string> scan = null;
+            scan = (value, field) => {
+                Dictionary<string, object> d = Obj(value);
+                if (d != null) { foreach (var kv in d) scan(kv.Value, kv.Key); return; }
+                object[] list = value as object[]; if (list != null) { foreach (object child in list) scan(child, field); return; }
+                string s = value as string;
+                if (s != null && (field == "previous_response_id" || field == "file_id" || field == "vector_store_id" || field == "vector_store_ids" || field == "container_id" || (field == "id" && (s.StartsWith("resp_") || s.StartsWith("file-") || s.StartsWith("file_"))))) result.Add(s);
+            };
+            scan(body, null); return result.Distinct().ToArray();
+        }
+        static bool HasEligible(Pending pending) {
+            Pool pool = EnsurePool(pending.model);
+            string[] candidates = Candidates(pool), remaining = candidates.Where(id => !pending.rejected.Contains(id)).ToArray();
+            foreach (string id in remaining.Length == 0 ? candidates : remaining) {
+                if (pending.pinned != null && pending.pinned != id) continue;
+                KeyRecord key = State.keys.Find(k => k.id == id);
+                if (key != null && !key.invalid && !key.deniedModels.ContainsKey(pending.model) && Cooling(id, pending.model) <= DateTime.UtcNow) return true;
+            }
+            return false;
+        }
+        static KeyRecord Allocate(Pending r, Request client, string pinned) {
+            lock (Gate) {
+                if (!Queue.Contains(r)) { Queue.Add(r); Queue.Sort((a, b) => a.sequence.CompareTo(b.sequence)); }
+                while (true) {
+                    if (r.cancelled || client.Closed) throw new BrokerError(499, "cancelled", "Request cancelled.");
+                    if (r.deadline.HasValue && DateTime.UtcNow >= r.deadline.Value) throw new BrokerError(429, "capacity_wait_timeout", "All eligible keys remain busy. Retry or open Manage API keys.");
+                    Pool p = EnsurePool(r.model); string[] candidates = Candidates(p);
+                    if (candidates.Length == 0) throw new BrokerError(400, "no_enabled_keys", p.automaticFallback ? "Enable or assign an API key for this model." : "Choose or enable a Primary key.");
+                    if (pinned != null) candidates = candidates.Where(id => id == pinned).ToArray();
+                    if (candidates.Length == 0) throw new BrokerError(409, "context_credential_required", "Required remote conversation state belongs to a different credential. Enable its assignment or continue with portable context.");
+                    KeyRecord chosen = null;
+                    // Earlier eligible work goes first. A cooling model cannot block an
+                    // unrelated model whose provider capacity is currently available.
+                    bool head = !Queue.TakeWhile(q => q != r).Any(HasEligible);
+                    string[] remaining = candidates.Where(id => !r.rejected.Contains(id)).ToArray();
+                    if (remaining.Length == 0) { r.rejected.Clear(); remaining = candidates; }
+                    foreach (string id in remaining) {
+                        KeyRecord k = Key(id);
+                        // Do not silently bypass an invalid Primary as if it were capacity-limited.
+                        if (k.invalid) throw new BrokerError(401, "credential_needs_attention", "The selected key needs attention. Replace it, choose a Primary, or explicitly disable its assignment.");
+                        if (k.deniedModels.ContainsKey(r.model)) throw new BrokerError(403, "model_access_denied", "The selected credential is unavailable for this model. Change its assignment or permissions.");
+                        if (Cooling(id, r.model) <= DateTime.UtcNow) { chosen = k; break; }
+                    }
+                    if (head && chosen != null) {
+                        Queue.Remove(r); int count; Inflight.TryGetValue(chosen.id, out count); Inflight[chosen.id] = count + 1;
+                        r.keyId = chosen.id; r.status = p.primaryId == chosen.id ? "Using Primary" : "Primary is busy or unavailable. Using Fallback " + (p.fallbackIds.IndexOf(chosen.id) + 1).ToString(CultureInfo.InvariantCulture) + ".";
+                        if (p.primaryId != chosen.id) Notices[r.model] = Tuple.Create(r.status, DateTime.UtcNow.AddSeconds(7));
+                        Monitor.PulseAll(Gate);
+                        // Snapshot credentials: replacement/deletion does not modify accepted work.
+                        return new KeyRecord { id = chosen.id, name = chosen.name, secret = chosen.secret, endpoint = chosen.endpoint, revision = chosen.revision };
+                    }
+                    if (!r.deadline.HasValue) r.deadline = DateTime.UtcNow.AddSeconds(RecoverySeconds);
+                    r.status = "All enabled keys are busy. Waiting for capacity…";
+                    Monitor.Wait(Gate, 100);
+                }
+            }
+        }
+        static void Release(string id) { lock (Gate) { int count; if (Inflight.TryGetValue(id, out count)) { if (count <= 1) Inflight.Remove(id); else Inflight[id] = count - 1; } Monitor.PulseAll(Gate); } }
+        static string CapacityScope(HttpWebResponse response, byte[] body) {
+            if ((int)response.StatusCode != 429) return null;
+            try {
+                Dictionary<string, object> d = Obj(Json().DeserializeObject(Utf8.GetString(body)));
+                Dictionary<string, object> error = Obj(Get(d, "error")) ?? d;
+                string code = Str(Get(error, "code")), scope;
+                return code != null && Capacity.TryGetValue(code, out scope) ? scope : null;
+            } catch { return null; }
+        }
+        static void Cooldown(string scope, string key, string model, string retryAfter) {
+            double seconds; DateTime date;
+            if (!Double.TryParse(retryAfter, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)) {
+                seconds = DateTime.TryParse(retryAfter, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out date) ? Math.Max(1, (date.ToUniversalTime() - DateTime.UtcNow).TotalSeconds) : 1;
+            }
+            if (Double.IsNaN(seconds) || Double.IsInfinity(seconds)) seconds = 60;
+            seconds = Math.Max(1, seconds);
+            string name = scope == "credential" ? "key:" + key : scope == "model" ? "model:" + model : scope == "credential-model" ? "key-model:" + key + ":" + model : "endpoint";
+            DateTime until, old;
+            try { until = DateTime.UtcNow.AddSeconds(seconds); } catch (ArgumentOutOfRangeException) { until = DateTime.MaxValue; }
+            lock (Gate) { if (!Cooldowns.TryGetValue(name, out old) || old < until) Cooldowns[name] = until; Monitor.PulseAll(Gate); }
+        }
+        static void ObserveObjects(byte[] bytes, KeyRecord key) {
+            try {
+                Dictionary<string, object> obj = Obj(Json().DeserializeObject(Utf8.GetString(bytes)));
+                Dictionary<string, object> response = Obj(Get(obj, "response")) ?? obj;
+                string id = Str(Get(response, "id"));
+                if (id == null || !(id.StartsWith("resp_") || id.StartsWith("file-") || id.StartsWith("file_"))) return;
+                lock (Gate) {
+                    string objectId = ObjectId(id), identity = key.id + "@" + key.revision, existing;
+                    if (State.objects.TryGetValue(objectId, out existing) && existing == identity) return;
+                    // This is a bounded identifier-to-key index, never conversation content.
+                    if (!State.objects.ContainsKey(objectId) && State.objects.Count >= 10000) throw new BrokerError(409, "object_index_full", "The local remote-object index is full. Use portable conversation context.");
+                    State.objects[objectId] = identity;
+                    try { Save(); }
+                    catch {
+                        if (existing == null) State.objects.Remove(objectId); else State.objects[objectId] = existing;
+                        throw new BrokerError(503, "credential_storage_failed", "Required remote-state ownership could not be saved. The accepted response was not replayed.");
+                    }
+                    ObjectOwners = new Dictionary<string, string>(State.objects);
+                }
+            } catch (BrokerError) { throw; } catch { }
+        }
+        static void Proxy(Request client) {
+            if (client.method != "GET" && client.method != "POST" && client.method != "DELETE") throw new BrokerError(405, "method_not_allowed", "Unsupported provider method.");
+            string suffix = client.path.Substring(3);
+            if (!Regex.IsMatch(suffix, @"^/(responses(?:/compact)?|models(?:/[^/?]+)?|images/(?:generations|edits)|files(?:/[^/?]+(?:/content)?)?)(?:\?[^\r\n]*)?$")) throw new BrokerError(404, "unsupported_provider_path", "This provider operation is not supported by the local manager.");
+            Dictionary<string, object> body = null;
+            string contentEncoding = GetHeader(client, "Content-Encoding");
+            if (contentEncoding.Length > 0 && !contentEncoding.Equals("identity", StringComparison.OrdinalIgnoreCase))
+                throw new BrokerError(415, "unsupported_content_encoding", "Configure the runtime to send uncompressed provider JSON so model selection and credential-bound state can be checked.");
+            if (client.body.Length > 0 && GetHeader(client, "Content-Type").StartsWith("application/json", StringComparison.OrdinalIgnoreCase)) {
+                body = ParseJson(client.body);
+            }
+            string model = body == null ? DefaultModel : Model(body), pinned = null;
+            if (body == null && GetHeader(client, "Content-Type").StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase)) {
+                // Multipart image edits carry a small model field alongside binary files.
+                // Search bytes through an ASCII-preserving projection; never mutate the body.
+                string multipart = Encoding.ASCII.GetString(client.body);
+                Match field = Regex.Match(multipart, "(?:^|\\r\\n)Content-Disposition:[^\\r\\n]*\\bname=\"model\"[^\\r\\n]*\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\n([^\\r\\n]{1,256})\\r\\n", RegexOptions.IgnoreCase);
+                if (field.Success) model = Model(new Dictionary<string, object> { { "model", field.Groups[1].Value } });
+            }
+            List<string> objects = RemoteObjects(body).ToList();
+            Match remotePath = Regex.Match(suffix, "^/files/([^/?]+)"); if (remotePath.Success) objects.Add(remotePath.Groups[1].Value);
+            lock (Gate) {
+                foreach (string obj in objects) {
+                    string owner;
+                    if (ObjectOwners.TryGetValue(ObjectId(obj), out owner)) {
+                        string[] identity = owner.Split('@');
+                        KeyRecord current = State.keys.Find(k => k.id == identity[0]);
+                        if (current == null || identity.Length != 2 || current.revision != identity[1]) throw new BrokerError(409, "context_credential_unavailable", "Required remote state belongs to a deleted or replaced credential. Continue with portable conversation context.");
+                        owner = current.id;
+                        if (pinned != null && pinned != owner) throw new BrokerError(409, "incompatible_remote_objects", "Required remote objects belong to different credentials. Use portable conversation context.");
+                        pinned = owner;
+                    } else {
+                        // Unknown legacy object scope: pin this request to its original eligible credential;
+                        // never guess that a rejected request can move to another account.
+                        string[] c = Candidates(EnsurePool(model));
+                        if (c.Length > 0) {
+                            if (pinned != null && pinned != c[0]) throw new BrokerError(409, "incompatible_remote_objects", "This request mixes known and unknown credential-bound state. Use portable context.");
+                            pinned = c[0];
+                        }
+                    }
+                }
+            }
+            Pending r = new Pending { id = Id(), model = model, pinned = pinned, sequence = Interlocked.Increment(ref Sequence) };
+            lock (Gate) Requests.Add(r.id, r);
+            try {
+                while (true) {
+                    KeyRecord key = Allocate(r, client, pinned);
+                    HttpWebRequest h = Upstream(suffix, client.method, key.secret);
+                    bool finished = false;
+                    Thread cancel = new Thread(() => {
+                        while (!Volatile.Read(ref finished)) {
+                            bool abort;
+                            lock (Gate) abort = r.cancelled || (r.deadline.HasValue && DateTime.UtcNow >= r.deadline.Value);
+                            if (abort || client.Closed) { h.Abort(); return; }
+                            Thread.Sleep(50);
+                        }
+                    }); cancel.IsBackground = true; cancel.Start();
+                    try {
+                        foreach (string name in new[] { "OpenAI-Beta", "OpenAI-Organization", "OpenAI-Project", "x-openai-actor-authorization" }) {
+                            string value; if (client.headers.TryGetValue(name, out value)) h.Headers[name] = value;
+                        }
+                        string userAgent = GetHeader(client, "User-Agent");
+                        if (userAgent.Length > 0 && userAgent.Length <= 4096) h.UserAgent = userAgent;
+                        string language = GetHeader(client, "Accept-Language"); if (language.Length > 0 && language.Length <= 1024) h.Headers[HttpRequestHeader.AcceptLanguage] = language;
+                        string accept = GetHeader(client, "Accept"); h.Accept = accept.Length == 0 ? "application/json" : accept;
+                        if (client.body.Length > 0) {
+                            h.ContentType = GetHeader(client, "Content-Type"); h.ContentLength = client.body.Length;
+                            using (Stream stream = h.GetRequestStream()) stream.Write(client.body, 0, client.body.Length);
+                        }
+                        HttpWebResponse response;
+                        try { response = (HttpWebResponse)h.GetResponse(); }
+                        catch (WebException e) { response = e.Response as HttpWebResponse; if (response == null) throw new BrokerError(r.cancelled || client.Closed ? 499 : 502, "ambiguous_provider_failure", "The provider connection failed and execution may have started. The request was not automatically replayed."); }
+                        using (response) {
+                            int status = (int)response.StatusCode;
+                            if (status >= 300) {
+                                byte[] error = ReadLimited(response.GetResponseStream(), 1048576);
+                                string scope = CapacityScope(response, error);
+                                if (scope != null) {
+                                    lock (Gate) { if (!r.deadline.HasValue) r.deadline = DateTime.UtcNow.AddSeconds(RecoverySeconds); r.rejected.Add(key.id); }
+                                    Cooldown(scope, key.id, model, response.Headers["Retry-After"]);
+                                    if (pinned != null) throw new BrokerError(409, "context_credential_required", "This request needs remote state bound to its original credential. Retry when it is available; it was not replayed on another key.");
+                                    continue;
+                                }
+                                lock (Gate) {
+                                    KeyRecord saved = State.keys.Find(k => k.id == key.id);
+                                    if (saved != null && saved.secret == key.secret) {
+                                        if (status == 401) saved.invalid = true;
+                                        if ((status == 403 || status == 404) && ModelDenied(error)) saved.deniedModels[model] = true;
+                                        if (status == 401 || ((status == 403 || status == 404) && ModelDenied(error))) Save();
+                                    }
+                                }
+                                // Never expose upstream redirects or raw error bodies that may echo secrets.
+                                throw ProviderError(status, error, key.secret);
+                            }
+                            lock (Gate) { r.status = "Response accepted"; r.deadline = null; }
+                            bool sse = (response.ContentType ?? "").StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase);
+                            bool jsonResponse = (response.ContentType ?? "").StartsWith("application/json", StringComparison.OrdinalIgnoreCase);
+                            if (jsonResponse && !sse) {
+                                // Persist object ownership before returning remote IDs to a caller.
+                                byte[] content = ReadLimited(response.GetResponseStream(), 67108864);
+                                ObserveObjects(content, key);
+                                WriteHead(client, status, response.ContentType, true, r.id);
+                                WriteChunk(client.stream, content, content.Length);
+                                client.stream.Write(Utf8.GetBytes("0\r\n\r\n"), 0, 5); client.stream.Flush();
+                                return;
+                            }
+                            WriteHead(client, status, response.ContentType ?? "application/octet-stream", true, r.id);
+                            using (Stream input = response.GetResponseStream()) {
+                                byte[] chunk = new byte[16384]; int n; MemoryStream line = new MemoryStream();
+                                while ((n = input.Read(chunk, 0, chunk.Length)) != 0) {
+                                    if (r.cancelled || client.Closed) throw new IOException("Client disconnected.");
+                                    if (sse) {
+                                        for (int i = 0; i < n; i++) {
+                                            if (chunk[i] == 10) {
+                                                string text = Utf8.GetString(line.ToArray()).TrimEnd('\r'); line.SetLength(0);
+                                                if (text.StartsWith("data: ") && text.Length < 1048576) ObserveObjects(Utf8.GetBytes(text.Substring(6)), key);
+                                            } else if (line.Length < 1048576) line.WriteByte(chunk[i]);
+                                        }
+                                    }
+                                    WriteChunk(client.stream, chunk, n);
+                                }
+                                line.Dispose(); client.stream.Write(Utf8.GetBytes("0\r\n\r\n"), 0, 5); client.stream.Flush();
+                            }
+                            return;
+                        }
+                    } finally { Volatile.Write(ref finished, true); Release(key.id); }
+                }
+            } finally { lock (Gate) { Queue.Remove(r); Requests.Remove(r.id); Monitor.PulseAll(Gate); } }
+        }
+        static BrokerError ProviderError(int status, byte[] bytes, string secret) {
+            string code = null;
+            try { Dictionary<string, object> d = Obj(Json().DeserializeObject(Utf8.GetString(bytes))); code = Str(Get(Obj(Get(d, "error")) ?? d, "code")); } catch { }
+            string[] known = { "insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "invalid_api_key", "model_not_found", "rate_limit_exceeded", "slow_down", "model_access_denied", "model_not_allowed", "permission_denied", "content_policy_violation", "billing_hard_limit_reached", "context_length_exceeded" };
+            string safe = code != null && code != secret && known.Contains(code) ? code : "provider_rejected";
+            string message = status == 401 ? "The provider rejected this credential. Replace it or change its assignment." : status == 403 ? "The provider denied this request. Check model and tool permissions." : status == 429 ? "The provider rejected this request for " + safe + ". It was not classified as a supported temporary capacity rejection." : status >= 300 && status < 400 ? "The provider redirected the request. Credentials were not forwarded." : "The provider rejected the request (" + safe + "). It was not automatically replayed.";
+            return new BrokerError(status >= 300 && status < 400 ? 502 : status, safe, message);
+        }
+        static bool ModelDenied(byte[] bytes) {
+            try {
+                Dictionary<string, object> d = Obj(Json().DeserializeObject(Utf8.GetString(bytes)));
+                string code = Str(Get(Obj(Get(d, "error")) ?? d, "code"));
+                return code == "model_not_found" || code == "model_access_denied" || code == "model_not_allowed";
+            } catch { return false; }
+        }
+        static string GetHeader(Request r, string name) { string s; return r.headers.TryGetValue(name, out s) ? s : ""; }
+        static byte[] ReadLimited(Stream stream, int maximum) {
+            using (MemoryStream output = new MemoryStream()) { byte[] b = new byte[8192]; int n; while ((n = stream.Read(b, 0, b.Length)) > 0) { if (output.Length + n > maximum) throw new BrokerError(413, "body_too_large", "The provider response is too large."); output.Write(b, 0, n); } return output.ToArray(); }
+        }
+        static string Line(Stream s, int limit) {
+            using (MemoryStream b = new MemoryStream()) {
+                while (true) {
+                    int c = s.ReadByte(); if (c < 0) throw new IOException("Disconnected.");
+                    if (c == 13) { if (s.ReadByte() != 10) throw new BrokerError(400, "invalid_http", "HTTP lines must end with CRLF."); return Encoding.ASCII.GetString(b.ToArray()); }
+                    if (c < 32 && c != 9 || c > 126) throw new BrokerError(400, "invalid_http", "Invalid HTTP line character.");
+                    b.WriteByte((byte)c); if (b.Length > limit) throw new BrokerError(431, "header_too_large", "HTTP header is too large.");
+                }
+            }
+        }
+        static byte[] Exact(Stream s, int size) { byte[] b = new byte[size]; int offset = 0, n; while (offset < size) { n = s.Read(b, offset, size - offset); if (n == 0) throw new IOException("Disconnected."); offset += n; } return b; }
+        static Request Read(TcpClient client) {
+            client.ReceiveTimeout = 30000; client.SendTimeout = 30000;
+            Request r = new Request { client = client, stream = client.GetStream() };
+            string[] first = Line(r.stream, 8192).Split(' ');
+            if (first.Length != 3 || (first[2] != "HTTP/1.1" && first[2] != "HTTP/1.0") || !Regex.IsMatch(first[0], "^[A-Z]+$")) throw new BrokerError(400, "invalid_http", "Invalid local request.");
+            r.method = first[0]; r.path = first[1];
+            if (!r.path.StartsWith("/") || r.path.Contains("..") || r.path.Contains("\\") || r.path.Contains("%")) throw new BrokerError(400, "invalid_path", "Invalid local request path.");
+            int total = 0;
+            while (true) { string line = Line(r.stream, 8192); if (line.Length == 0) break; total += line.Length; if (total > 32768) throw new BrokerError(431, "header_too_large", "HTTP headers are too large."); int colon = line.IndexOf(':'); if (colon <= 0) throw new BrokerError(400, "invalid_http", "Invalid header."); string name = line.Substring(0, colon), value = line.Substring(colon + 1).Trim(); if (!Regex.IsMatch(name, "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")) throw new BrokerError(400, "invalid_http", "Invalid HTTP header name."); if (r.headers.ContainsKey(name)) throw new BrokerError(400, "duplicate_header", "Duplicate local HTTP header."); r.headers.Add(name, value); }
+            string expectedHost = "127.0.0.1:" + ((IPEndPoint)Listener.LocalEndpoint).Port;
+            if (GetHeader(r, "Host") != expectedHost || GetHeader(r, "Origin").Length > 0) throw new BrokerError(403, "local_origin_required", "Only authenticated native local requests are accepted.");
+            string auth = GetHeader(r, "Authorization");
+            if (!ConstantEquals(auth, "Bearer " + Token)) throw new BrokerError(401, "local_auth_required", "Local session authentication required.");
+            string transfer = GetHeader(r, "Transfer-Encoding"), length = GetHeader(r, "Content-Length");
+            if (transfer.Length > 0 && length.Length > 0) throw new BrokerError(400, "invalid_framing", "Ambiguous HTTP framing.");
+            if (length.Length > 0 && !Regex.IsMatch(length, "^[0-9]+$")) throw new BrokerError(400, "invalid_framing", "Content-Length must be an unsigned decimal integer.");
+            int maximumBody = r.path == "/admin" ? 131072 : 67108864;
+            if (GetHeader(r, "Expect").Equals("100-continue", StringComparison.OrdinalIgnoreCase)) { byte[] interim = Utf8.GetBytes("HTTP/1.1 100 Continue\r\n\r\n"); r.stream.Write(interim, 0, interim.Length); }
+            if (transfer.Length > 0) {
+                if (!transfer.Equals("chunked", StringComparison.OrdinalIgnoreCase)) throw new BrokerError(400, "invalid_framing", "Unsupported transfer encoding.");
+                using (MemoryStream body = new MemoryStream()) {
+                    while (true) {
+                        string count = Line(r.stream, 100).Split(';')[0]; int n;
+                        if (!Regex.IsMatch(count, "^[0-9A-Fa-f]+$") || !Int32.TryParse(count, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out n) || n < 0 || body.Length + n > maximumBody) throw new BrokerError(413, "body_too_large", "Request body is too large.");
+                        if (n == 0) { if (Line(r.stream, 8192) != "") throw new BrokerError(400, "unsupported_trailer", "HTTP trailers are unsupported."); break; }
+                        byte[] block = Exact(r.stream, n); body.Write(block, 0, n); if (Line(r.stream, 2) != "") throw new BrokerError(400, "invalid_framing", "Invalid chunk framing.");
+                    } r.body = body.ToArray();
+                }
+            } else { int n = 0; if (length.Length > 0 && (!Int32.TryParse(length, out n) || n < 0 || n > maximumBody)) throw new BrokerError(413, "body_too_large", "Request body is too large."); r.body = Exact(r.stream, n); }
+            return r;
+        }
+        static bool ConstantEquals(string a, string b) { int diff = a.Length ^ b.Length; int n = Math.Min(a.Length, b.Length); for (int i = 0; i < n; i++) diff |= a[i] ^ b[i]; return diff == 0; }
+        static void SetOwner(int pid) {
+            Process process = Process.GetProcessById(pid);
+            if (process.HasExited || pid == Process.GetCurrentProcess().Id) throw new BrokerError(400, "invalid_owner", "The application process is not running.");
+            lock (OwnerGate) { if (Owner != null) Owner.Dispose(); Owner = process; }
+        }
+        static void WatchOwner() {
+            while (true) {
+                Thread.Sleep(500);
+                lock (OwnerGate) { if (Owner != null && Owner.HasExited) Environment.Exit(0); }
+            }
+        }
+        static void WriteHead(Request r, int status, string type, bool chunked, string requestId) {
+            string safeType = type.Replace("\r", "").Replace("\n", "");
+            string head = "HTTP/1.1 " + status + " " + (status < 300 ? "OK" : "Error") + "\r\nContent-Type: " + safeType + "\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n" + (chunked ? "Transfer-Encoding: chunked\r\n" : "") + (requestId == null ? "" : "X-Cube-Request-Id: " + requestId + "\r\n") + "\r\n";
+            byte[] b = Utf8.GetBytes(head); r.headersSent = true; r.stream.Write(b, 0, b.Length); r.stream.Flush();
+        }
+        static void WriteChunk(Stream stream, byte[] bytes, int n) { if (n <= 0) return; byte[] prefix = Utf8.GetBytes(n.ToString("x", CultureInfo.InvariantCulture) + "\r\n"); stream.Write(prefix, 0, prefix.Length); stream.Write(bytes, 0, n); stream.WriteByte(13); stream.WriteByte(10); stream.Flush(); }
+        static void Reply(Request r, int status, object body) { byte[] b = Utf8.GetBytes(Json().Serialize(body)); WriteHead(r, status, "application/json; charset=utf-8", true, null); WriteChunk(r.stream, b, b.Length); byte[] end = Utf8.GetBytes("0\r\n\r\n"); r.stream.Write(end, 0, end.Length); r.stream.Flush(); }
+        static void Serve(object value) {
+            TcpClient client = (TcpClient)value; Request r = null;
+            try {
+                r = Read(client);
+                if (r.path == "/admin" && r.method == "POST") {
+                    if (r.body.Length > 131072) throw new BrokerError(413, "body_too_large", "Management request is too large.");
+                    Dictionary<string, object> d;
+                    d = ParseJson(r.body);
+                    if (d == null) throw new BrokerError(400, "invalid_json", "Management JSON must be an object.");
+                    Reply(r, 200, Admin(d));
+                } else if (r.path.StartsWith("/v1/", StringComparison.Ordinal)) Proxy(r);
+                else throw new BrokerError(404, "not_found", "Local operation not found.");
+            } catch (BrokerError e) { try { if (r == null) r = new Request { stream = client.GetStream() }; if (!r.headersSent) Reply(r, e.status, new { error = new { code = e.code, message = e.Message } }); } catch { } }
+            catch (Exception e) { if (TestHttp) Console.Error.WriteLine(e.GetType().Name + ": " + e.StackTrace); try { if (r != null && !r.headersSent) Reply(r, 502, new { error = new { code = "local_request_failed", message = "The request stopped. It was not automatically replayed." } }); } catch { } }
+            finally {
+                // Early authentication/header rejection can leave an already-sent body unread.
+                // Drain only bytes already available after shutting down the response direction,
+                // so Windows does not reset and discard the completed error response.
+                try {
+                    client.Client.Shutdown(SocketShutdown.Send);
+                    byte[] discard = new byte[4096]; int drained = 0;
+                    while (client.Available > 0 && drained < 1048576) { int n = client.GetStream().Read(discard, 0, Math.Min(discard.Length, client.Available)); if (n <= 0) break; drained += n; }
+                } catch { }
+                client.Close();
+            }
+        }
+        public static int Main(string[] args) {
+            Mutex mutex = null;
+            try {
+                Dictionary<string, string> options = new Dictionary<string, string>();
+                bool importLegacy = false;
+                for (int i = 0; i < args.Length; i++) { if (args[i] == "--test-upstream-http") { TestHttp = true; continue; } if (args[i] == "--import-legacy") { importLegacy = true; continue; } if (i + 1 >= args.Length || !args[i].StartsWith("--")) throw new ArgumentException("Invalid manager arguments."); options.Add(args[i], args[++i]); }
+                Profile = Path.GetFullPath(options["--profile"]); Store = Path.Combine(Profile, "api-keys.dpapi"); Session = Path.GetFullPath(options["--session"]); DefaultModel = options["--model"];
+                Uri provider;
+                if (!Uri.TryCreate(options["--provider"].TrimEnd('/'), UriKind.Absolute, out provider) || provider.UserInfo.Length > 0 || provider.Query.Length > 0 || provider.Fragment.Length > 0 || (provider.Scheme != "https" && !(TestHttp && provider.Scheme == "http" && provider.IsLoopback))) throw new ArgumentException("The provider must be an HTTPS endpoint.");
+                Endpoint = provider.AbsoluteUri.TrimEnd('/');
+                bool owns; mutex = new Mutex(true, "Local\\CubeGptBroker-" + ObjectId(Profile.ToUpperInvariant()).Replace('/', '_').Replace('+', '-'), out owns);
+                if (!owns) throw new IOException("A local key manager already owns this profile.");
+                // OpenAI's documented temporary rate errors have conservatively endpoint-wide scope.
+                // Additional provider-specific concurrency adapters require an explicit audited policy.
+                if (provider.Host == "api.openai.com") { Capacity["rate_limit_exceeded"] = "endpoint"; Capacity["slow_down"] = "endpoint"; }
+                if (provider.Host == "api.xingchiapi.com") { Capacity["gateway_concurrency_limit"] = "endpoint"; Capacity["gateway_queue_full"] = "endpoint"; }
+                string policy;
+                if (options.TryGetValue("--capacity-policy", out policy)) {
+                    PlainPath(policy); CapacityRule[] rules = Json().Deserialize<CapacityRule[]>(File.ReadAllText(policy, Utf8));
+                    foreach (CapacityRule rule in rules) { if (rule == null || !Regex.IsMatch(rule.code ?? "", "^[a-zA-Z0-9_.-]{1,100}$") || !new[] { "credential", "model", "credential-model", "endpoint" }.Contains(rule.scope)) throw new IOException("Invalid audited capacity policy."); Capacity[rule.code] = rule.scope; }
+                }
+                string seconds; if (TestHttp && options.TryGetValue("--test-recovery-seconds", out seconds)) RecoverySeconds = Math.Max(1, Math.Min(60, Int32.Parse(seconds, CultureInfo.InvariantCulture)));
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; ServicePointManager.DefaultConnectionLimit = 100;
+                ThreadPool.SetMinThreads(32, 32); Load();
+                if (importLegacy) {
+                    string legacy = ReadLegacy(LegacyPath());
+                    if (legacy == null) throw new IOException("The explicitly replaced credential is missing.");
+                    Pool pool = EnsurePool(DefaultModel); KeyRecord current = State.keys.Find(k => k.id == pool.primaryId);
+                    if (current == null) {
+                        current = new KeyRecord { id = Id(), name = "Primary key", endpoint = Endpoint, secret = legacy };
+                        State.keys.Add(current); pool.assignments.Add(new Assignment { id = current.id }); pool.primaryId = current.id;
+                    } else { current.secret = legacy; current.revision = Id(); current.invalid = false; current.deniedModels.Clear(); Assigned(pool, current.id).enabled = true; }
+                    Save();
+                }
+                string ownerPid; if (options.TryGetValue("--owner-pid", out ownerPid)) SetOwner(Int32.Parse(ownerPid, CultureInfo.InvariantCulture));
+                new Thread(WatchOwner) { IsBackground = true }.Start();
+                byte[] token = new byte[32]; using (RandomNumberGenerator random = RandomNumberGenerator.Create()) random.GetBytes(token); Token = Convert.ToBase64String(token); Array.Clear(token, 0, token.Length);
+                int port = options.ContainsKey("--port") ? Int32.Parse(options["--port"], CultureInfo.InvariantCulture) : 0;
+                Listener = new TcpListener(IPAddress.Loopback, port); Listener.Start(128); port = ((IPEndPoint)Listener.LocalEndpoint).Port;
+                AtomicWrite(Session, Utf8.GetBytes(Json().Serialize(new { pid = Process.GetCurrentProcess().Id, baseUrl = "http://127.0.0.1:" + port + "/v1", adminUrl = "http://127.0.0.1:" + port + "/admin", token = Token })), true);
+                Console.WriteLine("Cube-GPT local request manager ready.");
+                while (true) { TcpClient client = Listener.AcceptTcpClient(); ThreadPool.QueueUserWorkItem(Serve, client); }
+            } catch (Exception) { Console.Error.WriteLine("Cube-GPT local request manager could not start. Check the provider configuration, profile storage, or existing manager process."); return 1; }
+            finally { if (Listener != null) Listener.Stop(); if (mutex != null) mutex.Dispose(); }
+        }
+    }
+}

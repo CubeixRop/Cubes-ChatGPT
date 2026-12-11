@@ -1,6 +1,10 @@
 param([string]$PythonPath = (Get-Command python -ErrorAction Stop).Source)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Company-ProfileRepair.ps1')
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
+    Import-Module -Name ([IO.Path]::Combine($PSHOME, ('Modules\' + $moduleName + '\' + $moduleName + '.psd1'))) -ErrorAction Stop
+}
+$clientRoot = Join-Path $PSScriptRoot '..\client'
+. (Join-Path $clientRoot 'Company-ProfileRepair.ps1')
 $script:checks = 0
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('company-profile-test-' + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($testRoot) | Out-Null
@@ -51,9 +55,9 @@ appearanceTheme = "light"
     $result = Invoke-TestRepair $path $true
     $changed = [IO.File]::ReadAllText($path)
     Assert-Repair ($result.Changed -and $result.Applies) 'legacy profile migrated'
-    Assert-Repair ($changed.Contains('model_reasoning_effort = "ultra"') -and $changed.Contains('appearanceTheme = "light"')) 'personal preferences retained'
+    Assert-Repair ($changed.Contains('model_reasoning_effort = "max"') -and $changed.Contains('appearanceTheme = "light"')) 'personal preferences retained'
     Assert-Repair ($changed.Contains('[model_providers.Wrong]') -and $changed.Contains('stream_max_retries = 999')) 'header-looking multiline text retained'
-    foreach ($expected in @('request_max_retries = 4', 'stream_max_retries = 8', 'stream_idle_timeout_ms = 600000', 'requires_openai_auth = false', 'env_key = "XINGCHI_API_KEY"')) {
+    foreach ($expected in @('request_max_retries = 4', 'stream_max_retries = 8', 'stream_idle_timeout_ms = 600000', 'requires_openai_auth = false', 'env_key = "OPENAI_API_KEY"')) {
         Assert-Repair ($changed.Contains($expected)) ('managed field ' + $expected.Split('=')[0].Trim())
     }
     Assert-Repair ([IO.File]::Exists($result.BackupPath)) 'encrypted backup created'
@@ -69,7 +73,7 @@ appearanceTheme = "light"
 
     $personal = @'
 model_provider = "OpenAI"
-model_reasoning_effort = "ultra"
+model_reasoning_effort = "max"
 [model_providers.OpenAI]
 base_url = "https://api.xingchiapi.com/v1"
 requires_openai_auth = true
@@ -119,7 +123,7 @@ requires_openai_auth = false
 [unrelated]
 env_key = "ANOTHER_KEY"
 '@
-    $path = New-TestProfile 'quoted' ($quoted.Replace("`n","`r`n"))
+    $path = New-TestProfile 'quoted' ($quoted.Replace("`r`n","`n").Replace("`n","`r`n"))
     $result = Invoke-TestRepair $path $true
     $text = [IO.File]::ReadAllText($path)
     Assert-Repair ($result.Changed -and $text.Contains('"stream_max_retries" = 8 # preserve quoted key')) 'quoted table and managed key supported'
@@ -185,7 +189,7 @@ appearanceTheme = "light"
     try {
         [Environment]::SetEnvironmentVariable('XINGCHI_API_KEY','stale-fixture','Process')
         [Environment]::SetEnvironmentVariable('MY_COMPANY_KEY','custom-fixture','Process')
-        $managedInfo = [PSCustomObject]@{ Applies=$true; AuthKind='Environment'; EnvKey='XINGCHI_API_KEY'; SecureKey=$null }
+        $managedInfo = [PSCustomObject]@{ Applies=$true; AuthKind='Environment'; EnvKey='OPENAI_API_KEY'; SecureKey=$null }
         $key = Get-CompanyPreflightKey -ProviderInfo $managedInfo -ManagedSecureKey $managed
         $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($key)
         try { Assert-Repair ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) -ceq 'managed-fixture') 'saved managed key wins inherited key' }
@@ -210,7 +214,7 @@ appearanceTheme = "light"
     function Invoke-CompanyPreflightRequest {
         param([uri]$Uri, [string]$BearerKey, [int]$TimeoutMilliseconds)
         $script:requestCount++
-        Assert-Repair ($Uri.AbsoluteUri -ceq 'https://api.xingchiapi.com/v1/models') 'preflight uses only free models endpoint on pinned host'
+        Assert-Repair ($Uri.AbsoluteUri -ceq 'https://api.openai.com/v1/models') 'preflight uses only free models endpoint on pinned host'
         Assert-Repair ($BearerKey -ceq 'probe-fixture' -and $TimeoutMilliseconds -eq 12000) 'preflight correct key and bounded timeout'
         return $script:mockStatus
     }
@@ -233,15 +237,15 @@ appearanceTheme = "light"
 
     foreach ($file in @('Company-ProfileRepair.ps1','Start-Company.ps1')) {
         $parseErrors = $null; $tokens = $null
-        [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $file), [ref]$tokens, [ref]$parseErrors)
+        [void][Management.Automation.Language.Parser]::ParseFile((Join-Path $clientRoot $file), [ref]$tokens, [ref]$parseErrors)
         Assert-Repair ($parseErrors.Count -eq 0) ($file + ' PowerShell syntax')
     }
-    $launcher = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Start-Company.ps1'))
+    $launcher = [IO.File]::ReadAllText((Join-Path $clientRoot 'Start-Company.ps1'))
     Assert-Repair ($launcher.Contains("'Company-ProfileRepair.ps1'")) 'repair helper is required by launcher manifest checks'
     Assert-Repair ($launcher.Contains('Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth')) 'launcher migrates existing company profile'
-    Assert-Repair ($launcher.Contains('Test-CompanyProviderKey -SecureKey $preflightKey')) 'launcher validates selected credentials before app start'
-    Assert-Repair ($launcher.Contains("if (`$preflight.Status -in @('Missing', 'Unauthorized'))")) 'only missing or rejected keys block startup'
-    Assert-Repair ($launcher.Contains("if (`$preflight.Status -in @('Unavailable', 'Forbidden'))")) 'offline and models-only forbidden checks allow startup'
+    Assert-Repair ($launcher.Contains('Start-CompanyBroker $bundle $companyData $providerInfo')) 'launcher starts the request-level manager'
+    Assert-Repair (-not $launcher.Contains('Test-CompanyProviderKey -SecureKey $preflightKey')) 'single-key model-list checks do not block pool management at startup'
+    Assert-Repair ($launcher.Contains("'api-keys.dpapi'") -and $launcher.Contains("'xingchi-key.dpapi'")) 'existing library and legacy saved key migrate without re-entry'
     Write-Output ('PASS: ' + $script:checks + ' offline profile repair assertions; no provider requests or model completions sent.')
 } finally {
     # Delete only the isolated directory created by this test, never a profile.

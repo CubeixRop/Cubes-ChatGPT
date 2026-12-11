@@ -1,5 +1,8 @@
-param([string]$Updater = (Join-Path $PSScriptRoot '..\ChatGPT-Company\Company-Update.ps1'))
+param([string]$Updater = (Join-Path $PSScriptRoot '..\client\Company-Update.ps1'))
 $ErrorActionPreference = 'Stop'
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
+    Import-Module -Name ([IO.Path]::Combine($PSHOME, ('Modules\' + $moduleName + '\' + $moduleName + '.psd1'))) -ErrorAction Stop
+}
 $beforeTypes = 'CompanyUpdater.IO' -as [type]
 $loadOutput = @(. $Updater)
 if ($loadOutput.Count -ne 0 -or (-not $beforeTypes -and ('CompanyUpdater.IO' -as [type]))) { throw 'Dot-source has side effects' }
@@ -8,6 +11,7 @@ $script:assertions = 0
 $script:fixture = Join-Path ([IO.Path]::GetTempPath()) ('company-updater-tests-' + [guid]::NewGuid().ToString('N'))
 $savedLocalAppData = $env:LOCALAPPDATA
 $script:repo = 'CubeixRop/chatgpt-company-releases'
+$script:downloadRepo = 'CubeixRop/Cubes-ChatGPT'
 $script:privateKey = New-Object Security.Cryptography.RSACryptoServiceProvider(2048,(New-Object Security.Cryptography.CspParameters(24)))
 $script:privateKey.PersistKeyInCsp = $false
 $script:publicXml = $script:privateKey.ToXmlString($false)
@@ -76,7 +80,7 @@ function Fixture-Release([string]$Version) {
 }
 function Activate-Fixture($Value) {
     $script:remote = $Value
-    $base = 'https://github.com/' + $script:repo + '/releases/download/' + $Value.Payload.tag + '/'
+    $base = 'https://github.com/' + $script:downloadRepo + '/releases/download/' + $Value.Payload.tag + '/'
     $script:releaseResponse = [pscustomobject]@{tag_name=$Value.Payload.tag;draft=$false;prerelease=$false;assets=@(
         [pscustomobject]@{name='company-update.json';browser_download_url=($base+'company-update.json')},
         [pscustomobject]@{name=$Value.Payload.asset;browser_download_url=($base+$Value.Payload.asset);size=$Value.Payload.bytes}
@@ -85,14 +89,14 @@ function Activate-Fixture($Value) {
 function Get-CompanyWebJson([string]$Url) {
     $script:webCalls++
     if ($script:networkFailure) { throw 'FAKE OFFLINE' }
-    if ($Url -ceq ('https://api.github.com/repos/'+$script:repo+'/releases/latest')) {
+    if ($Url -ceq ('https://api.github.com/repos/'+$script:downloadRepo+'/releases/latest')) {
         if ($script:apiFailure -eq '403') { throw (New-Object Net.WebException('Fixture API HTTP403', [Net.WebExceptionStatus]::ProtocolError)) }
         if ($script:apiFailure -eq 'timeout') { throw (New-Object Net.WebException('Fixture API timeout', [Net.WebExceptionStatus]::Timeout)) }
         if ($script:apiFailure -eq 'offline') { throw (New-Object Net.WebException('Fixture API offline', [Net.WebExceptionStatus]::ConnectFailure)) }
         if ($script:apiFailure -eq 'malformed') { throw 'Fixture malformed JSON' }
         return $script:releaseResponse
     }
-    if ($Url -ceq ('https://github.com/'+$script:repo+'/releases/latest/download/company-update.json')) {
+    if ($Url -ceq ('https://github.com/'+$script:downloadRepo+'/releases/latest/download/company-update.json')) {
         $script:directCalls++
         if ($script:directFailure) { throw (New-Object Net.WebException('Fixture direct offline', [Net.WebExceptionStatus]::ConnectFailure)) }
         if ($null -ne $script:directEnvelope) { return $script:directEnvelope }
@@ -131,7 +135,7 @@ try {
         Activate-Fixture $v12
         $script:apiFailure=$failure
         $release=Get-CompanyRelease $settings $script:publicXml
-        Check ($release.Url -ceq ('https://github.com/'+$script:repo+'/releases/download/v1.2.0/ChatGPT-Company-1.2.0-win-x64.zip') -and $script:directCalls -eq 1) ('API '+$failure+' discovers signed direct manifest with exact versioned URL')
+        Check ($release.Url -ceq ('https://github.com/'+$script:downloadRepo+'/releases/download/v1.2.0/ChatGPT-Company-1.2.0-win-x64.zip') -and $script:directCalls -eq 1) ('API '+$failure+' discovers signed direct manifest with exact versioned URL')
         $result=Get-CompanyLaunchBundle -InstallRoot $original.Root -Force
         Check ($result -ceq (Join-CompanyPath (Cache-Root) 'versions/1.2.0') -and $script:downloadCalls -eq 1) ('API '+$failure+' installs verified update through direct signed metadata')
         $script:directFailure=$true

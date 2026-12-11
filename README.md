@@ -1,64 +1,99 @@
 # Cube-GPT
 
-A clean Windows company app with automatic engine updates and context compaction.
+Cube-GPT is a Windows company distribution with an in-app API key manager, a shared request manager, signed app updates, and automatic context compaction every 80 completed turns per chat. Each colleague supplies their own provider credential. The distribution contains no copied chats or saved credentials.
 
-## Picture guide
+The 1.1.7 implementation is being verified. Use the [published releases](https://github.com/CubeixRop/Cubes-ChatGPT/releases) for available downloads. A version is ready only when its release is published.
 
-Follow these three pictures in order. They use the real 1.1.6 credential and access windows plus an empty app demo. Open a picture to zoom in, or use the [complete HTML guide](docs/Cube-GPT-Guide.html).
+## First launch
 
-### 1. Start the EXE and enter your key
+1. Download the one-app **Cube-GPT Windows x64 EXE** from the release page. Open it to prepare the bundled app and runtime; manual ZIP extraction is unnecessary.
+2. Enter your API key in the masked credential window and choose **Open Cube-GPT**. A new installation uses the included endpoint, currently OpenAI. An upgrade preserves its existing endpoint, including an existing Xingchi configuration. Use a credential issued for that endpoint.
+3. Open **Cube-GPT** from the desktop shortcut on later launches. Existing managed installations migrate their saved credential to **Primary key** without asking for it again.
+4. Choose **New chat**, select a model, and send a message. Use models and tools allowed by your provider credential.
 
-![Download the Cube-GPT EXE, open it, and enter your own OpenAI API key](docs/Cube-GPT-Guide-1.png)
+The EXE includes the app and runtime, so preparing it needs several GiB of free disk space. Supporting files are prepared under `%LOCALAPPDATA%\Cube-GPT`; the company profile remains separate. The Windows launcher is not Authenticode signed and may show an unknown-publisher warning.
 
-### 2. Chat, attach files and request images
+## Manage API keys from the model menu
 
-![Use New chat, write and send a message, attach files and try an image prompt](docs/Cube-GPT-Guide-2.png)
+Click the model label in the composer, such as **6.1 Sol Ultra**. Its **API keys** section shows the enabled-key count, Primary name, **Automatic fallback**, and **Manage API keys…**. Open that panel inside Cube-GPT while using the app.
 
-### 3. Change keys, choose access and stay up to date
+The panel title is **API keys for [model]**. Its columns are **Name**, **Masked API key**, **Enabled**, **Priority**, **Status**, and **Actions**. The local credential library is shared; assignments and priorities are separate for each model and apply across chats using that model.
 
-![Change your key, choose Standard or Full access, and learn about automatic updates and 80-turn compaction](docs/Cube-GPT-Guide-3.png)
+| Action | Effect |
+| --- | --- |
+| Add API key | Save a named credential and assign it to this model. The first key of a new library becomes Primary; later keys are Fallbacks. |
+| Assign to this model | Reuse a saved credential without pasting it again. |
+| Enabled | Allow or stop new allocations for this model. An accepted answer finishes on its allocated credential. |
+| Make Primary | Choose the credential tried first for this model. |
+| Move up / Move down | Set the order of Fallback 1, Fallback 2, and later Fallbacks. |
+| Rename | Change the saved name wherever this credential is assigned. |
+| Replace credential | Replace the saved credential for every model that references it. Review the affected models before confirming. |
+| Remove from this model | Remove only this assignment; keep the credential and other assignments. |
+| Delete saved key | Remove the local saved credential and all assignments after showing affected models. This does not revoke it at the provider. |
 
-## Get started
+Disabling, removing, or deleting the Primary does not promote a Fallback. A model may have no Primary during configuration. Changes affect future allocations without interrupting accepted work. Saved credentials are shown as masked suffixes; the list never returns their stored plaintext values.
 
-1. Download **[Cube-GPT-1.1.6-win-x64.exe](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.1.6/Cube-GPT-1.1.6-win-x64.exe)** from the [latest release](https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest).
-2. Double-click the EXE. It prepares its supporting files automatically; no manual ZIP extraction is needed.
-3. Enter your OpenAI API key in the masked credential window and click **Open Cube-GPT**.
-4. For later launches, use the **Cube-GPT** desktop shortcut. Your saved key is reused. If the company app is already running, the launcher reopens its existing window.
+**Check models** tests model-list access for a saved credential. Listing models establishes neither permission to run every model nor permission to generate images or use every tool. Status labels include **Ready**, **In use**, **Cooling down**, **Off**, **Needs attention**, and **Unavailable for this model**.
 
-To replace your key, close Cube-GPT completely, then open the **Change Cube-GPT API key** desktop shortcut. Enter the replacement OpenAI API key and click **Open Cube-GPT**. The launcher also has a **Change API key** button after a failed launch. The shortcut runs the same EXE with `--change-key`.
+## Primary and Fallback behavior
 
-To change local tool access, close Cube-GPT and open the **Cube-GPT Access Settings** desktop shortcut. Choose Standard access or Full access, review the warning, then save. This setting applies to the selected company profile.
+**Automatic fallback** defaults to **On** after migration and can be changed per model. The manager prefers an enabled, eligible Primary. When a supported structured capacity error explicitly rejects a request before execution, it observes the relevant cooldown and tries enabled Fallbacks in order. A brief status identifies the switch, for example **Primary is busy. Using Fallback 1.** Future requests prefer Primary when it becomes eligible again.
 
-The EXE is about 1.08 GiB because it includes the application and runtime. First launch needs several minutes and several GiB of free disk space. It creates required supporting files under `%LOCALAPPDATA%\Cube-GPT`.
+With Automatic fallback **On**, enabled Fallbacks can serve requests when the user explicitly disables or removes the Primary, or has not assigned one. With it **Off**, only the enabled Primary can be selected; an absent or disabled Primary shows **Choose or enable a Primary key.**
 
-## Updates and chat context
+Multiple credentials may share an account, project, model, or upstream-provider limit. More keys do not guarantee more capacity. Xingchi capacity codes can describe a user or upstream account limit, so this release applies a conservative endpoint-wide cooldown instead of assuming independent capacity. It honors `Retry-After` and never retries early to fit inside the deadline.
 
-The launcher checks for signed engine updates on first use, then on launches after six hours. Updates are verified and selected automatically. A running app keeps its current version; close and relaunch to check for and apply an available update. There is no background polling while the app stays open, and active conversations are not forcibly restarted.
+Capacity recovery has one **60-second** deadline for a logical provider request, including all attempts and waiting. The panel shows waiting work and **Cancel**. Cancellation removes queued work and prevents further attempts. Once execution is accepted, that deadline stops applying and the answer can finish normally. At the deadline, retain the message and attachments and use Retry or Manage API keys to recover.
 
-The single-file bootstrapper itself is updated by downloading a newer EXE. The bundled company CLI is part of the signed app payload and is updated together with the app; there is no separate CLI install or update step.
+Authentication, exhausted credit, billing, model permissions, policy refusals, unknown HTTP 429 errors, and ambiguous network failures do not cause automatic rotation. An invalid Primary needs replacement, a different chosen Primary, or explicit disabling with Automatic fallback On. Partial output, accepted tool calls, and possibly completed operations are never automatically replayed on another key. Check the result before explicitly retrying an operation with side effects.
 
-Each chat requests context compaction after every 80 completed turns. Compaction summarizes older context and may condense details, so keep essential project facts in files or instructions.
+## Conversations, attachments, and transport
 
-## Image creation
+The same model, reasoning setting, instructions, tools, local history, summaries, and compatible attachments stay with the provider request. The manager does not change providers or silently downgrade a model.
 
-Ask in chat, for example: **Create an image of a blue cube on a desk.** The built-in image tool is enabled for new company profiles and migrated on supported existing profiles. Your API provider and key must support the image model; image requests may use separate provider credits. Live image generation has not been verified against your provider.
+Provider-stored responses and uploaded files may belong to a credential, project, or account. Known remote IDs stay bound to their creating credential revision. Older unknown IDs are conservatively bound to the initial credential that uses them. If a Fallback cannot safely use required remote state, Cube-GPT reports the limitation and does not omit context. Replacing or deleting the owner credential may require a new conversation or uploading the relevant file again with a compatible credential. Retain original files when needed.
 
-## Your key and files
+The bundled runtime uses authenticated HTTP and streaming SSE through the local manager. Provider WebSocket transport is disabled for this release. The manager listens only on `127.0.0.1`, requires a private per-session capability, rejects browser-origin requests, and does not follow provider redirects. Profiles with unmanaged inline provider authorization retain their configuration; the managed key panel is unavailable until they use the supported managed credential configuration.
 
-The distribution includes no copied chats, sessions, API keys, GitHub publishing token or private release-signing key. Each colleague supplies their own API key. Existing company chats stay in their separate local profile.
+## Images, access, and compaction
 
-The saved key is encrypted with Windows DPAPI for the current Windows account. Keys from earlier provider versions are not reused; each colleague enters an OpenAI API key. Existing chats and settings remain in their current company profile. A key change is refused while the company app is running.
+Ask **Create an image of a blue cube on a desk.** Image creation is enabled in company configuration, but the provider, model, and credential must support the tool. Image operations may consume separate credits. A model-list check does not verify image permissions. See release verification notes for checks actually completed.
 
-The launcher verifies the embedded package, pinned manifest, exact inventory and every installed baseline file hash. Changed or incomplete baseline files are restored from the embedded package; downloaded engine updates must pass the signed update protocol.
+To change local tool access, close Cube-GPT and open **Cube-GPT Access Settings** from the desktop. Choose **Standard access** or **Full access**, review the description, and save. Full access allows local tools broader access to files and commands under your Windows account. It does not grant provider model or image permissions.
 
-An EXE simplifies launching and makes casual editing less convenient. Application code can still be extracted by someone who controls the PC. DPAPI protects the key at rest; software running as the same Windows user can still access it.
+Each chat requests compaction after its 80th, 160th, 240th, and later completed user turns. Retries and credential changes do not count as extra completed turns or reset that schedule. Failed and interrupted turns do not increase it. Counts persist across restarts. Compaction runs at an idle boundary and summarizes older context, so keep essential details in files or instructions. An additional observed model-response budget and explicit provider turn-limit repair can request earlier compaction; see the [compaction implementation](publisher/compaction/README.md) for boundaries and limitations.
 
-The launcher is unsigned, so Windows may display an unknown-publisher or SmartScreen warning. Download it from the company release page and follow your organization's software policy.
+## Automatic updates and repair
 
-## Other downloads
+Cube-GPT checks for signed app updates on first use and on launches after six hours. An available matching payload is verified and selected automatically. A running app keeps its current version; close and relaunch to check and apply an update. There is no background polling while the app remains open and active chats are not forcibly restarted.
 
-- **Small repair ZIP:** for an existing extracted installation. Close the app and follow `READ-ME-FIRST.txt`.
-- **Full Windows ZIP:** an alternative for users who need the extracted package. Run `START-CHATGPT.cmd`.
-- **company-update.json:** required for signed automatic updates; users do not need to open it.
+App updates include the matching native app, UI integration, request manager, and existing bundled CLI. There is no separate CLI product or installation step. The single-file bootstrapper itself is updated by downloading a newer EXE; it does not replace itself automatically.
 
-Guides and publisher tools are not release attachments. Technical filenames and the existing local profile location are retained for compatibility. The bundled vendor interface still displays ChatGPT Work. This is a customized company distribution, not an official OpenAI installer.
+| Download | Use |
+| --- | --- |
+| Windows EXE | The one-app entry point. It prepares supporting files and asks for an initial credential when needed. |
+| Full Windows ZIP | Extract the entire package and run `START-CHATGPT.cmd`. |
+| 1.1.7 repair ZIP | Only for an unmodified, extracted **1.1.6 full ZIP** installation. Close it, extract the repair elsewhere, and run `APPLY-REPAIR.cmd` to select its `ChatGPT-Company` folder. |
+| `company-update.json` | Signed automatic-update metadata; users do not need to open it. |
+
+The repair verifies the complete source inventory, its signature, and final target inventory. It includes complete changed files, including UI and CLI. Modified installations, versions other than 1.1.6, and EXE-managed cache folders are unsupported repair targets; use the full 1.1.7 package. A repair inside the old EXE cache would be undone by that bootstrapper's baseline verification.
+
+## Picture tutorial
+
+The [picture guide](docs/Cube-GPT-Guide.html) uses isolated demonstration data and real app captures. Open pictures to zoom in. Guides stay in the repository and are not release assets.
+
+![Open the model menu and API key manager](docs/Cube-GPT-Guide-1.png)
+
+![Add a Primary and ordered Fallback credentials](docs/Cube-GPT-Guide-2.png)
+
+![Change assignments and understand capacity status](docs/Cube-GPT-Guide-3.png)
+
+## Privacy and package integrity
+
+Credentials are encrypted at rest with Windows DPAPI for the current Windows account. The ordinary UI receives names, assignments, masked suffixes, and nonsecret health information. Deleting a credential removes the local saved copy, not the provider credential. Software running as the same Windows user can still access DPAPI-protected data.
+
+The launcher verifies the embedded ZIP, pinned manifest, exact inventory, and installed baseline hashes. Signed update metadata authenticates downloaded payloads. The intentional model-menu integration changes the vendor app archive and executable integrity resource while retaining archive integrity enforcement. That modification invalidates the original vendor Authenticode signature; Cube-GPT's signed package metadata covers modified files.
+
+An EXE simplifies launching and discourages casual editing, but someone controlling the PC can extract code. No GitHub publishing token or release-signing private key belongs in the app, updater, repository, diagnostics, screenshots, or packages. Public release downloads do not require a colleague to possess a GitHub token.
+
+Technical filenames and the existing company profile path are retained for compatibility. The bundled interface still displays ChatGPT Work. Cube-GPT is a customized company distribution, not an official OpenAI installer.

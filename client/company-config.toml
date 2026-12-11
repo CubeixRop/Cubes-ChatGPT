@@ -13,7 +13,10 @@ base_url = "https://api.openai.com/v1"
 model_catalog_url = "https://api.openai.com/v1/models"
 wire_api = "responses"
 requires_openai_auth = false
+supports_websockets = false
 env_key = "OPENAI_API_KEY"
+# Compatibility defaults for unmanaged invocation. Managed app/CLI children
+# override retries to zero; the local manager owns capacity recovery.
 request_max_retries = 4
 stream_max_retries = 8
 stream_idle_timeout_ms = 600000

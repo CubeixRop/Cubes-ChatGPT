@@ -1,5 +1,8 @@
 param([string]$Updater = (Join-Path $PSScriptRoot '..\client\Company-Update.ps1'))
 $ErrorActionPreference = 'Stop'
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
+    Import-Module -Name ([IO.Path]::Combine($PSHOME, ('Modules\' + $moduleName + '\' + $moduleName + '.psd1'))) -ErrorAction Stop
+}
 $beforeTypes = 'CompanyUpdater.IO' -as [type]
 $loadOutput = @(. $Updater)
 if ($loadOutput.Count -ne 0 -or (-not $beforeTypes -and ('CompanyUpdater.IO' -as [type]))) { throw 'Dot-source has side effects' }

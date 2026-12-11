@@ -2,6 +2,9 @@
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
+    Import-Module -Name ([IO.Path]::Combine($PSHOME, ('Modules\' + $moduleName + '\' + $moduleName + '.psd1'))) -ErrorAction Stop
+}
 . (Join-Path $PSScriptRoot 'Publisher.Common.ps1')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -39,6 +42,7 @@ function New-TestZip {
             'primary-runtime/runtime.json' = '{}'
             'Start-Company.ps1' = '# fake offline fixture launcher'
             'Company-Update.ps1' = '# fake offline fixture updater'
+            'compaction-settings.json' = '{"schema":1,"completedTurnsPerChat":80}'
         }
         if ($ManifestMode -eq 'missing-required') { $files.Remove('Start-Company.ps1') }
         $inventory = @()

@@ -1,4 +1,4 @@
-// .NET Framework 4.x; no network or third-party dependencies.
+// .NET Framework 4.x; stdio bridge and local-broker routing; no third-party dependencies.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -423,6 +423,57 @@ public static class CompanyCli {
         }
         b.Append('\\', slashes * 2); b.Append('"'); return b.ToString();
     }
+    // The persistent profile keeps the real upstream endpoint. Only the child
+    // invocation receives loopback overrides, so crashes cannot strand config.toml
+    // pointing at a stopped broker and credentials never appear on its command line.
+    private static List<string> BrokerArguments(string[] args, ProcessStartInfo start) {
+        List<string> result = new List<string>(args);
+        string sessionPath = Environment.GetEnvironmentVariable("CUBE_GPT_BROKER_SESSION");
+        if (String.IsNullOrWhiteSpace(sessionPath)) return result;
+        FileInfo info = new FileInfo(sessionPath);
+        if (!info.Exists || info.Length > 16384 || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Invalid broker session.");
+        Dictionary<string, object> session = Parse(File.ReadAllText(sessionPath, Utf8));
+        Uri endpoint;
+        string baseUrl = Str(Get(session, "baseUrl"));
+        string token = Str(Get(session, "token"));
+        string provider = Environment.GetEnvironmentVariable("CUBE_GPT_PROVIDER_ID");
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out endpoint) || endpoint.Scheme != "http" ||
+            endpoint.Host != "127.0.0.1" || endpoint.Port < 1 || endpoint.AbsolutePath.TrimEnd('/') != "/v1" ||
+            endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0 ||
+            String.IsNullOrWhiteSpace(token) || token.Length < 32 || token.Length > 512 || Regex.IsMatch(token, @"\s") ||
+            String.IsNullOrWhiteSpace(provider) || provider.Length > 256 || Regex.IsMatch(provider, @"[\x00-\x1f]"))
+            throw new InvalidOperationException("Invalid broker configuration.");
+        int brokerPid;
+        if (!Int32.TryParse(Str(Get(session, "pid")), out brokerPid) || brokerPid <= 0)
+            throw new InvalidOperationException("Invalid broker process.");
+        using (Process broker = Process.GetProcessById(brokerPid)) {
+            if (broker.HasExited) throw new InvalidOperationException("Broker is not running.");
+        }
+        List<string> overrides = new List<string>();
+        Action<string, string> add = delegate(string key, string value) { overrides.Add("-c"); overrides.Add(key + "=" + value); };
+        // The CLI's dotted-path parser does not parse quoted path segments.
+        // A TOML inline table preserves provider IDs containing dots or spaces,
+        // and the runtime recursively merges these fields with the real profile.
+        string providerOverrides = "{" + Json.Serialize(provider) + "={" +
+            "base_url=" + Json.Serialize(baseUrl.TrimEnd('/')) + "," +
+            "model_catalog_url=" + Json.Serialize(baseUrl.TrimEnd('/') + "/models") + "," +
+            "env_key=\"CUBE_GPT_LOCAL_TOKEN\",requires_openai_auth=false," +
+            "supports_websockets=false,request_max_retries=0,stream_max_retries=0}}";
+        add("model_providers", providerOverrides);
+        add("features.responses_websockets", "false");
+        add("features.responses_websockets_v2", "false");
+        // Last CLI override wins over earlier desktop defaults. Inserting directly
+        // before the subcommand also leaves exec's positional prompt untouched.
+        int at = result.FindIndex(delegate(string value) {
+            return value == "app-server" || value == "exec" || value == "review" || value == "resume" || value == "fork";
+        });
+        if (at < 0) at = 0;
+        result.InsertRange(at, overrides);
+        start.EnvironmentVariables["CUBE_GPT_LOCAL_TOKEN"] = token;
+        start.EnvironmentVariables["OPENAI_API_KEY"] = token;
+        return result;
+    }
     private static bool IsStdioServer(string[] args) {
         int server = Array.IndexOf(args, "app-server");
         if (server < 0) return false;
@@ -459,7 +510,8 @@ public static class CompanyCli {
             }
             bool stdio = IsStdioServer(args);
             ProcessStartInfo start = new ProcessStartInfo(real);
-            List<string> quoted = new List<string>(); foreach (string arg in args) quoted.Add(Quote(arg));
+            List<string> effective = BrokerArguments(args, start);
+            List<string> quoted = new List<string>(); foreach (string arg in effective) quoted.Add(Quote(arg));
             start.Arguments = String.Join(" ", quoted.ToArray()); start.UseShellExecute = false;
             if (!stdio) return Passthrough(start);
             Configure(root);

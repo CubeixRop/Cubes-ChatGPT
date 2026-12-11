@@ -125,6 +125,11 @@ def migrate(payload):
         raise ValueError('invalid provider table')
     base = provider.get('base_url', '')
     parsed = urlsplit(base) if isinstance(base, str) else None
+    broker_eligible = bool(parsed and parsed.scheme == 'https' and parsed.hostname and parsed.port in (None, 443)
+                           and parsed.path.rstrip('/') == '/v1' and not parsed.username and not parsed.password
+                           and not parsed.query and not parsed.fragment)
+    metadata = {'base_url': base if broker_eligible else '', 'default_model': data.get('model', ''),
+                'broker_eligible': broker_eligible}
     applies = bool(parsed and parsed.scheme == 'https' and parsed.hostname in ('api.openai.com', 'api.xingchiapi.com')
                    and parsed.port in (None, 443) and parsed.path.rstrip('/') == '/v1'
                    and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment)
@@ -135,17 +140,14 @@ def migrate(payload):
             text = rewrite_top_level(text, values)
             access_status = 'FullAccess' if access_mode == 'full' else 'StandardAccess'
         return {'text': text, 'applies': False, 'changed': text != original_text, 'provider_id': provider_id,
-                'env_key': '', 'auth_kind': 'OtherProvider', 'inline_key': '', 'access_mode_status': access_status}
+                'env_key': '', 'auth_kind': 'OtherProvider', 'inline_key': '', 'access_mode_status': access_status, **metadata}
 
     if payload.get('migrate') and data.get('model_reasoning_effort') == 'ultra':
         text = rewrite_top_level(text, {'model_reasoning_effort': '"max"'})
     desired = {}
-    legacy_endpoint = bool(parsed and parsed.hostname == 'api.xingchiapi.com')
     if payload.get('migrate'):
-        if legacy_endpoint:
-            desired['base_url'] = '"https://api.openai.com/v1"'
-            if provider.get('model_catalog_url') == 'https://api.xingchiapi.com/v1/models':
-                desired['model_catalog_url'] = '"https://api.openai.com/v1/models"'
+        # Preserve the explicitly configured upstream. Broker routing is a
+        # process-only override and must never silently switch providers.
         for key, minimum in [('request_max_retries', 4), ('stream_max_retries', 8), ('stream_idle_timeout_ms', 600000)]:
             current = provider.get(key)
             if current is not None and (not isinstance(current, int) or isinstance(current, bool) or current < 0):
@@ -270,7 +272,7 @@ def migrate(payload):
     elif command_auth:
         kind = 'Command'
     return {'text': text, 'applies': True, 'changed': text != original_text, 'provider_id': provider_id,
-            'env_key': env_key, 'auth_kind': kind, 'inline_key': selected_inline, 'access_mode_status': access_status}
+            'env_key': env_key, 'auth_kind': kind, 'inline_key': selected_inline, 'access_mode_status': access_status, **metadata}
 
 try:
     print(json.dumps(migrate(json.load(sys.stdin.buffer)), ensure_ascii=True))
@@ -378,7 +380,7 @@ function Get-CompanyProfileProvider {
     $secureKey = $null
     try {
         if ($result.inline_key) { $secureKey = ConvertTo-SecureString -String ([string]$result.inline_key) -AsPlainText -Force }
-        return [PSCustomObject]@{ Applies = [bool]$result.applies; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; SecureKey = $secureKey }
+        return [PSCustomObject]@{ Applies = [bool]$result.applies; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; SecureKey = $secureKey; BaseUrl = [string]$result.base_url; DefaultModel = [string]$result.default_model; BrokerEligible = [bool]$result.broker_eligible }
     } finally { $result.text = $null; $result.inline_key = $null }
 }
 
