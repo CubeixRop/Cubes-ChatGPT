@@ -7,7 +7,7 @@ The 1.1.7 implementation is being verified. Use the [published releases](https:/
 ## First launch
 
 1. Download the one-app **Cube-GPT Windows x64 EXE** from the release page. Open it to prepare the bundled app and runtime; manual ZIP extraction is unnecessary.
-2. Cube-GPT opens without asking for an API key. Select a model, open its menu, and choose **Manage API keys… → Add API key**. A new installation uses **Xingchi** at `https://api.xingchiapi.com/v1`; add a Xingchi credential in that panel. An upgrade preserves its existing provider endpoint. Use a credential issued for the endpoint shown in the key manager.
+2. Cube-GPT opens without asking for an API key. Select a model, open its menu, and choose **Manage API keys… → Add API key**. A new installation uses **Xingchi** at `https://api.xingchiapi.com/v1`; add a Xingchi credential in that panel. Upgrades preserve custom provider endpoints. The exact affected 1.1.6 company defaults are corrected to Xingchi before key-library migration, as described below. Use a credential issued for the endpoint shown in the key manager.
 3. Open **Cube-GPT** from the desktop shortcut on later launches. Existing managed installations migrate their saved credential to **Primary key** without asking for it again.
 4. Choose **New chat**, select a model, and send a message. Use models and tools allowed by your provider credential.
 
@@ -67,11 +67,19 @@ Each chat requests compaction after its 80th, 160th, 240th, and later completed 
 
 ## Automatic updates and repair
 
-Cube-GPT checks for signed app updates on first use and on launches after six hours. An available matching payload is verified and selected automatically. A running app keeps its current version; close and relaunch to check and apply an update. There is no background polling while the app remains open and active chats are not forcibly restarted.
+Cube-GPT 1.1.7 checks for signed app updates on launch and immediately when the app opens, then checks again 60 seconds after the previous background check finishes. A recent check no longer suppresses discovery for six hours. Detection still depends on GitHub making the release available and the connection succeeding.
+
+A header notice uses the app's font and an animated circular loader while checking, downloading, and verifying an update. It says that Cube-GPT will restart automatically. The circle becomes complete only when the matching signed package has passed verification. After a brief ready indication, Cube-GPT closes and relaunches automatically with the same company profile. Save ongoing work when the update warning appears: an automatic restart can interrupt an active answer or local tool operation. Downloads are staged separately from the running app. A failed or rejected update leaves the current app running.
 
 App updates include the matching native app, UI integration, request manager, and existing bundled CLI. There is no separate CLI product or installation step. The single-file bootstrapper itself is updated by downloading a newer EXE; it does not replace itself automatically.
 
-Download the 1.1.7 EXE to get the new startup flow without a credential dialog. If you retain a 1.1.6 EXE after an app update, its old Change API key action updates the original migrated saved key for every model using it, while keeping your assignments and On/Off settings. A deleted key is not restored, and a credential already saved under another entry is not duplicated; follow the app's notice and use Manage API keys to choose the intended key. An unchanged old credential file cannot undo a replacement made inside the app.
+Download the 1.1.7 EXE to get the new startup flow without a credential dialog. If you retain a 1.1.6 EXE after an app update, its old Change API key action updates the original migrated saved key for every model using it, while keeping your assignments and On/Off settings. A deleted key is not restored, and a credential already saved under another entry is not duplicated; follow the app's notice and use **Manage API keys** to choose the intended key. An unchanged old credential file cannot undo a replacement made inside the app.
+
+The older 1.1.6 updater keeps its original schedule until it receives 1.1.7. To check immediately from an extracted 1.1.6 installation, close the app and run `CHECK-FOR-UPDATES.cmd`, or download the new EXE. New background update behavior starts after the 1.1.7 app is installed.
+
+**Repair the 1.1.6 OpenAI-provider bug:** that version shipped an OpenAI endpoint and a helper that could turn Xingchi settings back into OpenAI. The 1.1.7 startup recognizes the exact released 1.1.6 managed configuration and corrects its endpoint, model catalog, and displayed provider name to Xingchi before creating the key library. It keeps the logical provider identifier used by chats, history, model settings, Full Access, and encrypted legacy credential bytes. Customized provider tables, credentials, catalogs, and model selections do not match this automatic correction. A saved credential still needs to be valid for Xingchi.
+
+For an explicit repair, run the new EXE with `--repair-xingchi`, or choose `APPLY-XINGCHI-REPAIR.cmd` in the repair ZIP. From the full ZIP, run `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Start-Company.ps1 -RepairXingchiProvider`. Keep using the corrected 1.1.7 launcher; the old 1.1.6 files can restore the incorrect settings. If a profile already has a 1.1.7 library bound to OpenAI, repair stops before changing its endpoint. Use a separate Xingchi company profile and add its credentials there; existing credential and remote-object bindings are not silently changed.
 
 | Download | Use |
 | --- | --- |
