@@ -56,11 +56,27 @@ promoted after an explicit removal. An initially empty installation makes the
 first explicitly added key Primary. Later additions are Fallbacks, including after
 all credentials have been deleted.
 
-`--import-legacy` is an explicit compatibility operation for the old launcher's
-Change API key action. Pass it only after an explicit credential replacement; it
-updates the default model's Primary. Ordinary launches must not overwrite the
-library from the retained legacy file. Both `openai-api-key.dpapi` and the older
-`xingchi-key.dpapi` filename are supported, preferring the former if both exist.
+Migration records a fingerprint of the legacy encrypted file inside the protected
+library. A retained 1.1.6 bootstrapper cannot pass a new broker switch, so ordinary
+startup detects a later changed legacy file and updates the **original migrated
+saved key**. This affects every model referencing that key, while leaving Primary,
+Fallback, assignment order, enabled flags, and automatic-fallback settings alone.
+An actual secret replacement creates a new credential revision, so ownership of
+old remote state cannot silently transfer to the replacement.
+
+An unchanged legacy file never overwrites an in-app replacement. A deleted
+migrated key is not recreated. A credential already saved as another library entry
+is not duplicated or silently chosen as Primary. These cases keep the existing
+library and return a nonsecret status directing the user to Manage API keys. A
+corrupt legacy file also leaves a valid library usable; a fresh installation can
+open an empty manager to add a key. No legacy file is rewritten by this check.
+
+Earlier 1.1.7 libraries without a recorded fingerprint establish a baseline
+without importing a possibly stale file; a differing value produces a review
+notice. `--import-legacy` remains an explicit import request using the same
+original-key, duplicate, and deletion safeguards. Both `openai-api-key.dpapi` and
+the older `xingchi-key.dpapi` filename are supported, preferring the former if both
+exist. Fingerprints and migration metadata are not included in ordinary UI state.
 
 ## Administration contract
 

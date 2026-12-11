@@ -71,6 +71,8 @@ Cube-GPT checks for signed app updates on first use and on launches after six ho
 
 App updates include the matching native app, UI integration, request manager, and existing bundled CLI. There is no separate CLI product or installation step. The single-file bootstrapper itself is updated by downloading a newer EXE; it does not replace itself automatically.
 
+Download the 1.1.7 EXE to get the new startup flow without a credential dialog. If you retain a 1.1.6 EXE after an app update, its old Change API key action updates the original migrated saved key for every model using it, while keeping your assignments and On/Off settings. A deleted key is not restored, and a credential already saved under another entry is not duplicated; follow the app's notice and use **Manage API keys** to choose the intended key. An unchanged old credential file cannot undo a replacement made inside the app.
+
 | Download | Use |
 | --- | --- |
 | Windows EXE | The one-app entry point. It prepares supporting files and opens Cube-GPT; add credentials in the model menu. |

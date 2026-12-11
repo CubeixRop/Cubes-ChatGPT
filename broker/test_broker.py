@@ -204,6 +204,20 @@ class BrokerTests(unittest.TestCase):
     def keys(self):
         return self.add('Main', 'fixture-primary'), self.add('Fallback', 'fixture-fallback')
 
+    def write_legacy_fixture(self, secret):
+        # Exact PowerShell-compatible legacy format, with synthetic values only.
+        encrypted = self.fixture_dpapi(secret.encode('utf-16le'), protect=True)
+        (self.profile / 'openai-api-key.dpapi').write_text(encrypted.hex())
+
+    def migrate_legacy_fixture(self, secret='fixture-migrated-a', default_model='fixture-model'):
+        self.stop()
+        (self.profile / 'api-keys.dpapi').unlink()
+        self.write_legacy_fixture(secret)
+        self.start(default_model=default_model)
+
+    def saved_library_fixture(self):
+        return json.loads(self.fixture_dpapi((self.profile / 'api-keys.dpapi').read_bytes()))
+
     def test_masks_persists_encrypts_and_never_returns_saved_plaintext(self):
         first, second = self.keys()
         state = self.admin('state')
@@ -1073,26 +1087,185 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary', 'fixture-fallback'])
 
     def test_legacy_dpapi_migration(self):
-        self.stop()
-        (self.profile / 'api-keys.dpapi').unlink()
-        # Generate a PowerShell-compatible CurrentUser fixture credential with Windows DPAPI.
-        class Blob(ctypes.Structure):
-            _fields_ = [('size', ctypes.c_ulong), ('data', ctypes.POINTER(ctypes.c_ubyte))]
-        clear = 'fixture-migrated'.encode('utf-16le')
-        buffer = (ctypes.c_ubyte * len(clear)).from_buffer_copy(clear)
-        source, target = Blob(len(clear), buffer), Blob()
-        self.assertTrue(ctypes.windll.crypt32.CryptProtectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target)))
-        try:
-            encrypted = ctypes.string_at(target.data, target.size)
-        finally:
-            ctypes.windll.kernel32.LocalFree(target.data)
-        (self.profile / 'openai-api-key.dpapi').write_text(encrypted.hex())
-        self.start()
+        self.migrate_legacy_fixture('fixture-migrated')
         state = self.admin('state')
         self.assertEqual(state['keys'][0]['name'], 'Primary key')
         self.assertEqual(state['pool']['primaryId'], state['keys'][0]['id'])
         self.assertEqual(self.request()[0], 200)
         self.assertEqual(self.server.calls[-1][0], 'fixture-migrated')
+
+    def test_retained_launcher_key_change_updates_migrated_key_without_changing_pools(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        fallback = self.add('Fallback', 'fixture-fallback')
+        self.admin('assign', id=first, model='fixture-model-2')
+        self.admin('enable', id=first, model='fixture-model-2', enabled=False)
+        self.admin('fallback', enabled=False)
+        before = self.admin('state')
+        other_before = self.admin('state', model='fixture-model-2')
+        revision = self.saved_library_fixture()['keys'][0]['revision']
+        self.assertEqual(self.request()[0], 200)
+        self.server.behaviours['fixture-migrated-a'] = lambda h, p: h.reply(401, {'error': {'code': 'invalid_api_key'}})
+        self.assertEqual(self.request()[0], 401)
+        self.stop()
+        self.write_legacy_fixture('fixture-migrated-b')
+        self.start()
+        after = self.admin('state')
+        self.assertEqual(after['pool'], before['pool'])
+        self.assertEqual(self.admin('state', model='fixture-model-2')['pool'], other_before['pool'])
+        self.assertEqual(after['pool']['fallbackIds'], [fallback])
+        self.assertEqual(after['keys'][0]['status'], 'Ready')
+        self.assertNotEqual(self.saved_library_fixture()['keys'][0]['revision'], revision)
+        self.assertEqual(self.request(previous_response_id='resp_fixture-migrated-a')[1]['error']['code'], 'context_credential_unavailable')
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-migrated-b')
+        self.assertNotIn('fixture-migrated-b', json.dumps(after))
+
+    def test_unchanged_legacy_file_does_not_undo_in_app_replacement(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        self.admin('replace', id=first, key='fixture-modern-c', confirm=True)
+        revision = self.saved_library_fixture()['keys'][0]['revision']
+        self.stop()
+        self.start()
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-modern-c')
+        self.assertEqual(self.saved_library_fixture()['keys'][0]['revision'], revision)
+
+    def test_late_legacy_key_change_never_enables_a_disabled_assignment(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        self.add('Fallback', 'fixture-fallback')
+        self.admin('enable', id=first, enabled=False)
+        before = self.admin('state')['pool']
+        self.stop()
+        self.write_legacy_fixture('fixture-migrated-b')
+        self.start()
+        self.assertEqual(self.admin('state')['pool'], before)
+        self.assertEqual(self.admin('state')['keys'][0]['status'], 'Off')
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+
+    def test_late_legacy_key_change_never_restores_removed_or_deleted_primary(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        self.add('Fallback', 'fixture-fallback')
+        self.admin('remove', id=first)
+        before = self.admin('state')['pool']
+        self.stop()
+        self.write_legacy_fixture('fixture-migrated-b')
+        self.start()
+        self.assertEqual(self.admin('state')['pool'], before)
+        self.admin('delete', id=first, confirm=True)
+        before = self.admin('state')
+        self.stop()
+        self.write_legacy_fixture('fixture-migrated-c')
+        self.start()
+        after = self.admin('state')
+        self.assertEqual(after['pool'], before['pool'])
+        self.assertEqual(after['keys'], before['keys'])
+        self.assertIn('No key was restored', after['status'])
+        self.assertIn('Manage API keys', after['status'])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+
+    def test_legacy_replacement_already_in_library_requires_explicit_assignment_choice(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        second = self.add('Fallback', 'fixture-fallback')
+        before = self.admin('state')
+        self.stop()
+        self.write_legacy_fixture('fixture-fallback')
+        self.start()
+        after = self.admin('state')
+        self.assertEqual(after['pool'], before['pool'])
+        self.assertEqual(after['keys'], before['keys'])
+        self.assertIn('already saved as another key', after['status'])
+        self.assertIn('Manage API keys', after['status'])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-migrated-a')
+        self.admin('primary', id=second)
+        self.stop()
+        self.start()
+        self.assertEqual(self.admin('state')['pool']['primaryId'], second)
+        self.assertEqual(len(self.admin('state')['keys']), 2)
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
+
+    def test_earlier_library_without_legacy_fingerprint_establishes_baseline_without_overwrite(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        self.admin('replace', id=first, key='fixture-modern-c', confirm=True)
+        self.stop()
+        saved = self.saved_library_fixture()
+        for field in ['legacyTrackingInitialized', 'legacyFingerprint', 'legacyNotice']:
+            saved.pop(field, None)
+        (self.profile / 'api-keys.dpapi').write_bytes(self.fixture_dpapi(json.dumps(saved).encode(), protect=True))
+        self.start()
+        self.assertIn('No key was overwritten', self.admin('state')['status'])
+        self.assertTrue(self.saved_library_fixture()['legacyTrackingInitialized'])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-modern-c')
+        self.stop()
+        self.write_legacy_fixture('fixture-later-d')
+        self.start()
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-later-d')
+
+    def test_missing_or_corrupt_legacy_file_keeps_existing_library_usable(self):
+        self.migrate_legacy_fixture()
+        self.stop()
+        legacy_path = self.profile / 'openai-api-key.dpapi'
+        legacy_path.unlink()
+        self.start()
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-migrated-a')
+        self.stop()
+        legacy_path.write_text('synthetic corrupt legacy data')
+        self.start()
+        self.assertIn('could not be read', self.admin('state')['status'])
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-migrated-a')
+
+    def test_corrupt_legacy_on_fresh_install_opens_empty_manager_for_recovery(self):
+        self.stop()
+        (self.profile / 'api-keys.dpapi').unlink()
+        (self.profile / 'openai-api-key.dpapi').write_text('synthetic corrupt legacy data')
+        self.start()
+        state = self.admin('state')
+        self.assertEqual(state['keys'], [])
+        self.assertIn('Use Manage API keys to add a key', state['status'])
+        added = self.add('Primary', 'fixture-new-primary')
+        self.assertEqual(self.admin('state')['pool']['primaryId'], added)
+        self.assertEqual(self.request()[0], 200)
+
+    def test_legacy_tracking_works_without_a_default_model_or_a_phantom_pool(self):
+        self.migrate_legacy_fixture(default_model=None)
+        self.assertEqual(self.saved_library_fixture()['pools'], {})
+        self.stop()
+        self.write_legacy_fixture('fixture-migrated-b')
+        self.start(default_model=None)
+        self.assertEqual(self.saved_library_fixture()['pools'], {})
+        status, result = self.call('/v1/responses', {'model': 'chosen-model', 'input': 'synthetic portable context'})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-migrated-b')
+
+    def test_explicit_legacy_import_does_not_duplicate_or_restore_a_deleted_key(self):
+        self.migrate_legacy_fixture()
+        first = self.admin('state')['pool']['primaryId']
+        self.add('Fallback', 'fixture-fallback')
+        self.stop()
+        self.write_legacy_fixture('fixture-fallback')
+        self.start('--import-legacy')
+        self.assertEqual(len(self.admin('state')['keys']), 2)
+        self.assertEqual(self.admin('state')['pool']['primaryId'], first)
+        self.admin('delete', id=first, confirm=True)
+        before = self.admin('state')
+        self.stop()
+        self.write_legacy_fixture('fixture-other-key')
+        self.start('--import-legacy')
+        self.assertEqual(self.admin('state')['pool'], before['pool'])
+        self.assertEqual(self.admin('state')['keys'], before['keys'])
 
 
 if __name__ == '__main__':

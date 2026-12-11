@@ -32,8 +32,8 @@ namespace CubeGpt.Broker {
     }
     public sealed class Library {
         public int version = 1;
-        public string endpoint, migratedId;
-        public bool initialSetupComplete;
+        public string endpoint, migratedId, legacyFingerprint, legacyNotice;
+        public bool initialSetupComplete, legacyTrackingInitialized;
         public List<KeyRecord> keys = new List<KeyRecord>();
         public Dictionary<string, Pool> pools = new Dictionary<string, Pool>();
         public Dictionary<string, string> objects = new Dictionary<string, string>();
@@ -185,10 +185,12 @@ namespace CubeGpt.Broker {
                 if (encrypted != null) Array.Clear(encrypted, 0, encrypted.Length);
             }
         }
-        static string ReadLegacy(string path) {
+        static string ReadLegacy(string path, out string fingerprint) {
+            fingerprint = null;
             PlainPath(path); if (!File.Exists(path)) return null;
             if (new FileInfo(path).Length > 131072) throw new IOException("Existing credential is too large.");
             string hex = File.ReadAllText(path, Utf8).Trim();
+            fingerprint = ObjectId(hex);
             if (hex.Length < 2 || hex.Length % 2 != 0) throw new IOException("Existing credential is not valid.");
             byte[] cipher = new byte[hex.Length / 2], clear = null;
             try {
@@ -201,6 +203,38 @@ namespace CubeGpt.Broker {
             string current = Path.Combine(Profile, "openai-api-key.dpapi");
             return File.Exists(current) ? current : Path.Combine(Profile, "xingchi-key.dpapi");
         }
+        static void CheckLegacyReplacement(bool explicitImport) {
+            string fingerprint, legacy;
+            try { legacy = ReadLegacy(LegacyPath(), out fingerprint); }
+            catch {
+                const string message = "The older launcher's saved key could not be read. Your saved API keys were kept. Use Manage API keys to replace the intended key.";
+                if (State.legacyNotice != message) { State.legacyNotice = message; Save(); }
+                return;
+            }
+            if (!State.legacyTrackingInitialized && !explicitImport) {
+                // Earlier 1.1.7 libraries have no trustworthy baseline. A stale
+                // legacy file must not undo a later replacement made in the app.
+                State.legacyTrackingInitialized = true; State.legacyFingerprint = fingerprint;
+                KeyRecord migrated = State.keys.Find(k => k.id == State.migratedId);
+                if (legacy != null && (migrated == null || migrated.secret != legacy))
+                    State.legacyNotice = "The older launcher's saved key differs from this key library. No key was overwritten. Use Manage API keys to review or replace the intended key.";
+                Save(); return;
+            }
+            if (legacy == null || (!explicitImport && fingerprint == State.legacyFingerprint)) return;
+            State.legacyTrackingInitialized = true; State.legacyFingerprint = fingerprint;
+            KeyRecord current = State.keys.Find(k => k.id == State.migratedId);
+            State.legacyNotice = null;
+            if (current == null) {
+                State.legacyNotice = "The older launcher saved a key, but its original migrated key is no longer in this library. No key was restored or made Primary. Use Manage API keys to add or choose the intended key.";
+            } else if (State.keys.Any(k => k.id != current.id && k.secret == legacy)) {
+                State.legacyNotice = "The key entered in the older launcher is already saved as another key. No duplicate was added and no assignment changed. Use Manage API keys to choose the saved key as Primary.";
+            } else {
+                if (current.secret != legacy) { current.secret = legacy; current.revision = Id(); }
+                current.invalid = false; current.deniedModels.Clear();
+                State.legacyNotice = "The older launcher updated the original migrated key for every model using it. Primary, Fallback, and On/Off assignments were kept. Review it in Manage API keys.";
+            }
+            Save();
+        }
         static void Load() {
             PlainPath(Store); Directory.CreateDirectory(Profile);
             if (File.Exists(Store)) {
@@ -211,10 +245,14 @@ namespace CubeGpt.Broker {
                     throw new IOException("Credential library belongs to a different provider or is invalid. It was not overwritten.");
                 foreach (KeyRecord k in State.keys) { ValidateSecret(k.secret); if (k.endpoint != Endpoint || k.deniedModels == null) throw new IOException("Credential provider mismatch."); }
                 ObjectOwners.Clear(); ObjectOwnerOrder.Clear();
+                CheckLegacyReplacement(false);
                 return;
             }
-            State = new Library { endpoint = Endpoint };
-            string legacy = ReadLegacy(LegacyPath());
+            State = new Library { endpoint = Endpoint, legacyTrackingInitialized = true };
+            string fingerprint = null, legacy = null;
+            try { legacy = ReadLegacy(LegacyPath(), out fingerprint); }
+            catch { State.legacyNotice = "The older launcher's saved key could not be read. Use Manage API keys to add a key. The legacy file was not overwritten."; }
+            State.legacyFingerprint = fingerprint;
             if (legacy != null) {
                 KeyRecord key = new KeyRecord { id = Id(), name = "Primary key", secret = legacy, endpoint = Endpoint };
                 State.keys.Add(key); State.migratedId = key.id; State.initialSetupComplete = true;
@@ -264,7 +302,7 @@ namespace CubeGpt.Broker {
                 keys = State.keys.Select(k => new { k.id, k.name, masked = "••••" + k.secret.Substring(Math.Max(0, k.secret.Length - 4)), models = State.pools.Values.Where(v => v.assignments.Any(a => a.id == k.id)).Select(v => v.model).ToArray(), status = Health(k, model, p.assignments.Find(a => a.id == k.id)) }).ToArray(),
                 pool = new { p.model, p.primaryId, fallbackIds = p.fallbackIds.ToArray(), p.automaticFallback, assignments = p.assignments.Select(a => new { a.id, a.enabled }).ToArray() },
                 requests = Requests.Values.Select(r => new { requestId = r.id, r.model, r.status, keyId = r.keyId, canCancel = !r.cancelled, canRetry = !r.cancelled && r.status == "Capacity recovery timed out", message = r.status == "Capacity recovery timed out" ? "The 60-second capacity deadline ended. Your message and attachments are still waiting here." : null }).ToArray(),
-                status = Notices.ContainsKey(model) && Notices[model].Item2 > DateTime.UtcNow ? Notices[model].Item1 : "Ready"
+                status = Notices.ContainsKey(model) && Notices[model].Item2 > DateTime.UtcNow ? Notices[model].Item1 : State.legacyNotice ?? "Ready"
             };
         }
         static object Admin(Dictionary<string, object> d, Request client) {
@@ -339,6 +377,7 @@ namespace CubeGpt.Broker {
                     case "shutdown": new Thread(() => { Thread.Sleep(200); Environment.Exit(0); }) { IsBackground = true }.Start(); return new { status = "Stopping" };
                     default: throw new BrokerError(400, "unknown_operation", "Unsupported key management operation.");
                 }
+                State.legacyNotice = null;
                 Save(); Monitor.PulseAll(Gate); return Snapshot(model);
                 } catch (BrokerError) { State = previous; throw; }
                 catch {
@@ -860,17 +899,7 @@ namespace CubeGpt.Broker {
                 string seconds; if (TestHttp && options.TryGetValue("--test-recovery-seconds", out seconds)) RecoverySeconds = Math.Max(1, Math.Min(60, Int32.Parse(seconds, CultureInfo.InvariantCulture)));
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; ServicePointManager.DefaultConnectionLimit = 100;
                 ThreadPool.SetMinThreads(32, 32); Load();
-                if (importLegacy) {
-                    string legacy = ReadLegacy(LegacyPath());
-                    if (legacy == null) throw new IOException("The explicitly replaced credential is missing.");
-                    Pool pool = String.IsNullOrEmpty(DefaultModel) ? null : EnsurePool(DefaultModel); KeyRecord current = pool == null ? State.keys.Find(k => k.id == State.migratedId) : State.keys.Find(k => k.id == pool.primaryId);
-                    if (current == null) {
-                        current = new KeyRecord { id = Id(), name = "Primary key", endpoint = Endpoint, secret = legacy };
-                        State.keys.Add(current); State.migratedId = current.id;
-                        if (pool != null) { pool.assignments.Add(new Assignment { id = current.id }); pool.primaryId = current.id; }
-                    } else { current.secret = legacy; current.revision = Id(); current.invalid = false; current.deniedModels.Clear(); if (pool != null) Assigned(pool, current.id).enabled = true; }
-                    Save();
-                }
+                if (importLegacy) CheckLegacyReplacement(true);
                 string ownerPid; if (options.TryGetValue("--owner-pid", out ownerPid)) SetOwner(Int32.Parse(ownerPid, CultureInfo.InvariantCulture));
                 new Thread(WatchOwner) { IsBackground = true }.Start();
                 byte[] token = new byte[32]; using (RandomNumberGenerator random = RandomNumberGenerator.Create()) random.GetBytes(token); Token = Convert.ToBase64String(token); Array.Clear(token, 0, token.Length);
