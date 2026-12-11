@@ -258,7 +258,13 @@ Write-Output 'READY'
     def test_full_powershell_start_allows_omitted_model_without_inventing_one(self):
         self.check_full_powershell_start(omit_model=True)
 
-    def check_full_powershell_start(self, omit_model=False):
+    def test_full_powershell_start_explicitly_repairs_116_openai_provider_before_broker(self):
+        self.check_full_powershell_start(repair_provider=True)
+
+    def test_full_powershell_start_automatically_corrects_exact_116_provider_default(self):
+        self.check_full_powershell_start(repair_provider="automatic")
+
+    def check_full_powershell_start(self, omit_model=False, repair_provider=False):
         """Run the real entry script with an isolated profile and a windowless app probe."""
         with tempfile.TemporaryDirectory(dir=self.path) as temporary:
             temp = Path(temporary)
@@ -282,6 +288,14 @@ Write-Output 'READY'
             if omit_model:
                 template = bundle / "company-config.toml"
                 template.write_text(re.sub(r'^model\s*=.*\n', '', template.read_text(), count=1, flags=re.M))
+            if repair_provider:
+                config = profile / "Home/.codex/config.toml"
+                config.parent.mkdir(parents=True)
+                faulty = (bundle / "company-config.toml").read_text().replace("api.xingchiapi.com", "api.openai.com").replace('name = "Xingchi"', 'name = "OpenAI"')
+                faulty = faulty.replace("supports_websockets = false\n", "")
+                config.write_text(faulty)
+                history = profile / "Home/.codex/history-fixture.jsonl"
+                history.write_text("synthetic-history-fixture\n")
             for relative in ("app/resources/app.asar", "compaction-settings.json", "primary-runtime/runtime.json", "primary-runtime/dependencies/node/bin/node.exe"):
                 target = bundle / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -299,7 +313,10 @@ Write-Output 'READY'
                 with urllib.request.urlopen(request, timeout=5) as response:
                     return json.loads(response.read())
             try:
-                result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", str(bundle / "Start-Company.ps1"), "-SkipUpdate", "-CompanyDataDirectory", str(profile)], env=env, capture_output=True, text=True, timeout=35)
+                arguments = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", str(bundle / "Start-Company.ps1"), "-SkipUpdate", "-CompanyDataDirectory", str(profile)]
+                if repair_provider is True:
+                    arguments.append("-RepairXingchiProvider")
+                result = subprocess.run(arguments, env=env, capture_output=True, text=True, timeout=35)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 deadline = time.monotonic() + 5
                 while not log.exists() and time.monotonic() < deadline:
@@ -315,6 +332,17 @@ Write-Output 'READY'
                 if omit_model:
                     config = tomllib.loads((profile / "Home/.codex/config.toml").read_text())
                     self.assertNotIn("model", config, "Startup must preserve the runtime's model selection.")
+                if repair_provider:
+                    fixed = tomllib.loads((profile / "Home/.codex/config.toml").read_text())
+                    self.assertEqual(fixed["model_providers"]["OpenAI"]["base_url"], "https://api.xingchiapi.com/v1")
+                    self.assertEqual(fixed["model_providers"]["OpenAI"]["model_catalog_url"], "https://api.xingchiapi.com/v1/models")
+                    self.assertEqual(fixed["model_provider"], "OpenAI")
+                    self.assertEqual(history.read_text(), "synthetic-history-fixture\n")
+                    self.assertTrue(list((profile / "Home/.codex").glob("config.toml.company-*.dpapi")))
+                    # Read only synthetic local DPAPI test state; no real keys.
+                    decode = "Add-Type -AssemblyName System.Security;[Console]::Out.Write([Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes('" + str(profile / "api-keys.dpapi").replace("'", "''") + "'),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)))"
+                    library = json.loads(subprocess.run(["powershell.exe", "-NoProfile", "-Command", decode], capture_output=True, text=True, check=True).stdout)
+                    self.assertEqual(library["endpoint"], "https://api.xingchiapi.com/v1")
                 view = admin({"op": "state", "model": "gpt-6.1-sol"})
                 self.assertEqual(view["keys"], [])
                 self.assertIsNone(view["pool"]["primaryId"])

@@ -3,6 +3,7 @@ param(
     [switch]$ImportLegacyKey,
     [switch]$CheckUpdates,
     [switch]$SkipUpdate,
+    [switch]$RepairXingchiProvider,
     [string]$CompanyDataDirectory
 )
 
@@ -90,10 +91,10 @@ function Get-CompanyRunningMainProcess([string]$ProfilePath) {
     return $null
 }
 
-function Open-CompanyRunningApp([string]$ProfilePath, [bool]$ResetApiKey = $false, [bool]$CheckUpdates = $false, [bool]$ImportLegacyKey = $false) {
+function Open-CompanyRunningApp([string]$ProfilePath, [bool]$ResetApiKey = $false, [bool]$CheckUpdates = $false, [bool]$ImportLegacyKey = $false, [bool]$RepairXingchiProvider = $false) {
     # Ordinary launches should ask Electron's existing instance to show its window.
     # Credential changes and forced updates still require a closed company app.
-    if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates) { return $false }
+    if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates -or $RepairXingchiProvider) { return $false }
     $running = Get-CompanyRunningMainProcess $ProfilePath
     if ($null -eq $running) { return $false }
     Start-Process -FilePath $running.ExecutablePath -ArgumentList ('--user-data-dir="' + $ProfilePath + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName([string]$running.ExecutablePath)) | Out-Null
@@ -269,12 +270,12 @@ try {
     $runtime = Join-Path $bundle 'primary-runtime'
     $Host.UI.RawUI.WindowTitle = 'Start Cube-GPT'
 
-    if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates) -ImportLegacyKey ([bool]$ImportLegacyKey)) { exit 0 }
+    if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates) -ImportLegacyKey ([bool]$ImportLegacyKey) -RepairXingchiProvider ([bool]$RepairXingchiProvider)) { exit 0 }
 
     if ($ResetApiKey) { Write-Host 'Add or replace API keys from Cube-GPT: open the model menu and choose Manage API keys.' }
 
     # A reset or update must not race a running app that still holds the old key/runtime.
-    if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates) { Assert-CompanyClosed $app $electronProfile }
+    if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates -or $RepairXingchiProvider) { Assert-CompanyClosed $app $electronProfile }
     if (-not $SkipUpdate -and [IO.File]::Exists((Join-Path $bundle 'Company-Update.ps1'))) {
         $selected = $bundle
         try {
@@ -287,6 +288,7 @@ try {
             $launchArgs = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', (Join-Path $selected 'Start-Company.ps1'), '-SkipUpdate')
             if ($ResetApiKey) { $launchArgs += '-ResetApiKey' }
             if ($ImportLegacyKey) { $launchArgs += '-ImportLegacyKey' }
+            if ($RepairXingchiProvider) { $launchArgs += '-RepairXingchiProvider' }
             if ($CompanyDataDirectory) { $launchArgs += @('-CompanyDataDirectory', $companyData) }
             & powershell.exe @launchArgs
             exit $LASTEXITCODE
@@ -306,6 +308,16 @@ try {
     if (-not [IO.File]::Exists($config)) { Copy-Item -LiteralPath (Join-Path $bundle 'company-config.toml') -Destination $config }
     . (Join-Path $bundle 'Company-ProfileRepair.ps1')
     $validatorPython = Join-Path $runtime 'dependencies\python\python.exe'
+    $repairKnown116 = $false
+    if (-not $RepairXingchiProvider -and -not [IO.File]::Exists((Join-Path $companyData 'api-keys.dpapi'))) {
+        $previousProvider = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $validatorPython
+        try { $repairKnown116 = [bool]$previousProvider.Legacy116Provider }
+        finally { if ($previousProvider.SecureKey) { $previousProvider.SecureKey.Dispose() }; $previousProvider = $null }
+    }
+    if ($RepairXingchiProvider -or $repairKnown116) {
+        $providerRepair = Repair-CompanyXingchiProvider -CompanyDataDirectory $companyData -PythonPath $validatorPython
+        Write-Host 'The company profile now uses Xingchi. Use a Xingchi API key in Manage API keys. Keep using 1.1.7; the older 1.1.6 launcher can restore the incorrect OpenAI settings.'
+    }
     $migration = Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth
     if ($migration.Changed) { Write-Host 'Updated the Cube-GPT connection settings. Your previous configuration was saved encrypted for this Windows account.' }
     $providerInfo = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $validatorPython
@@ -336,6 +348,7 @@ try {
     $env:COMPANY_REAL_CODEX = Join-Path $bundle 'app\resources\codex.exe'
     $env:CODEX_CLI_PATH = Join-Path $bundle 'company-cli.exe'
     $env:COMPANY_COMPACTION_STATE_DIR = Join-Path $companyData 'Compaction'
+    $env:CUBE_GPT_COMPANY_DATA = $companyData
     $runtimeBins = @('dependencies\node\bin', 'dependencies\python', 'dependencies\python\Scripts', 'dependencies\native\git\cmd', 'dependencies\native\powershell', 'dependencies\native\poppler\Library\bin', 'dependencies\native\tectonic') | ForEach-Object { Join-Path $runtime $_ }
     $env:PATH = ($runtimeBins -join ';') + ';' + $env:PATH
     $appProcess = Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle -PassThru
@@ -346,5 +359,5 @@ try {
     exit 1
 } finally {
     $brokerSession = $null
-    foreach ($name in @('OPENAI_API_KEY','CUBE_GPT_BROKER_SESSION','CUBE_GPT_PROVIDER_ID')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+    foreach ($name in @('OPENAI_API_KEY','CUBE_GPT_BROKER_SESSION','CUBE_GPT_PROVIDER_ID','CUBE_GPT_COMPANY_DATA')) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
 }

@@ -56,6 +56,60 @@ try {
     Assert-Repair ($upgradedInfo.BaseUrl -ceq 'https://api.openai.com/v1') 'upgrade preserves existing nondefault provider endpoint'
     Assert-Repair ($upgradedText.Contains('model_catalog_url = "https://api.openai.com/v1/models"') -and $upgradedText.Contains('name = "Existing provider"')) 'upgrade preserves existing catalog and provider name'
 
+    # Recovery is explicitly requested; normal upgrades above preserve OpenAI.
+    # A 1.1.6 config-only edit is insufficient because its launcher helper
+    # rewrites Xingchi back to OpenAI. The repair is run from verified 1.1.7.
+    $companyRoot = Join-Path $testRoot 'company-116'
+    $companyConfig = Join-Path $companyRoot 'Home\.codex\config.toml'
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($companyConfig)) | Out-Null
+    $faulty116 = $template.Replace('api.xingchiapi.com','api.openai.com').Replace('name = "Xingchi"','name = "OpenAI"')
+    $faulty116 = [regex]::Replace($faulty116, '(?m)^supports_websockets = false\r?\n', '')
+    [IO.File]::WriteAllText($companyConfig,$faulty116,$utf8)
+    $known116 = Get-CompanyProfileProvider -ConfigPath $companyConfig -PythonPath $PythonPath
+    Assert-Repair $known116.Legacy116Provider 'exact released 1.1.6 provider default is recognized for automatic correction'
+    foreach ($custom116Text in @($faulty116.Replace('env_key = "OPENAI_API_KEY"','env_key = "MY_COMPANY_KEY"'), $faulty116.Replace('name = "OpenAI"','name = "Other provider"'), $faulty116.Replace('model = "gpt-6.1-sol"','model = "another-model"'), $faulty116.Replace('wire_api = "responses"',('wire_api = "responses"'+"`n"+'custom_field = "preserve"')))) {
+        $custom116Path = New-TestProfile ('not-116-'+[Guid]::NewGuid().ToString('N')) $custom116Text
+        $custom116Info = Get-CompanyProfileProvider -ConfigPath $custom116Path -PythonPath $PythonPath
+        Assert-Repair (-not $custom116Info.Legacy116Provider) 'custom authentication, name, model or provider fields do not match automatic correction'
+    }
+    $historyPath = Join-Path $companyRoot 'Home\.codex\fixture-history.jsonl'
+    [IO.File]::WriteAllText($historyPath,'synthetic history must stay byte-identical',$utf8)
+    $keyPath = Join-Path $companyRoot 'openai-api-key.dpapi'
+    [IO.File]::WriteAllBytes($keyPath,[byte[]](1,2,3,4))
+    $result = Repair-CompanyXingchiProvider -CompanyDataDirectory $companyRoot -PythonPath $PythonPath
+    $fixed116 = [IO.File]::ReadAllText($companyConfig)
+    Assert-Repair ($result.Changed -and $fixed116.Contains('base_url = "https://api.xingchiapi.com/v1"') -and $fixed116.Contains('model_catalog_url = "https://api.xingchiapi.com/v1/models"')) 'explicit 1.1.6 repair corrects both provider URLs'
+    Assert-Repair ($fixed116.Contains('name = "Xingchi"') -and $fixed116.Contains('model_provider = "OpenAI"')) 'repair corrects display name and preserves provider identifier'
+    Assert-Repair ($fixed116.Contains('sandbox_mode = "danger-full-access"') -and $fixed116.Contains('model = "gpt-6.1-sol"')) 'repair preserves model and full access'
+    Assert-Repair ([IO.File]::ReadAllText($historyPath) -ceq 'synthetic history must stay byte-identical' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($keyPath)) -ceq 'AQIDBA==') 'repair leaves history and encrypted legacy credential bytes untouched'
+    $restoredBytes = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($result.BackupPath),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try { Assert-Repair ([Text.Encoding]::UTF8.GetString($restoredBytes) -ceq $faulty116) 'explicit repair retains an exact CurrentUser DPAPI backup' }
+    finally { [Array]::Clear($restoredBytes,0,$restoredBytes.Length) }
+    $repeat = Repair-CompanyXingchiProvider -CompanyDataDirectory $companyRoot -PythonPath $PythonPath
+    Assert-Repair (-not $repeat.Changed -and [IO.File]::ReadAllText($companyConfig) -ceq $fixed116) 'repeated Xingchi repair is idempotent'
+    # A post-1.1.7 library has endpoint-bound credentials and remote objects.
+    [IO.File]::WriteAllText($companyConfig,$faulty116,$utf8)
+    $libraryPath = Join-Path $companyRoot 'api-keys.dpapi'
+    [IO.File]::WriteAllBytes($libraryPath,[byte[]](4,3,2,1))
+    $failed = $false
+    try { Repair-CompanyXingchiProvider -CompanyDataDirectory $companyRoot -PythonPath $PythonPath | Out-Null } catch { $failed = $true }
+    Assert-Repair ($failed -and [IO.File]::ReadAllText($companyConfig) -ceq $faulty116 -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($libraryPath)) -ceq 'BAMCAQ==') 'repair refuses to rebind an existing library and preserves all bytes'
+    [IO.File]::Delete($libraryPath)
+    $customCatalog = $faulty116.Replace('https://api.openai.com/v1/models','https://catalog.example/models')
+    [IO.File]::WriteAllText($companyConfig,$customCatalog,$utf8)
+    $custom116 = Get-CompanyProfileProvider -ConfigPath $companyConfig -PythonPath $PythonPath
+    Assert-Repair (-not $custom116.Legacy116Provider) 'custom catalog does not match automatic 1.1.6 correction'
+    $failed = $false
+    try { Repair-CompanyXingchiProvider -CompanyDataDirectory $companyRoot -PythonPath $PythonPath | Out-Null } catch { $failed = $true }
+    Assert-Repair ($failed -and [IO.File]::ReadAllText($companyConfig) -ceq $customCatalog) 'repair refuses a custom catalog instead of guessing'
+    $customEndpoint = $faulty116.Replace('https://api.openai.com/v1','https://other.example/v1')
+    [IO.File]::WriteAllText($companyConfig,$customEndpoint,$utf8)
+    $custom116 = Get-CompanyProfileProvider -ConfigPath $companyConfig -PythonPath $PythonPath
+    Assert-Repair (-not $custom116.Legacy116Provider) 'custom endpoint does not match automatic 1.1.6 correction'
+    $failed = $false
+    try { Repair-CompanyXingchiProvider -CompanyDataDirectory $companyRoot -PythonPath $PythonPath | Out-Null } catch { $failed = $true }
+    Assert-Repair ($failed -and [IO.File]::ReadAllText($companyConfig) -ceq $customEndpoint) 'repair refuses unrelated endpoints instead of redirecting credentials'
+
     $legacy = @'
 # preference and credential fixture; never a real provider credential
 model = "gpt-6.1-sol"

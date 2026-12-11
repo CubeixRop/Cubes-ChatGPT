@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$TargetDirectory, [switch]$VerifyOnly)
+param([string]$TargetDirectory, [switch]$VerifyOnly, [switch]$RepairXingchiProvider, [string]$CompanyDataDirectory)
 $ErrorActionPreference = 'Stop'
 # Desktop parents may pass PowerShell 7 module paths to Windows PowerShell.
 foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
@@ -193,7 +193,15 @@ try {
         if ($rollbackErrors) { throw ('Repair failed and rollback could not restore every file. Keep the backup beside the folder and use the full package. Original error: ' + $failure.Exception.Message) }
         throw $failure
     }
-    Write-Host 'Cube-GPT was repaired to 1.1.7. Run START-CHATGPT.cmd. A rollback backup was retained beside the folder.'
+    Write-Host 'Cube-GPT was repaired to 1.1.7. A rollback backup was retained beside the folder.'
+    if ($RepairXingchiProvider) {
+        # First replace the faulty 1.1.6 helper with the verified 1.1.7 files.
+        # Launching 1.1.6 after only editing config.toml would undo the correction.
+        $launchArgs = @('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $TargetDirectory 'Start-Company.ps1'),'-SkipUpdate','-RepairXingchiProvider')
+        if ($CompanyDataDirectory) { $launchArgs += @('-CompanyDataDirectory',$CompanyDataDirectory) }
+        & powershell.exe @launchArgs
+        if ($LASTEXITCODE -ne 0) { throw 'The application files are repaired to 1.1.7, but the Xingchi profile repair did not finish. Close Cube-GPT and retry Start-Company.ps1 -RepairXingchiProvider. No provider-bound API key library was moved or rebound.' }
+    } else { Write-Host 'Run START-CHATGPT.cmd.' }
 } catch {
     Write-Host ('Repair stopped: '+$_.Exception.Message) -ForegroundColor Red
     exit 1

@@ -29,7 +29,7 @@ namespace CubeGpt {
         try {
           try {held=mutex.WaitOne(0);} catch(AbandonedMutexException){held=true;}
           if(!held){MessageBox.Show("Cube-GPT is already preparing to open. Please use its existing launch window.","Cube-GPT");return 0;}
-          Application.Run(new LauncherForm(Array.IndexOf(args,"--settings")>=0)); return 0;
+          Application.Run(new LauncherForm(Array.IndexOf(args,"--settings")>=0,Array.IndexOf(args,"--repair-xingchi")>=0)); return 0;
         } catch(Exception){MessageBox.Show("Cube-GPT could not start. Please download a fresh copy from the company release page.","Cube-GPT",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
         finally {if(held)mutex.ReleaseMutex();}
       }
@@ -43,8 +43,10 @@ namespace CubeGpt {
     readonly string companyData=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ChatGPT-Company-Xingchi");
     readonly string appRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Cube-GPT");
     bool busy=false, allowClose=false, settingsMode;
-    public LauncherForm(bool accessSettings) {
+    readonly bool repairXingchi;
+    public LauncherForm(bool accessSettings,bool repairProvider=false) {
       settingsMode=accessSettings;
+      repairXingchi=repairProvider;
       Text="Cube-GPT"; ClientSize=new Size(580,330); FormBorderStyle=FormBorderStyle.FixedDialog;
       MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen; BackColor=Color.FromArgb(247,249,247);
       Font=new Font("Segoe UI",10); Icon=SystemIcons.Application;
@@ -78,7 +80,7 @@ namespace CubeGpt {
           string bundle=BundleStore.Ensure(source,appRoot,Report);
           CreateShortcut(installed);
           Report(100,"Starting the app and checking for signed updates…");
-          StartEngine(bundle,false);
+          StartEngine(bundle,false,repairXingchi);
         });
         allowClose=true;Close();
       } catch(Exception error) {
@@ -162,9 +164,9 @@ namespace CubeGpt {
       } catch { /* A company policy can disable desktop shortcuts; the EXE still opens. */ }
       finally{if(link!=null)Marshal.FinalReleaseComObject(link);if(shell!=null)Marshal.FinalReleaseComObject(shell);}
     }
-    void StartEngine(string bundle,bool importLegacyKey=false) {
+    void StartEngine(string bundle,bool importLegacyKey=false,bool repairProvider=false) {
       string powershell=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"WindowsPowerShell","v1.0","powershell.exe");
-      var psi=new ProcessStartInfo(powershell,"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""+Path.Combine(bundle,"Start-Company.ps1")+"\""+(importLegacyKey?" -ImportLegacyKey":""));
+      var psi=new ProcessStartInfo(powershell,"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File \""+Path.Combine(bundle,"Start-Company.ps1")+"\""+(importLegacyKey?" -ImportLegacyKey":"")+(repairProvider?" -RepairXingchiProvider":""));
       psi.WorkingDirectory=bundle;psi.UseShellExecute=false;psi.CreateNoWindow=true;psi.WindowStyle=ProcessWindowStyle.Hidden;psi.RedirectStandardOutput=true;psi.RedirectStandardError=true;psi.RedirectStandardInput=true;
       // Managed credentials are added from the in-app model menu. Never put an
       // API key in command arguments, logs, source, global environment or this EXE.
@@ -173,7 +175,7 @@ namespace CubeGpt {
         process.OutputDataReceived+=(s,e)=>{if(e.Data!=null){string t=e.Data;if(t.StartsWith("Preparing the bundled runtime"))Report(100,"Preparing your local runtime…");else if(t.StartsWith("Updated the Cube-GPT connection"))Report(100,"Updating local connection settings…");}};
         process.ErrorDataReceived+=(s,e)=>{};
         process.Start();process.StandardInput.Close();process.BeginOutputReadLine();process.BeginErrorReadLine();process.WaitForExit();
-        if(process.ExitCode!=0)throw new StartupException("Cube-GPT could not open. Check the connection and try again. Your chats have not been removed.");
+        if(process.ExitCode!=0)throw new StartupException(repairProvider?"The Xingchi repair could not finish. Close Cube-GPT completely and retry. Profiles with an existing OpenAI-bound API key library require a separate Xingchi company profile; their keys are not rebound. Your chats have not been removed.":"Cube-GPT could not open. Check the connection and try again. Your chats have not been removed.");
       }
     }
   }

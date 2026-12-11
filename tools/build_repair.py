@@ -38,6 +38,7 @@ def prepare(baseline, target, output):
     require(script.count("__PINNED_PUBLIC_KEY_XML__") == 1, "Repair key insertion point changed")
     (output / "Apply-CubeGPT-Repair.ps1").write_text(script.replace("__PINNED_PUBLIC_KEY_XML__", PUBLIC_KEY_XML), "utf-8-sig")
     (output / "APPLY-REPAIR.cmd").write_text('@echo off\r\npowershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Apply-CubeGPT-Repair.ps1"\r\npause\r\n', "ascii")
+    (output / "APPLY-XINGCHI-REPAIR.cmd").write_text('@echo off\r\npowershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Apply-CubeGPT-Repair.ps1" -RepairXingchiProvider\r\npause\r\n', "ascii")
     (output / "READ-ME-FIRST.txt").write_text(
         "CUBE-GPT 1.1.7 REPAIR\n\n"
         "Supported source: the unmodified extracted 1.1.6 full ZIP only.\n"
@@ -48,6 +49,11 @@ def prepare(baseline, target, output):
         "The installer verifies the repair signature, source version and files before applying changes.\n"
         "It verifies the completed installation and retains a rollback backup beside it.\n"
         "After repair, run START-CHATGPT.cmd in the application folder.\n"
+        "If 1.1.6 incorrectly changed your company provider to OpenAI, use APPLY-XINGCHI-REPAIR.cmd instead.\n"
+        "It first installs 1.1.7, then explicitly corrects the isolated company profile to Xingchi and starts it.\n"
+        "First launch also automatically corrects the exact released 1.1.6 company OpenAI default before key-library migration.\n"
+        "Use a Xingchi credential. Other configured providers, custom authentication and custom catalogs are preserved.\n"
+        "An existing 1.1.7 OpenAI-bound key library is not rebound; use a separate Xingchi company profile in that case.\n"
         "Chats and saved credentials are kept outside the application folder and are not included here.\n", "utf-8")
     payload = output / "repair-payload.json"
     payload.write_text(json.dumps(metadata, separators=(",", ":")), "utf-8")

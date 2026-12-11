@@ -128,11 +128,26 @@ def migrate(payload):
     broker_eligible = bool(parsed and parsed.scheme == 'https' and parsed.hostname and parsed.port in (None, 443)
                            and parsed.path.rstrip('/') == '/v1' and not parsed.username and not parsed.password
                            and not parsed.query and not parsed.fragment)
+    # Exact managed provider table shipped by the authenticated 1.1.6 release.
+    # The company administrator requested correction of this known bad default.
+    # Extra/custom provider fields, credentials, catalogs and models do not match.
+    legacy_116_fields = {
+        'name': 'OpenAI', 'base_url': 'https://api.openai.com/v1',
+        'model_catalog_url': 'https://api.openai.com/v1/models', 'wire_api': 'responses',
+        'requires_openai_auth': False, 'env_key': 'OPENAI_API_KEY',
+        'request_max_retries': 4, 'stream_max_retries': 8, 'stream_idle_timeout_ms': 600000,
+        'http_headers': {'x-openai-actor-authorization': 'local-image-extension'},
+    }
+    legacy_116 = (provider_id == 'OpenAI' and data.get('model') == 'gpt-6.1-sol'
+                  and data.get('review_model') == 'gpt-6.1-sol' and provider == legacy_116_fields
+                  and all(type(provider[k]) is type(v) for k, v in legacy_116_fields.items()))
     metadata = {'base_url': base if broker_eligible else '', 'default_model': data.get('model', ''),
-                'broker_eligible': broker_eligible}
+                'broker_eligible': broker_eligible, 'legacy_116_provider': legacy_116}
     applies = bool(parsed and parsed.scheme == 'https' and parsed.hostname in ('api.openai.com', 'api.xingchiapi.com')
                    and parsed.port in (None, 443) and parsed.path.rstrip('/') == '/v1'
                    and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment)
+    if payload.get('repair_xingchi') and not applies:
+        raise ValueError('Xingchi repair is limited to the company endpoints')
     if not applies:
         access_status = ''
         if access_mode:
@@ -145,6 +160,19 @@ def migrate(payload):
     if payload.get('migrate') and data.get('model_reasoning_effort') == 'ultra':
         text = rewrite_top_level(text, {'model_reasoning_effort': '"max"'})
     desired = {}
+    if payload.get('repair_xingchi'):
+        # Explicit recovery for the released 1.1.6 company-provider bug. That
+        # launcher rewrote Xingchi to OpenAI on each launch. Ordinary migration
+        # must still preserve the configured provider, including real OpenAI use.
+        if parsed.hostname == 'api.openai.com':
+            desired['base_url'] = '"https://api.xingchiapi.com/v1"'
+        catalog = provider.get('model_catalog_url')
+        if catalog in (None, '', 'https://api.openai.com/v1/models', 'https://api.openai.com/v1/models/'):
+            desired['model_catalog_url'] = '"https://api.xingchiapi.com/v1/models"'
+        elif catalog not in ('https://api.xingchiapi.com/v1/models', 'https://api.xingchiapi.com/v1/models/'):
+            raise ValueError('custom model catalogs require manual configuration')
+        if provider.get('name') == 'OpenAI':
+            desired['name'] = '"Xingchi"'
     if payload.get('migrate'):
         # Preserve the explicitly configured upstream. Broker routing is a
         # process-only override and must never silently switch providers.
@@ -283,7 +311,7 @@ except Exception:
     sys.exit(2)
 '@
 
-function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [bool]$Migrate, [bool]$ManagedAuth, [string]$AccessMode) {
+function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [bool]$Migrate, [bool]$ManagedAuth, [string]$AccessMode, [bool]$RepairXingchi = $false) {
     if (-not [IO.File]::Exists($ConfigPath)) { throw 'The profile configuration file is missing.' }
     if (-not [IO.File]::Exists($PythonPath)) { throw 'The bundled configuration validator is missing. Extract the entire ZIP again.' }
     $inputBytes = [IO.File]::ReadAllBytes($ConfigPath)
@@ -307,7 +335,7 @@ function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [
     $process = New-Object Diagnostics.Process
     $process.StartInfo = $start
     try {
-        $payload = @{ text = $text; migrate = $Migrate; managed_auth = $ManagedAuth; access_mode = $AccessMode } | ConvertTo-Json -Compress
+        $payload = @{ text = $text; migrate = $Migrate; managed_auth = $ManagedAuth; access_mode = $AccessMode; repair_xingchi = $RepairXingchi } | ConvertTo-Json -Compress
         [void]$process.Start()
         $payloadBytes = [Text.Encoding]::UTF8.GetBytes($payload)
         $process.StandardInput.BaseStream.Write($payloadBytes, 0, $payloadBytes.Length)
@@ -337,8 +365,8 @@ function Invoke-CompanyProfileParser([string]$ConfigPath, [string]$PythonPath, [
 }
 
 function Update-CompanyProfileConfig {
-    param([Parameter(Mandatory=$true)][string]$ConfigPath, [Parameter(Mandatory=$true)][string]$PythonPath, [switch]$ManagedAuth, [ValidateSet('full','standard')][string]$AccessMode)
-    $result = Invoke-CompanyProfileParser $ConfigPath $PythonPath $true ([bool]$ManagedAuth) $AccessMode
+    param([Parameter(Mandatory=$true)][string]$ConfigPath, [Parameter(Mandatory=$true)][string]$PythonPath, [switch]$ManagedAuth, [ValidateSet('full','standard')][string]$AccessMode, [switch]$RepairXingchiProvider)
+    $result = Invoke-CompanyProfileParser $ConfigPath $PythonPath $true ([bool]$ManagedAuth) $AccessMode ([bool]$RepairXingchiProvider)
     $backup = $null
     $temporary = $null
     if ($result.changed) {
@@ -380,8 +408,30 @@ function Get-CompanyProfileProvider {
     $secureKey = $null
     try {
         if ($result.inline_key) { $secureKey = ConvertTo-SecureString -String ([string]$result.inline_key) -AsPlainText -Force }
-        return [PSCustomObject]@{ Applies = [bool]$result.applies; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; SecureKey = $secureKey; BaseUrl = [string]$result.base_url; DefaultModel = [string]$result.default_model; BrokerEligible = [bool]$result.broker_eligible }
+        return [PSCustomObject]@{ Applies = [bool]$result.applies; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; SecureKey = $secureKey; BaseUrl = [string]$result.base_url; DefaultModel = [string]$result.default_model; BrokerEligible = [bool]$result.broker_eligible; Legacy116Provider = [bool]$result.legacy_116_provider }
     } finally { $result.text = $null; $result.inline_key = $null }
+}
+
+function Repair-CompanyXingchiProvider {
+    param([Parameter(Mandatory=$true)][string]$CompanyDataDirectory, [Parameter(Mandatory=$true)][string]$PythonPath)
+    # Only the isolated Cube-GPT profile is eligible. Never inspect or change
+    # the installed/personal app profile. The caller must first close Cube-GPT.
+    if (-not [IO.Path]::IsPathRooted($CompanyDataDirectory)) { throw 'The company data directory must be absolute.' }
+    $root = [IO.Path]::GetFullPath($CompanyDataDirectory).TrimEnd('\')
+    if ($root -ieq [IO.Path]::GetPathRoot($root).TrimEnd('\')) { throw 'The company data directory cannot be a drive root.' }
+    $config = Join-Path $root 'Home\.codex\config.toml'
+    for ($path = $config; $path; $path = [IO.Path]::GetDirectoryName($path)) {
+        if (([IO.File]::Exists($path) -or [IO.Directory]::Exists($path)) -and (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'The company provider repair cannot follow links.' }
+    }
+    $info = Get-CompanyProfileProvider -ConfigPath $config -PythonPath $PythonPath
+    try {
+        if ($info.BaseUrl -and ([uri]$info.BaseUrl).Host -ieq 'api.openai.com' -and [IO.File]::Exists((Join-Path $root 'api-keys.dpapi'))) {
+            # An existing 1.1.7 library is bound to its endpoint and remote-state
+            # ownership. Never reinterpret those keys as another provider's keys.
+            throw 'This profile already has an OpenAI-bound API key library. Its provider and keys were not changed. Use a separate Xingchi company profile and add Xingchi credentials from Manage API keys.'
+        }
+    } finally { if ($info.SecureKey) { $info.SecureKey.Dispose() } }
+    return Update-CompanyProfileConfig -ConfigPath $config -PythonPath $PythonPath -ManagedAuth -RepairXingchiProvider
 }
 
 function Get-CompanyPreflightKey {
