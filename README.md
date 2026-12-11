@@ -31,7 +31,7 @@ The panel title is **API keys for [model]**. Its columns are **Name**, **Masked 
 | Remove from this model | Remove only this assignment; keep the credential and other assignments. |
 | Delete saved key | Remove the local saved credential and all assignments after showing affected models. This does not revoke it at the provider. |
 
-Disabling, removing, or deleting the Primary does not promote a Fallback. A model may have no Primary during configuration. Changes affect future allocations without interrupting accepted work. Saved credentials are shown as masked suffixes; the list never returns their stored plaintext values.
+Disabling, removing, or deleting the Primary does not promote a Fallback. A model may have no Primary during configuration. Changes affect future allocations without interrupting accepted work. Saved credentials are shown as masked suffixes; the list never returns their stored plaintext values. In Add API key and Replace key, use the eye button marked Show or Hide to control visibility while typing. Each new entry starts hidden; closing it clears the entered value.
 
 **Check models** tests model-list access for a saved credential. Listing models establishes neither permission to run every model nor permission to generate images or use every tool. Status labels include **Ready**, **In use**, **Cooling down**, **Off**, **Needs attention**, and **Unavailable for this model**.
 

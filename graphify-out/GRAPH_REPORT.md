@@ -1,7 +1,7 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-11)
 
 ## Corpus Check
-- 69 files · ~81,243 words
+- 69 files · ~81,591 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: .cmd 4, (none) 3, .toml 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `292f2d6b`
+- Built from commit: `7255c60e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -222,6 +222,6 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `json` be split into smaller, more focused modules?**
   _Cohesion score 0.08686868686868687 - nodes in this community are weakly interconnected._
 - **Why does `WorkflowTests` connect `WorkflowTests` to `json`?**
-  _High betweenness centrality (0.018) - this node is a cross-community bridge._
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
 - **Should `Test-CompanyUpdater.ps1` be split into smaller, more focused modules?**
   _Cohesion score 0.08883693746347165 - nodes in this community are weakly interconnected._

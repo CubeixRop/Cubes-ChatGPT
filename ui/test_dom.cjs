@@ -98,6 +98,14 @@ function broker(_channel, body) {
     assert.match(await editor.innerText(), /Use an API key issued for this endpoint/);
     await editor.getByLabel('Name', { exact: true }).fill('<img src=x onerror=alert(1)>');
     await editor.getByLabel('API key', { exact: true }).fill('fake-new-key');
+    const newCredential = editor.getByLabel('API key', { exact: true });
+    assert.equal(await newCredential.getAttribute('type'), 'password');
+    await editor.getByRole('button', { name: 'Show API key', exact: true }).click();
+    assert.equal(await newCredential.getAttribute('type'), 'text');
+    assert.equal(await newCredential.inputValue(), 'fake-new-key');
+    assert.equal(await editor.getByRole('button', { name: 'Hide API key', exact: true }).getAttribute('aria-pressed'), 'true');
+    await editor.getByRole('button', { name: 'Hide API key', exact: true }).click();
+    assert.equal(await newCredential.getAttribute('type'), 'password');
     await editor.getByRole('button', { name: 'Add key', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('#cube-gpt-keys tbody tr').length === 3);
     assert.equal(await panel.locator('img').count(), 0, 'Names use textContent, not HTML');
@@ -115,6 +123,9 @@ function broker(_channel, body) {
     editor = page.locator('.cube-keys-editor');
     assert.match(await editor.innerText(), /every model/);
     await editor.getByLabel('API key', { exact: true }).fill('fake-replacement');
+    assert.equal(await editor.getByLabel('API key', { exact: true }).getAttribute('type'), 'password', 'A new replacement editor starts masked');
+    await editor.getByRole('button', { name: 'Show API key', exact: true }).click();
+    assert.equal(await editor.getByLabel('API key', { exact: true }).getAttribute('type'), 'text');
     await editor.getByRole('button', { name: 'Save changes' }).click();
     await page.waitForFunction(() => document.querySelector('#cube-gpt-keys')?.textContent.includes('••••ment'));
     await renamed.getByRole('button', { name: 'Delete saved key', exact: true }).click();
@@ -125,6 +136,11 @@ function broker(_channel, body) {
     await page.locator('.cube-keys-editor').getByRole('button', { name: 'Delete saved key', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('#cube-gpt-keys tbody tr').length === 2);
     assert.equal(state.keys.length, 2);
+    await panel.getByRole('button', { name: 'Add API key', exact: true }).click();
+    editor = page.locator('.cube-keys-editor');
+    assert.equal(await editor.getByLabel('API key', { exact: true }).inputValue(), '', 'Saved plaintext never repopulates a new editor');
+    assert.equal(await editor.getByLabel('API key', { exact: true }).getAttribute('type'), 'password');
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
     state.requests = [{ requestId: 'deadline-request', model: 'test-model', canRetry: true, canCancel: true, status: 'Capacity recovery timed out', message: 'Recovery ended. Message and attachments retained.' }];
     const retryRequest = panel.locator('.cube-key-request');
     await retryRequest.getByRole('button', { name: 'Retry', exact: true }).waitFor();

@@ -5,7 +5,7 @@
   const { ipcRenderer } = require('electron');
   let activeModel = null, trigger = null, dialog = null, tableHost = null, state = null;
   let modelLabel = null, statusLine = null, panelError = null, pollTimer = null, refreshBusy = false, mutationBusy = false;
-  let menuHost = null, renderQueued = false, menuFingerprint = '', lastNotice = '';
+  let menuHost = null, renderQueued = false, menuFingerprint = '', lastNotice = '', editorSequence = 0;
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -179,7 +179,27 @@
     credential.type = 'password'; credential.autocomplete = 'new-password'; credential.spellcheck = false;
     credential.maxLength = 8192; credential.required = true;
     if (!key || replacing) {
-      const label = node('label', 'API key'); label.append(credential); form.append(label);
+      credential.id = `cube-gpt-credential-${++editorSequence}`;
+      const label = node('label', 'API key'); label.htmlFor = credential.id;
+      const entry = node('div', undefined, 'cube-key-credential-entry');
+      const visibility = button('', () => {
+        const showing = credential.type === 'password';
+        credential.type = showing ? 'text' : 'password';
+        visibility.setAttribute('aria-label', showing ? 'Hide API key' : 'Show API key');
+        visibility.setAttribute('aria-pressed', String(showing));
+        visibility.title = showing ? 'Hide API key' : 'Show API key';
+        visibilityText.textContent = showing ? 'Hide' : 'Show';
+        slash.style.display = showing ? 'none' : '';
+      }, 'cube-key-visibility');
+      visibility.setAttribute('aria-label', 'Show API key'); visibility.setAttribute('aria-pressed', 'false'); visibility.title = 'Show API key';
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+      const eye = document.createElementNS(svg.namespaceURI, 'path'); eye.setAttribute('d', 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z');
+      const pupil = document.createElementNS(svg.namespaceURI, 'circle'); pupil.setAttribute('cx', '12'); pupil.setAttribute('cy', '12'); pupil.setAttribute('r', '3');
+      const slash = document.createElementNS(svg.namespaceURI, 'path'); slash.setAttribute('d', 'M3 3 21 21');
+      svg.append(eye, pupil, slash);
+      const visibilityText = node('span', 'Show'); visibility.append(svg, visibilityText);
+      entry.append(credential, visibility); form.append(label, entry);
       form.append(node('p', 'Stored for this Windows user. Only a masked suffix is shown after saving.', 'cube-key-muted'));
     }
     if (replacing) {
@@ -201,7 +221,7 @@
       finally { save.disabled = false; }
     });
     formDialog.append(form); document.body.append(formDialog);
-    formDialog.addEventListener('close', () => { credential.value = ''; formDialog.remove(); }, { once: true });
+    formDialog.addEventListener('close', () => { credential.type = 'password'; credential.value = ''; formDialog.remove(); }, { once: true });
     formDialog.showModal(); (replacing ? credential : name).focus();
   }
   function confirmDelete(key) {
