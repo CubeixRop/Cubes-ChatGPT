@@ -7,13 +7,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const source = fs.readFileSync(path.join(__dirname, 'update-main.js'), 'utf8');
-function setup(overrides = {}) {
+const NONCE = 'a'.repeat(32);
+function setup(overrides = {}, quitRefused = false) {
   const app = new EventEmitter(); let quitCount = 0, handler;
-  app.whenReady = () => Promise.resolve(); app.quit = () => { quitCount++; app.emit('before-quit'); };
+  app.whenReady = () => Promise.resolve(); app.quit = () => { quitCount++; app.emit('before-quit'); if (!quitRefused) app.emit('quit'); };
   const sent = [], calls = [], timers = [];
   const env = { SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Local', CUBE_GPT_COMPANY_DATA: 'C:\\Company Data',
     OPENAI_API_KEY: 'fixture-secret-never-forward', CUBE_GPT_BROKER_SESSION: 'fixture-capability-file', GH_TOKEN: 'fixture-publisher-never-forward', PATH: 'C:\\Windows', ...overrides };
-  const child = () => { const value = new EventEmitter(); value.stdout = new EventEmitter(); value.kills = 0; value.kill = () => value.kills++; return value; };
+  const child = () => { const value = new EventEmitter(); value.stdout = new EventEmitter(); value.kills = 0; value.kill = () => value.kills++; value.controls = []; value.stdin = new EventEmitter(); value.stdin.write = data => value.controls.push(data); value.stdin.end = data => { if (data) value.controls.push(data); }; return value; };
   const context = {
     URL, Set, JSON, String, Error, process: { execPath: 'C:\\Cube\\app\\ChatGPT.exe', env, pid: 4321 },
     setTimeout(fn, ms) { const timer = { fn, ms, cancelled: false }; timers.push(timer); return timer; },
@@ -47,14 +48,16 @@ function setup(overrides = {}) {
   assert.equal(test.read({ senderFrame: {}, sender: { mainFrame: {} } }).state, 'unavailable');
   assert.equal(test.calls.length, 1, 'Read-only IPC cannot spawn work or pass commands'); tested++;
   for (const state of ['checking', 'downloading', 'verifying']) {
-    test.emit({ state, version: '1.2.0' }); assert.equal(test.read(test.event).state, state); assert.equal(test.quitCount(), 0);
+    test.emit({ state, version: '1.2.0', nonce: NONCE }); assert.equal(test.read(test.event).state, state); assert.equal(test.quitCount(), 0);
   }
-  test.emit({ state: 'ready', version: '1.2.0' });
+  test.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
   assert.equal(test.quitCount(), 0); assert.equal(test.read(test.event).state, 'ready');
-  test.emit({ state: 'ready', version: '1.2.0' });
+  test.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
   assert.equal(test.timers.filter(t => t.ms === 1500).length, 1, 'One completion beat and one automatic restart');
-  test.timers.find(t => t.ms === 1500).fn(); assert.equal(test.quitCount(), 1); tested++;
-  const fail = setup(); await Promise.resolve(); fail.emit({ state: 'verifying', version: '1.2.0' });
+  test.timers.find(t => t.ms === 1500).fn(); assert.equal(test.quitCount(), 1);
+  assert.deepEqual(test.calls[0].process.controls, [`restart:${NONCE}\n`], 'Only final quit emits a private restart acknowledgement');
+  assert.equal(JSON.stringify(test.read(test.event)).includes(NONCE), false, 'Ready nonce never reaches renderer state'); tested++;
+  const fail = setup(); await Promise.resolve(); fail.emit({ state: 'verifying', version: '1.2.0', nonce: NONCE });
   fail.emit({ state: 'unavailable', version: null }); fail.calls[0].process.emit('close', 1);
   assert.equal(fail.quitCount(), 0); assert.equal(fail.timers.at(-1).ms, 60000);
   fail.timers.at(-1).fn(); assert.equal(fail.calls.length, 2);
@@ -62,11 +65,27 @@ function setup(overrides = {}) {
   const offline = setup(); await Promise.resolve(); offline.calls[0].process.emit('error', Error('offline')); offline.calls[0].process.emit('close', 1);
   assert.equal(offline.quitCount(), 0); assert.equal(offline.read(offline.event).state, 'unavailable'); tested++;
   const invalid = setup(); await Promise.resolve(); invalid.emit({ state: 'ready', version: 'https://evil.invalid' });
-  assert.equal(invalid.calls[0].process.kills, 1); assert.equal(invalid.quitCount(), 0); tested++;
-  const died = setup(); await Promise.resolve(); died.emit({ state: 'ready', version: '1.2.0' }); died.calls[0].process.emit('close', 1);
+  assert.deepEqual(invalid.calls[0].process.controls, ['cancel\n']); assert.equal(invalid.calls[0].process.kills, 0); assert.equal(invalid.quitCount(), 0); tested++;
+  const died = setup(); await Promise.resolve(); died.emit({ state: 'ready', version: '1.2.0', nonce: NONCE }); died.calls[0].process.emit('close', 1);
   assert.equal(died.timers.find(t => t.ms === 1500).cancelled, true, 'A dead restart helper cannot strand the app by quitting it');
   assert.equal(died.quitCount(), 0); tested++;
   const closing = setup(); await Promise.resolve(); closing.app.emit('before-quit');
-  assert.equal(closing.calls[0].process.kills, 1, 'Normal user quit stops an incomplete background check'); tested++;
+  assert.deepEqual(closing.calls[0].process.controls, ['cancel\n']); assert.equal(closing.calls[0].process.kills, 0, 'Normal user quit requests cleanup without killing its worker'); tested++;
+  const refused = setup({}, true); await Promise.resolve(); refused.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
+  refused.timers.find(t => t.ms === 1500).fn();
+  assert.equal(refused.quitCount(), 1); assert.deepEqual(refused.calls[0].process.controls, [], 'Canceled quit never acknowledges restart');
+  refused.timers.filter(t => t.ms === 15000 && !t.cancelled).at(-1).fn();
+  assert.equal(refused.read(refused.event).state, 'unavailable');
+  assert.deepEqual(refused.calls[0].process.controls, ['cancel\n']);
+  refused.calls[0].process.emit('close', 0);
+  const resumedPoll = refused.timers.filter(t => t.ms === 60000 && !t.cancelled).at(-1);
+  assert.ok(resumedPoll, 'Canceled normal quit resets lifecycle and resumes checks after cleanup');
+  resumedPoll.fn(); assert.equal(refused.calls.length, 2);
+  refused.app.emit('quit');
+  assert.equal(refused.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'Later user exit cannot reuse the old ready acknowledgement'); tested++;
+  const manual = setup(); await Promise.resolve(); manual.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
+  manual.app.emit('before-quit'); manual.app.emit('quit');
+  assert.equal(manual.timers.find(t => t.ms === 1500).cancelled, true);
+  assert.equal(manual.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'User close during the completion beat does not reopen app'); tested++;
   console.log(`${tested} native update-controller scenarios passed (simulated Electron/OS plumbing).`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

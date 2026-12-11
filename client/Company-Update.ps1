@@ -10,6 +10,43 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Collections.Generic;
 namespace CompanyUpdater {
+ // Private worker control pipe. Launch-time updates do not start this reader.
+ public static class Control {
+  static volatile bool cancelled, acknowledged;
+  static string nonce;
+  static System.Net.HttpWebRequest activeRequest;
+  static readonly object gate = new object();
+  public static bool Cancelled { get { return cancelled; } }
+  public static bool Acknowledged { get { return acknowledged; } }
+  public static void ThrowIfCancelled() { if(cancelled) throw new OperationCanceledException("Update cancelled"); }
+  public static void SetRequest(System.Net.HttpWebRequest request) {
+   lock(gate) { ThrowIfCancelled(); activeRequest=request; }
+  }
+  public static void ClearRequest() { lock(gate) { activeRequest=null; } }
+  public static void Cancel() {
+   lock(gate) { cancelled=true; acknowledged=false; if(activeRequest!=null) try { activeRequest.Abort(); } catch { } }
+  }
+  public static void Arm(string value) { lock(gate) { ThrowIfCancelled(); nonce=value; } }
+  public static void Start() {
+   new System.Threading.Thread(() => {
+    try {
+     var line=new System.Text.StringBuilder(); int value;
+     while((value=Console.In.Read())!=-1) {
+      if(value==10) {
+       string command=line.ToString().TrimEnd('\r'); line.Length=0;
+       lock(gate) {
+        if(command=="cancel") { Cancel(); return; }
+        if(!cancelled && nonce!=null && command=="restart:"+nonce) { acknowledged=true; }
+        else { Cancel(); return; }
+       }
+      } else { if(line.Length>=128) { Cancel(); return; } line.Append((char)value); }
+     }
+     // Parent disappearance is never permission to reopen an app it closed.
+     if(!acknowledged || line.Length!=0) Cancel();
+    } catch { Cancel(); }
+   }) { IsBackground=true }.Start();
+  }
+ }
  public static class IO {
   public static string Long(string path) {
    if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) return path;
@@ -22,9 +59,16 @@ namespace CompanyUpdater {
   public static byte[] Read(string p) { return File.ReadAllBytes(Long(p)); }
   public static void Write(string p, byte[] b) { File.WriteAllBytes(Long(p), b); }
   public static long Size(string p) { using(var f = File.OpenRead(Long(p))) return f.Length; }
-  public static string Hash(string p) { using(var s = SHA256.Create()) using(var f = File.OpenRead(Long(p))) return BitConverter.ToString(s.ComputeHash(f)).Replace("-", "").ToLowerInvariant(); }
+  public static string Hash(string p) { using(var f = File.OpenRead(Long(p))) return HashStream(f); }
   public static string HashBytes(byte[] b) { using(var s = SHA256.Create()) return BitConverter.ToString(s.ComputeHash(b)).Replace("-", "").ToLowerInvariant(); }
-  public static string HashStream(Stream stream) { using(var s = SHA256.Create()) return BitConverter.ToString(s.ComputeHash(stream)).Replace("-", "").ToLowerInvariant(); }
+  public static string HashStream(Stream stream) {
+   using(var s=SHA256.Create()) {
+    var buffer=new byte[262144]; int count;
+    while((count=stream.Read(buffer,0,buffer.Length))!=0) { Control.ThrowIfCancelled(); s.TransformBlock(buffer,0,count,null,0); }
+    Control.ThrowIfCancelled(); s.TransformFinalBlock(new byte[0],0,0);
+    return BitConverter.ToString(s.Hash).Replace("-", "").ToLowerInvariant();
+   }
+  }
   public static void MoveDirectory(string a,string b) { Directory.Move(Long(a),Long(b)); }
   public static void MoveFile(string a,string b) { File.Move(Long(a),Long(b)); }
   public static void DeleteFile(string p) { if(FileExists(p)) File.Delete(Long(p)); }
@@ -40,6 +84,7 @@ namespace CompanyUpdater {
   public static string[] Files(string p) {
    var files=new List<string>(); var pending=new Stack<string>(); pending.Push(Long(p));
    while(pending.Count>0) {
+    Control.ThrowIfCancelled();
     string d=pending.Pop();
     if((File.GetAttributes(d)&FileAttributes.ReparsePoint)!=0) throw new InvalidDataException("Reparse directory");
     foreach(string f in Directory.GetFiles(d)) {
@@ -174,6 +219,7 @@ function Open-CompanyWebResponse([string]$Url, [int]$TimeoutMilliseconds, [strin
         $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
         if ($remaining -le 0) { throw 'HTTP timeout' }
         if ($uri.Scheme -cne 'https' -or $uri.Port -ne 443 -or $uri.UserInfo -ne '' -or $AllowedHosts -cnotcontains $uri.DnsSafeHost) { throw 'Unsafe download URL' }
+        [CompanyUpdater.Control]::ThrowIfCancelled()
         $request = [Net.HttpWebRequest]::Create($uri)
         $request.Method = 'GET'
         $request.UserAgent = 'ChatGPT-Company-Updater/1'
@@ -184,6 +230,7 @@ function Open-CompanyWebResponse([string]$Url, [int]$TimeoutMilliseconds, [strin
         $request.Timeout = $remaining
         $request.ReadWriteTimeout = $remaining
         $request.AutomaticDecompression = [Net.DecompressionMethods]::None
+        [CompanyUpdater.Control]::SetRequest($request)
         $response = $request.GetResponse()
         $status = [int]$response.StatusCode
         if ($status -in @(301,302,303,307,308)) {
@@ -207,6 +254,7 @@ function Get-CompanyWebJson([string]$Url) {
         try {
             $buffer = New-Object byte[] 16384
             while ($true) {
+                [CompanyUpdater.Control]::ThrowIfCancelled()
                 $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
                 if ($remaining -le 0) { throw 'Metadata timeout' }
                 if ($stream.CanTimeout) { $stream.ReadTimeout = $remaining }
@@ -218,7 +266,7 @@ function Get-CompanyWebJson([string]$Url) {
         } finally { $stream.Dispose() }
         $utf8 = New-Object System.Text.UTF8Encoding($false,$true)
         return (ConvertFrom-Json -InputObject $utf8.GetString($memory.ToArray()) -ErrorAction Stop)
-    } finally { $memory.Dispose(); $response.Dispose() }
+    } finally { $memory.Dispose(); $response.Dispose(); [CompanyUpdater.Control]::ClearRequest() }
 }
 
 function Save-CompanyDownload([string]$Url, [string]$Destination, [long]$ExpectedBytes) {
@@ -234,6 +282,7 @@ function Save-CompanyDownload([string]$Url, [string]$Destination, [long]$Expecte
                 $buffer = New-Object byte[] 262144
                 $total = [long]0
                 while ($true) {
+                    [CompanyUpdater.Control]::ThrowIfCancelled()
                     $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
                     if ($remaining -le 0) { throw 'Download timeout' }
                     if ($stream.CanTimeout) { $stream.ReadTimeout = $remaining }
@@ -247,7 +296,7 @@ function Save-CompanyDownload([string]$Url, [string]$Destination, [long]$Expecte
                 if ($total -ne $ExpectedBytes) { throw 'Incomplete download' }
             } finally { $file.Dispose() }
         } finally { $stream.Dispose() }
-    } finally { $response.Dispose() }
+    } finally { $response.Dispose(); [CompanyUpdater.Control]::ClearRequest() }
 }
 
 function Assert-CompanyRelativePath([string]$Path) {
@@ -268,6 +317,7 @@ function Expand-CompanyArchive([string]$ZipPath, [string]$StageRoot, [string]$Ro
             $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
             $total = [long]0
             foreach ($entry in $zip.Entries) {
+                [CompanyUpdater.Control]::ThrowIfCancelled()
                 $name = $entry.FullName
                 $directory = $name.EndsWith('/')
                 if ($name.EndsWith('//')) { throw 'Invalid directory entry' }
@@ -300,6 +350,7 @@ function Expand-CompanyArchive([string]$ZipPath, [string]$StageRoot, [string]$Ro
                         $buffer = New-Object byte[] 262144
                         $written = [long]0
                         while (($count = $inputStream.Read($buffer,0,$buffer.Length)) -gt 0) {
+                            [CompanyUpdater.Control]::ThrowIfCancelled()
                             $written += $count
                             if ($written -gt $entry.Length) { throw 'Expanded entry size mismatch' }
                             $outputStream.Write($buffer,0,$count)
@@ -504,6 +555,7 @@ function Get-CompanyLaunchBundle {
         $keyXml = [Text.Encoding]::UTF8.GetString($keyBytes).TrimStart([char]0xFEFF)
         $key = New-CompanyPublicKey $keyXml
         $key.Dispose()
+        [CompanyUpdater.Control]::ThrowIfCancelled()
         if ($Progress) { & $Progress 'checking' $null | Out-Null }
         # The live app stages an immutable replacement. It never changes files
         # belonging to the running version, and checks discovery before doing a
@@ -554,6 +606,7 @@ function Get-CompanyLaunchBundle {
         if ([CompanyUpdater.IO]::DirectoryExists($target) -or [CompanyUpdater.IO]::FileExists($target) -or [CompanyUpdater.IO]::FileExists($target + '.release.json') -or [CompanyUpdater.IO]::FileExists($target + '.zip')) { throw 'Version already exists' }
         $download = Join-CompanyPath $cacheRoot ('.download-' + [guid]::NewGuid().ToString('N') + '.zip')
         if ($Progress) { & $Progress 'downloading' $release.Payload.version | Out-Null }
+        [CompanyUpdater.Control]::ThrowIfCancelled()
         Save-CompanyDownload $release.Url $download $release.Payload.bytes
         if ($Progress) { & $Progress 'verifying' $release.Payload.version | Out-Null }
         if ([CompanyUpdater.IO]::Size($download) -ne $release.Payload.bytes -or [CompanyUpdater.IO]::Hash($download) -ine $release.Payload.sha256) { throw 'Downloaded asset integrity failure' }
@@ -562,12 +615,14 @@ function Get-CompanyLaunchBundle {
         $stage = Join-CompanyPath $versions ('.stage-' + [guid]::NewGuid().ToString('N'))
         Expand-CompanyArchive $download $stage $release.Payload.rootFolder
         Assert-CompanyBundle $stage $release.Payload $keyXml
+        [CompanyUpdater.Control]::ThrowIfCancelled()
         $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         $proofTarget = $target
         Write-CompanyJson ($target + '.release.json') $release.Envelope
         [CompanyUpdater.IO]::MoveFile($download, $target + '.zip')
         $download = $null
+        [CompanyUpdater.Control]::ThrowIfCancelled()
         # A complete verified tree becomes visible in one rename; versions are immutable.
         [CompanyUpdater.IO]::MoveDirectory($stage,$target)
         $stage = $null
@@ -589,6 +644,7 @@ function Get-CompanyLaunchBundle {
         } catch { }
         return [string]$fallback
     } finally {
+        [CompanyUpdater.Control]::ClearRequest()
         if ($stage) { try { [CompanyUpdater.IO]::DeleteStage($stage) } catch { } }
         if ($download) { try { [CompanyUpdater.IO]::DeleteFile($download) } catch { } }
         if ($proofTarget -and -not $installed) {

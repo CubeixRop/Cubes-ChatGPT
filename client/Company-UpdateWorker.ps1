@@ -8,8 +8,10 @@ $ErrorActionPreference = 'Stop'
 foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security','CimCmdlets')) {
     Import-Module -Name ([IO.Path]::Combine($PSHOME, ('Modules\' + $moduleName + '\' + $moduleName + '.psd1'))) -ErrorAction Stop
 }
-function Publish-State([string]$State, [string]$Version) {
-    [Console]::Out.WriteLine((ConvertTo-Json @{state=$State;version=$Version} -Compress))
+function Publish-State([string]$State, [string]$Version, [string]$Nonce) {
+    $value = @{state=$State;version=$Version}
+    if ($Nonce) { $value.nonce=$Nonce }
+    [Console]::Out.WriteLine((ConvertTo-Json $value -Compress))
     [Console]::Out.Flush()
 }
 try {
@@ -21,6 +23,7 @@ try {
     $ownerStarted = $owner.StartTime.ToUniversalTime().Ticks
     . (Join-Path $root 'Company-Update.ps1')
     Initialize-CompanyUpdater
+    [CompanyUpdater.Control]::Start()
     [CompanyUpdater.IO]::AssertPlainParents($companyData)
     if (-not [IO.Directory]::Exists((Join-Path $companyData 'Profile'))) { throw 'Missing company profile' }
     $before = Read-CompanySettings $root
@@ -36,22 +39,28 @@ try {
     $after = Read-CompanySettings $candidate
     if ($after.version -cne $script:readyVersion -or
         (ConvertTo-CompanyVersion $after.version) -le (ConvertTo-CompanyVersion $before.version)) { throw 'Update result mismatch' }
-    Publish-State 'ready' $after.version
+    $nonce = [Guid]::NewGuid().ToString('N')
+    [CompanyUpdater.Control]::Arm($nonce)
+    Publish-State 'ready' $after.version $nonce
     # Electron performs its normal quit path. Never kill unrelated processes or
     # force a restart when a quit handler refuses to close the app.
-    $deadline = [DateTime]::UtcNow.AddMinutes(5)
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while ([DateTime]::UtcNow -lt $deadline) {
+        [CompanyUpdater.Control]::ThrowIfCancelled()
         $current = Get-Process -Id $AppProcessId -ErrorAction SilentlyContinue
-        if (-not $current -or $current.StartTime.ToUniversalTime().Ticks -ne $ownerStarted) { break }
+        if ((-not $current -or $current.StartTime.ToUniversalTime().Ticks -ne $ownerStarted) -and [CompanyUpdater.Control]::Acknowledged) { break }
         Start-Sleep -Milliseconds 250
     }
     $current = Get-Process -Id $AppProcessId -ErrorAction SilentlyContinue
-    if ($current -and $current.StartTime.ToUniversalTime().Ticks -eq $ownerStarted) { exit 1 }
+    [CompanyUpdater.Control]::ThrowIfCancelled()
+    if (-not [CompanyUpdater.Control]::Acknowledged -or ($current -and $current.StartTime.ToUniversalTime().Ticks -eq $ownerStarted)) { exit 1 }
     Start-Sleep -Milliseconds 1000
+    [CompanyUpdater.Control]::ThrowIfCancelled()
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $candidate 'Start-Company.ps1') -SkipUpdate -CompanyDataDirectory $companyData | Out-Null
     exit $LASTEXITCODE
 } catch {
-    Publish-State 'unavailable' $null
+    try { Publish-State 'unavailable' $null } catch { }
+    if (('CompanyUpdater.Control' -as [type]) -and [CompanyUpdater.Control]::Cancelled) { exit 0 }
     exit 1
 }

@@ -7,7 +7,7 @@
   const fs = require('node:fs');
   const channel = 'cube-gpt:update-state';
   const allowedStates = new Set(['checking', 'downloading', 'verifying', 'idle', 'unavailable', 'ready']);
-  let current = { state: 'checking', version: null }, worker = null, timer = null, quitting = false, restarting = false, restartTimer = null;
+  let current = { state: 'checking', version: null }, worker = null, timer = null, quitting = false, restarting = false, restartTimer = null, quitWatchdog = null, restartAttempted = false, committed = false, readyNonce = null;
   function trusted(event) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {
@@ -26,6 +26,23 @@
   ipcMain.handle(channel, event => trusted(event) ? current : { state: 'unavailable', version: null });
   function schedule() {
     if (!quitting && !restarting) timer = setTimeout(check, 60000);
+  }
+  function cancelWorker() {
+    if (!worker) return;
+    // The private fixed pipe cancels network IO and lets the helper's finally
+    // blocks clean only that attempt's download/stage. Never hard-kill it.
+    try { worker.stdin.write('cancel\n'); worker.stdin.end(); } catch { }
+  }
+  function recoverCancelledQuit() {
+    if (committed) return;
+    quitting = false; restarting = false; restartAttempted = false; readyNonce = null;
+    clearTimeout(restartTimer); clearTimeout(quitWatchdog); cancelWorker();
+    publish({ state: 'unavailable', version: null });
+    if (!worker) schedule();
+  }
+  function watchQuit() {
+    clearTimeout(quitWatchdog);
+    quitWatchdog = setTimeout(recoverCancelledQuit, 15000);
   }
   function check() {
     if (quitting || restarting || worker) return;
@@ -48,12 +65,13 @@
       worker = spawn(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
         ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', helper,
           '-InstallRoot', root, '-CompanyDataDirectory', profile, '-AppProcessId', String(process.pid)],
-        { cwd: root, env, windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+        { cwd: root, env, windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
       let buffered = '', invalid = false;
+      worker.stdin.on('error', () => {});
       worker.stdout.on('data', chunk => {
         if (invalid || restarting || quitting) return;
         buffered += chunk.toString('utf8');
-        if (buffered.length > 16384) { invalid = true; worker.kill(); return; }
+        if (buffered.length > 16384) { invalid = true; cancelWorker(); return; }
         let newline;
         while ((newline = buffered.indexOf('\n')) >= 0) {
           const line = buffered.slice(0, newline).trim(); buffered = buffered.slice(newline + 1);
@@ -61,29 +79,44 @@
           try {
             const value = JSON.parse(line);
             if (!allowedStates.has(value.state) || (value.version !== null && value.version !== '' && !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value.version))) throw Error('Invalid updater state');
-            if (value.state === 'ready' && !value.version) throw Error('Missing version');
+            if (value.state === 'ready' && (!value.version || typeof value.nonce !== 'string' || !/^[a-f0-9]{32}$/.test(value.nonce))) throw Error('Missing ready acknowledgement nonce');
             publish({ state: value.state, version: value.version || null });
             if (value.state === 'ready') {
-              restarting = true;
+              restarting = true; readyNonce = value.nonce;
               // Leave one visible completion beat for the full ring, then use
               // Electron's normal close/quit handling. The helper waits for us.
-              restartTimer = setTimeout(() => app.quit(), 1500);
+              restartTimer = setTimeout(() => {
+                restartAttempted = true; watchQuit(); app.quit();
+              }, 1500);
               break;
             }
-          } catch { invalid = true; worker.kill(); break; }
+          } catch { invalid = true; cancelWorker(); break; }
         }
       });
       worker.on('error', () => { if (!restarting) publish({ state: 'unavailable', version: null }); });
       worker.on('close', () => {
         worker = null;
         if (restarting && !quitting) {
-          clearTimeout(restartTimer); restarting = false;
+          clearTimeout(restartTimer); restarting = false; restartAttempted = false; readyNonce = null;
           publish({ state: 'unavailable', version: null });
         }
         if (!restarting) { if (current.state !== 'idle') publish({ state: 'unavailable', version: null }); schedule(); }
       });
     } catch { worker = null; publish({ state: 'unavailable', version: null }); schedule(); }
   }
-  app.on('before-quit', () => { quitting = true; clearTimeout(timer); if (worker && !restarting) worker.kill(); });
+  app.on('before-quit', () => {
+    quitting = true; clearTimeout(timer); watchQuit();
+    if (!restartAttempted) {
+      restarting = false; readyNonce = null; clearTimeout(restartTimer); cancelWorker();
+    }
+  });
+  // before-quit and will-quit can be canceled by vendor handlers. The final
+  // quit event is the only native permission to relaunch after this exit.
+  app.on('quit', () => {
+    committed = true; clearTimeout(quitWatchdog); clearTimeout(timer);
+    if (restartAttempted && restarting && worker && readyNonce) {
+      try { worker.stdin.end(`restart:${readyNonce}\n`); } catch { }
+    } else cancelWorker();
+  });
   app.whenReady().then(check);
 })();

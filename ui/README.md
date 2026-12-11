@@ -67,6 +67,13 @@ and starts the new bundle with the same company profile. A failed check keeps
 the current app open. Automatic restart may interrupt active work; the feature
 does not claim that an in-flight generation survives a process restart. The
 helper does not forcibly terminate processes if a normal quit is refused.
+Only Electron's final `quit` event sends a matching per-worker acknowledgement
+through a private stdin pipe. A user close, pipe EOF without acknowledgement,
+invalid acknowledgement or canceled quit never authorizes relaunch. If normal
+quit is refused, a 15-second watchdog clears the ready state, cancels the stale
+helper and resumes checks after cleanup. Cancellation aborts network IO and
+cooperatively unwinds hashing/extraction so the existing `finally` blocks remove
+only that attempt's incomplete download/stage; it does not hard-kill the helper.
 Read-only native update IPC accepts only trusted main frames. All added UI
 copies the current app body's computed font family, including dialogs.
 

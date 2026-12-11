@@ -1,9 +1,10 @@
-"""Real Windows helper/process handoff with an offline staging stub.
+"""Real Windows helper handoff/cancellation; no personal profile or network.
 
-This checks the production worker's owner/path guards, wait and profile handoff.
-It does not establish signed-package or actual Electron restart behavior; those
-need the updater signature suite and packaged-app checks respectively.
+Owner/nonce handoff uses a staging stub. Cancellation exercises the production
+staging coordinator/finally cleanup with locally signed packages and controlled
+download/extraction pauses. This is not actual Electron restart verification.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -16,11 +17,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PS = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
 CSC = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 @unittest.skipUnless(os.name == 'nt' and PS.exists() and CSC.exists(), 'Windows process helper required')
 class UpdateWorkerTests(unittest.TestCase):
-    def test_waits_for_exact_owner_then_starts_selected_bundle_with_same_profile(self):
+    @contextmanager
+    def fixture(self):
         with tempfile.TemporaryDirectory(prefix='cube-update-worker-') as directory:
             root = Path(directory)
             install, target, profile = root / 'old bundle', root / 'new bundle', root / 'company profile'
@@ -32,6 +35,27 @@ class UpdateWorkerTests(unittest.TestCase):
             executable = install / 'app/ChatGPT.exe'
             subprocess.run([str(CSC), '/nologo', '/target:winexe', '/out:' + str(executable), str(source)], check=True, capture_output=True)
             shutil.copy2(ROOT / 'client/Company-UpdateWorker.ps1', install)
+            for location, version in [(install, '1.1.7'), (target, '1.1.8')]:
+                (location / 'update-settings.json').write_text(json.dumps({'schema': 1, 'repository': 'CubeixRop/chatgpt-company-releases', 'version': version, 'checkIntervalHours': 6}))
+            (target / 'Start-Company.ps1').write_text('''param([switch]$SkipUpdate,[string]$CompanyDataDirectory)
+if (-not $SkipUpdate) { exit 2 }
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'launched.json'),(ConvertTo-Json @{profile=$CompanyDataDirectory;skip=[bool]$SkipUpdate} -Compress))
+''')
+            yield root, install, target, profile, executable
+
+    def start(self, root, install, profile, executable):
+        owner = subprocess.Popen([str(executable)], creationflags=FLAGS)
+        env = {**os.environ, 'LOCALAPPDATA': str(root / 'local')}
+        worker = subprocess.Popen([str(PS), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(install / 'Company-UpdateWorker.ps1'), '-InstallRoot', str(install), '-CompanyDataDirectory', str(profile), '-AppProcessId', str(owner.pid)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, creationflags=FLAGS)
+        return owner, worker
+
+    def stop(self, owner, worker):
+        for process in (worker, owner):
+            if process and process.poll() is None:
+                process.terminate(); process.communicate(timeout=5)
+
+    def test_only_matching_native_ack_and_exact_owner_exit_allow_relaunch(self):
+        with self.fixture() as (root, install, target, profile, executable):
             updater = (ROOT / 'client/Company-Update.ps1').read_text('utf-8-sig')
             updater += '''
 function Get-CompanyLaunchBundle {
@@ -45,39 +69,97 @@ function Get-CompanyLaunchBundle {
 }
 ''' % str(target).replace("'", "''")
             (install / 'Company-Update.ps1').write_text(updater, 'utf-8')
-            for location, version in [(install, '1.1.7'), (target, '1.1.8')]:
-                (location / 'update-settings.json').write_text(json.dumps({'schema': 1, 'repository': 'CubeixRop/chatgpt-company-releases', 'version': version, 'checkIntervalHours': 6}))
-            marker = target / 'launched.json'
-            (target / 'Start-Company.ps1').write_text('''param([switch]$SkipUpdate,[string]$CompanyDataDirectory)
-if (-not $SkipUpdate) { exit 2 }
-[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'launched.json'),(ConvertTo-Json @{profile=$CompanyDataDirectory;skip=[bool]$SkipUpdate} -Compress))
-''')
-            owner = subprocess.Popen([str(executable)], creationflags=subprocess.CREATE_NO_WINDOW)
-            worker = None
-            try:
-                worker = subprocess.Popen([str(PS), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(install / 'Company-UpdateWorker.ps1'), '-InstallRoot', str(install), '-CompanyDataDirectory', str(profile), '-AppProcessId', str(owner.pid)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
-                states = []
-                for _ in range(4):
-                    value = json.loads(worker.stdout.readline())
-                    states.append(value['state'])
-                self.assertEqual(states, ['checking', 'downloading', 'verifying', 'ready'])
-                self.assertFalse(marker.exists(), 'No relaunch while old app process still runs')
-                self.assertIsNone(worker.poll())
-                owner.terminate(); owner.wait(timeout=5)
-                output, error = worker.communicate(timeout=20)
-                self.assertEqual(worker.returncode, 0, error)
-                self.assertEqual(output, '')
-                self.assertEqual(json.loads(marker.read_text()), {'skip': True, 'profile': str(profile)})
-                self.assertEqual((profile / 'history.fixture').read_text(), 'synthetic history must stay unchanged')
-                # A PID from a different executable must not reach staging or
-                # reuse the otherwise valid company profile.
-                wrong = subprocess.run([str(PS), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(install / 'Company-UpdateWorker.ps1'), '-InstallRoot', str(install), '-CompanyDataDirectory', str(profile), '-AppProcessId', str(os.getpid())], capture_output=True, text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
-                self.assertEqual(wrong.returncode, 1)
-                self.assertEqual([json.loads(line)['state'] for line in wrong.stdout.splitlines()], ['unavailable'])
-            finally:
-                for process in (worker, owner):
-                    if process and process.poll() is None:
-                        process.terminate(); process.communicate(timeout=5)
+            for action in ('ack', 'normal-close', 'cancel-ready', 'cancel-stale-ack', 'wrong-ack'):
+                with self.subTest(action=action):
+                    marker = target / 'launched.json'; marker.unlink(missing_ok=True)
+                    owner, worker = self.start(root, install, profile, executable)
+                    try:
+                        messages = [json.loads(worker.stdout.readline()) for _ in range(4)]
+                        self.assertEqual([v['state'] for v in messages], ['checking', 'downloading', 'verifying', 'ready'])
+                        nonce = messages[-1]['nonce']; self.assertRegex(nonce, '^[a-f0-9]{32}$')
+                        self.assertFalse(marker.exists(), 'No relaunch while old app still runs')
+                        if action == 'ack':
+                            worker.stdin.write('restart:' + nonce + '\n'); worker.stdin.flush()
+                        elif action == 'cancel-ready':
+                            worker.stdin.write('cancel\n'); worker.stdin.flush()
+                        elif action == 'cancel-stale-ack':
+                            worker.stdin.write('cancel\nrestart:' + nonce + '\n'); worker.stdin.flush()
+                        elif action == 'wrong-ack':
+                            worker.stdin.write('restart:' + ('0' * 32) + '\n'); worker.stdin.flush()
+                        worker.stdin.close(); worker.stdin = None
+                        owner.terminate(); owner.wait(timeout=5)
+                        output, error = worker.communicate(timeout=15)
+                        self.assertEqual(worker.returncode, 0, error)
+                        if action == 'ack':
+                            self.assertEqual(output, '')
+                            self.assertEqual(json.loads(marker.read_text()), {'skip': True, 'profile': str(profile)})
+                        else:
+                            self.assertFalse(marker.exists(), 'User close/cancellation must never reopen the app')
+                        self.assertEqual((profile / 'history.fixture').read_text(), 'synthetic history must stay unchanged')
+                    finally:
+                        self.stop(owner, worker)
+            wrong = subprocess.run([str(PS), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(install / 'Company-UpdateWorker.ps1'), '-InstallRoot', str(install), '-CompanyDataDirectory', str(profile), '-AppProcessId', str(os.getpid())], capture_output=True, text=True, timeout=15, creationflags=FLAGS)
+            self.assertEqual(wrong.returncode, 1)
+            self.assertEqual([json.loads(line)['state'] for line in wrong.stdout.splitlines()], ['unavailable'])
+
+    def test_cancel_during_download_or_stage_cleans_only_its_temporary_files(self):
+        for phase in ('download', 'stage'):
+            with self.subTest(phase=phase), self.fixture() as (root, install, target, profile, executable):
+                shutil.copy2(ROOT / 'client/Company-Update.ps1', install)
+                test_source = (ROOT / 'tests/Test-CompanyUpdater.ps1').read_text('utf-8-sig')
+                functions = test_source[test_source.index('function Put('):test_source.index('function Activate-Fixture(')]
+                # Keep this cancellation fixture short enough for Python cleanup;
+                # the updater suite independently exercises extended-length paths.
+                functions = functions.replace("('very-long-runtime-subdirectory/' * 10)", "('very-long-runtime-subdirectory/' * 1)")
+                setup = root / 'prepare.ps1'
+                setup.write_text("param([string]$Install)\n$ErrorActionPreference='Stop'\n. (Join-Path $Install 'Company-Update.ps1')\nInitialize-CompanyUpdater\n$script:fixture=$Install\n$script:repo='CubeixRop/chatgpt-company-releases'\n$script:privateKey=New-Object Security.Cryptography.RSACryptoServiceProvider(2048,(New-Object Security.Cryptography.CspParameters(24)))\n$script:privateKey.PersistKeyInCsp=$false\n$script:publicXml=$script:privateKey.ToXmlString($false)\n" + functions + "\n$r=Fixture-Release '1.1.8'\nWrite-CompanyJson (Join-Path $Install 'remote-envelope.json') $r.Envelope\n[IO.File]::Copy($r.Archive,(Join-Path $Install 'remote.zip'))\n[IO.File]::WriteAllText((Join-Path $Install 'release-public-key.xml'),$script:publicXml)\n$script:privateKey.Dispose()\n", 'utf-8')
+                subprocess.run([str(PS), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(setup), '-Install', str(install)], check=True, capture_output=True, text=True, timeout=20, creationflags=FLAGS)
+                override = '''
+function Get-CompanyRelease($Settings,[string]$KeyXml,[switch]$Direct) {
+ $envelope=Read-CompanyJson (Join-Path $PSScriptRoot 'remote-envelope.json')
+ $payload=Get-CompanySignedPayload $envelope $KeyXml $Settings.repository
+ return [pscustomobject]@{Payload=$payload;Envelope=$envelope;Url='https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.1.8/ChatGPT-Company-1.1.8-win-x64.zip'}
+}
+function Save-CompanyDownload([string]$Url,[string]$Destination,[long]$ExpectedBytes) {
+ [IO.File]::Copy((Join-Path $PSScriptRoot 'remote.zip'),$Destination)
+''' + ('''
+ [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'paused.fixture'),$Destination)
+ while($true) { [CompanyUpdater.Control]::ThrowIfCancelled(); Start-Sleep -Milliseconds 25 }
+''' if phase == 'download' else '') + '\n}\n'
+                if phase == 'stage':
+                    override += '''
+$script:realExpand=${function:Expand-CompanyArchive}
+function Expand-CompanyArchive([string]$ZipPath,[string]$StageRoot,[string]$RootFolder) {
+ & $script:realExpand $ZipPath $StageRoot $RootFolder
+ [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'paused.fixture'),$StageRoot)
+ while($true) { [CompanyUpdater.Control]::ThrowIfCancelled(); Start-Sleep -Milliseconds 25 }
+}
+'''
+                with (install / 'Company-Update.ps1').open('a', encoding='utf-8') as stream:
+                    stream.write(override)
+                owner, worker = self.start(root, install, profile, executable)
+                try:
+                    pause = install / 'paused.fixture'
+                    deadline = time.monotonic() + 20
+                    while not pause.exists() and time.monotonic() < deadline:
+                        if worker.poll() is not None:
+                            self.fail(worker.communicate())
+                        time.sleep(.025)
+                    self.assertTrue(pause.exists(), 'Real coordinator reached the controlled phase')
+                    temporary_path = Path(pause.read_text())
+                    self.assertTrue(temporary_path.exists())
+                    unrelated = temporary_path.parent / '.unrelated.fixture'; unrelated.write_text('preserve')
+                    worker.stdin.write('cancel\n'); worker.stdin.flush(); worker.stdin.close(); worker.stdin = None
+                    output, error = worker.communicate(timeout=15)
+                    self.assertEqual(worker.returncode, 0, error)
+                    self.assertFalse(temporary_path.exists(), 'Production finally removes its incomplete temp path')
+                    self.assertEqual(unrelated.read_text(), 'preserve')
+                    self.assertEqual(list((root / 'local').rglob('.download-*')), [])
+                    self.assertEqual(list((root / 'local').rglob('.stage-*')), [])
+                    self.assertFalse((target / 'launched.json').exists())
+                    self.assertIsNone(owner.poll(), 'Cancellation never kills the app owner')
+                finally:
+                    self.stop(owner, worker)
 
 
 if __name__ == '__main__':
