@@ -49,9 +49,9 @@ def require(condition, message):
 
 def validate_version(value):
     require(isinstance(value, str) and re.fullmatch(
-        r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value
-    ), "Version must be exactly x.y.z without prefixes, suffixes or leading zeros")
-    require(all(len(part) <= 10 and int(part) <= 2147483647 for part in value.split(".")),
+        r"(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8})){2,3}", value
+    ), "Version must be x.y.z or x.y.z.w without prefixes, suffixes or leading zeros")
+    require(all(len(part) <= 9 and int(part) <= 999999999 for part in value.split(".")),
             "Version component is too large")
     return value
 

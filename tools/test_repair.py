@@ -65,7 +65,7 @@ class RepairTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         self.meta = {"schema": 1, "kind": "Cube-GPT-portable-repair", "sourceVersion": "1.1.6", "targetVersion": "1.1.7", "sourceManifestSha256": sha(self.old_manifest), "targetManifestSha256": sha(self.new_manifest), "files": [row(n, b) for n, b in payload.items()], "removals": ["remove.txt"]}
-        script = (HERE / "Apply-CubeGPT-Repair.ps1").read_text().replace("__PINNED_PUBLIC_KEY_XML__", self.xml)
+        script = (HERE / "Apply-CubeGPT-Repair.ps1").read_text().replace("__PINNED_PUBLIC_KEY_XML__", self.xml).replace("__TARGET_VERSION__", "1.1.7")
         (self.repair / "Apply-CubeGPT-Repair.ps1").write_text(script, encoding="utf-8-sig")
         self.sign()
 
@@ -120,6 +120,32 @@ class RepairTests(unittest.TestCase):
                 build_repair.prepare(baseline, target, self.base / "rejected")
             self.assertFalse((self.base / "rejected").exists())
 
+    def test_four_part_builder_pins_exact_target_and_applies_complete_repair(self):
+        sys.path.insert(0, str(HERE))
+        import build_repair
+        version = "1.1.7.5"
+        next_manifest = manifest(version, self.new)
+        baseline = self.base / "baseline-four-part.zip"
+        target = self.base / "target-four-part.zip"
+        for path, files, inventory in ((baseline, self.old, self.old_manifest), (target, self.new, next_manifest)):
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, data in dict(files, **{"PACKAGE-MANIFEST.json": inventory}).items():
+                    archive.writestr("ChatGPT-Company/" + name, data)
+        output = self.base / "prepared-four-part"
+        with patch.object(build_repair, "BASE_SHA256", sha(baseline.read_bytes())), patch.object(build_repair, "BASE_BYTES", baseline.stat().st_size), patch.object(build_repair, "PUBLIC_KEY_XML", self.xml):
+            payload_path = build_repair.prepare(baseline, target, output, target_version=version)
+        data = payload_path.read_bytes()
+        signature = self.key.sign(data, padding.PKCS1v15(), hashes.SHA256())
+        (output / "repair-update.json").write_text(json.dumps({"schema": 1, "payload": base64.b64encode(data).decode(), "signature": base64.b64encode(signature).decode()}))
+        script = (output / "Apply-CubeGPT-Repair.ps1").read_text("utf-8-sig")
+        self.assertNotIn("__TARGET_VERSION__", script)
+        self.assertIn("$meta.targetVersion -cne '1.1.7.5'", script)
+        self.assertIn(version, (output / "READ-ME-FIRST.txt").read_text())
+        command = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", str(output / "Apply-CubeGPT-Repair.ps1"), "-TargetDirectory", str(self.target)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=35)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.snapshot(), dict(self.new, **{"PACKAGE-MANIFEST.json": next_manifest}))
+
     def test_signer_uses_explicit_fixture_key_and_refuses_wrong_version(self):
         def b64(n):
             return base64.b64encode(n.to_bytes((n.bit_length() + 7) // 8, "big")).decode()
@@ -150,6 +176,13 @@ class RepairTests(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(signed.exists())
+        payload.write_text(json.dumps(dict(self.meta, targetVersion="1.1.7.5")))
+        result = subprocess.run(command + ["-TargetVersion", "1.1.7.5"], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        envelope = json.loads(signed.read_text())
+        signed_data = base64.b64decode(envelope["payload"])
+        self.assertEqual(signed_data, payload.read_bytes())
+        self.key.public_key().verify(base64.b64decode(envelope["signature"]), signed_data, padding.PKCS1v15(), hashes.SHA256())
 
     def test_valid_signature_verify_only_then_complete_repair(self):
         before = self.snapshot()

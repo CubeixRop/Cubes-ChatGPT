@@ -71,6 +71,24 @@ class FullReleaseTests(unittest.TestCase):
             self.run_build()
         self.assertFalse((self.root / "out").exists())
 
+    def test_four_part_target_inventory_and_matching_update_settings(self):
+        p = self.overlay / "update-settings.json"
+        value = json.loads(p.read_text())
+        value["version"] = "1.1.7.5"
+        p.write_text(json.dumps(value))
+        audit = builder.build(self.base, self.overlay, self.root / "out", baseline_sha=sha256_file(self.base), baseline_bytes=self.base.stat().st_size, target_version="1.1.7.5")
+        self.assertEqual(audit["version"], "1.1.7.5")
+        self.assertEqual(audit["target"]["name"], "ChatGPT-Company-1.1.7.5-win-x64.zip")
+        with zipfile.ZipFile(self.root / "out" / audit["target"]["name"]) as z:
+            manifest, _ = builder.inventory(z)
+            self.assertEqual(manifest["version"], "1.1.7.5")
+            self.assertEqual(json.loads(z.read(builder.ROOT + "/update-settings.json"))["version"], "1.1.7.5")
+
+    def test_omitted_revision_cannot_create_a_same_version_update(self):
+        with self.assertRaisesRegex(ValueError, "Version must increase"):
+            builder.build(self.base, self.overlay, self.root / "out", base_version="1.1.7", target_version="1.1.7.0")
+        self.assertFalse((self.root / "out").exists())
+
     def test_missing_matching_cli_is_rejected(self):
         (self.overlay / "company-cli.exe").unlink()
         with self.assertRaisesRegex(ValueError, "Incomplete release overlay: company-cli.exe"):

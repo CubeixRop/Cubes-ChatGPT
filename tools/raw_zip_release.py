@@ -49,11 +49,14 @@ def require(condition, message):
 
 
 def version_tuple(value):
-    require(isinstance(value, str) and re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value),
-            "Version must be exactly x.y.z without prefixes, suffixes or leading zeros")
-    result = tuple(int(x) for x in value.split("."))
-    require(all(x <= 2147483647 for x in result), "Version component is too large")
-    return result
+    require(isinstance(value, str) and re.fullmatch(r"(0|[1-9][0-9]{0,8})(?:\.(0|[1-9][0-9]{0,8})){2,3}", value),
+            "Version must be x.y.z or x.y.z.w without prefixes, suffixes or leading zeros")
+    parts = value.split(".")
+    require(all(len(x) <= 9 and int(x) <= 999999999 for x in parts), "Version component is too large")
+    # Normalize a missing revision to zero, so 1.1.7 and 1.1.7.0 are equal
+    # and a revision release remains older than the next patch.
+    result = tuple(int(x) for x in parts)
+    return result + (0,) * (4 - len(result))
 
 
 def sha256_file(path):

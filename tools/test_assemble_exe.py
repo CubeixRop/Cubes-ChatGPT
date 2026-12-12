@@ -66,6 +66,16 @@ class AssemblyTests(unittest.TestCase):
                          (b"CUBEGPT1", len(self.stub_data), len(self.zip_data), 0))
         self.assertEqual(exe.sha256_file(target), self.metadata["sha256"])
 
+    def test_four_part_version_preserves_exact_metadata_and_payload(self):
+        version = "1.1.7.5"
+        self.metadata.update(version=version, name=f"Cube-GPT-{version}-win-x64.exe")
+        self.write_metadata()
+        target = exe.assemble(self.stub, self.payload, self.metadata_path, version, self.work)
+        self.assertEqual(target.name, "Cube-GPT-1.1.7.5-win-x64.exe")
+        self.assertEqual(target.read_bytes(), self.expected)
+        with self.assertRaisesRegex(ValueError, "filename/version mismatch"):
+            exe.read_metadata(self.metadata_path, "1.1.7")
+
     def test_corrupt_stub_same_size_is_rejected(self):
         self.stub.write_bytes(b"X" + self.stub_data[1:])
         with self.assertRaisesRegex(ValueError, "stub SHA-256"):
@@ -139,7 +149,7 @@ class AssemblyTests(unittest.TestCase):
                 self.assert_no_exe()
 
     def test_invalid_versions_fail_before_network(self):
-        versions = ("1.2", "v1.2.3", "1.2.3-rc1", "01.2.3", "1.2.3/../x", "1.2.3\n", "1.2.2147483648", 123)
+        versions = ("1.2", "v1.2.3", "1.2.3-rc1", "01.2.3", "1.2.3/../x", "1.2.3\n", "1.2.2147483648", "1.2.3.04", "1.2.3.4.5", "1.2.3.2147483648", "1.2.3.4\n", 123)
         with mock.patch.object(exe, "api_json") as api:
             for version in versions:
                 with self.subTest(version=version), self.assertRaises(ValueError):

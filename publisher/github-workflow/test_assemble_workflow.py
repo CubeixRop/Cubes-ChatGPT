@@ -102,11 +102,23 @@ class WorkflowTests(unittest.TestCase):
         return [c for c in self.transport.calls if c[0] != 'GET']
 
     def test_yaml_contract(self):
+        active = pathlib.Path(__file__).resolve().parents[2] / '.github/workflows/assemble-company-release.yml'
+        self.assertEqual(WORKFLOW.read_text(encoding='utf-8'), active.read_text(encoding='utf-8'))
         self.assertEqual(document['permissions'], {'contents': 'write'})
         self.assertEqual(document['jobs']['assemble']['timeout-minutes'], 30)
         self.assertFalse(document['concurrency']['cancel-in-progress'])
         self.assertFalse(any('uses' in step for step in document['jobs']['assemble']['steps']))
         self.assertEqual(len((document.get('on') or document[True])['workflow_dispatch']['inputs']), 5)
+
+    def test_three_and_four_part_versions_keep_exact_release_identity(self):
+        for version in ('1.1.7', '1.1.7.0', '1.1.7.5', '1.1.7.999999999'):
+            with self.subTest(version=version):
+                result = module.inputs(dict(self.env, INPUT_VERSION=version))
+                self.assertEqual(result[1], version)
+        for version in ('1.1', '1.1.7.05', '1.1.7.5.0', '1.1.7.5\n', '1.1.7.-1', '1.1.7.1000000000', 'v1.1.7.5', '1.1.7.5-rc1'):
+            with self.subTest(version=version), self.assertRaises(RuntimeError):
+                module.inputs(dict(self.env, INPUT_VERSION=version))
+        self.assertEqual(self.transport.calls, [])
 
     def test_curl_transport_argv_has_no_token_or_redirect_forwarding(self):
         transport = module.Transport(self.root, 'OFFLINE-SECRET-FIXTURE')

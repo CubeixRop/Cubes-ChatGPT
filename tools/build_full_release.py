@@ -146,8 +146,9 @@ def main():
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--overlay", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--version", default=TARGET_VERSION, help="Target x.y.z or x.y.z.w release version")
     a = p.parse_args()
-    print(json.dumps(build(a.baseline, a.overlay, a.output), indent=2))
+    print(json.dumps(build(a.baseline, a.overlay, a.output, target_version=a.version), indent=2))
 
 
 if __name__ == "__main__":

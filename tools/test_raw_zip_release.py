@@ -101,21 +101,51 @@ class RawZipTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def prepare(self):
+    def prepare(self, version="1.1.1"):
         with contextlib.redirect_stdout(io.StringIO()):
-            recipe = publisher.prepare(self.baseline, self.root_files, "1.1.1", self.patch_dir,
+            recipe = publisher.prepare(self.baseline, self.root_files, version, self.patch_dir,
                                        baseline_sha=self.sha, baseline_size=self.size)
         target = recipe["target"]
-        payload = {"schema": 1, "version": "1.1.1", "repository": publisher.REPOSITORY, "tag": "v1.1.1",
+        payload = {"schema": 1, "version": version, "repository": publisher.REPOSITORY, "tag": "v" + version,
                    "asset": target["asset"], "sha256": target["sha256"], "bytes": target["bytes"],
                    "rootFolder": publisher.ROOT, "minUpdaterVersion": 1}
         sign_payload(payload, self.manifest)
         return recipe
 
-    def assemble(self, output=None):
+    def assemble(self, output=None, version="1.1.1"):
         with contextlib.redirect_stdout(io.StringIO()):
-            return publisher.assemble(self.baseline, self.patch_dir, self.manifest, "1.1.1", output or self.base / "rebuilt.zip",
+            return publisher.assemble(self.baseline, self.patch_dir, self.manifest, version, output or self.base / "rebuilt.zip",
                                       baseline_sha=self.sha, baseline_size=self.size, public_xml=PUBLIC_XML)
+
+    def test_numeric_revision_order_and_strict_version_format(self):
+        self.assertEqual(publisher.version_tuple("1.1.7"), (1, 1, 7, 0))
+        self.assertEqual(publisher.version_tuple("1.1.7.0"), publisher.version_tuple("1.1.7"))
+        self.assertLess(publisher.version_tuple("1.1.7"), publisher.version_tuple("1.1.7.5"))
+        self.assertLess(publisher.version_tuple("1.1.7.9"), publisher.version_tuple("1.1.7.10"))
+        self.assertLess(publisher.version_tuple("1.1.7.999999999"), publisher.version_tuple("1.1.8"))
+        for value in ("1.1", "1.1.7.5.0", "1.1.7.05", "1.1.7.-1", "1.1.7.+5", "1.1.7.5\n", "1.1.7.1000000000", "1.1.7." + "9" * 10000, "v1.1.7.5", "1.1.7.5-rc1", "١.1.7.5", None, True):
+            with self.subTest(value=str(value)[:50]), self.assertRaises(ValueError):
+                publisher.version_tuple(value)
+
+    def test_four_part_signed_release_reconstructs_exact_bytes(self):
+        version = "1.1.7.5"
+        files = {n: b for n, b in self.expected_files.items() if n != "PACKAGE-MANIFEST.json"}
+        settings = json.loads(files["update-settings.json"])
+        settings["version"] = version
+        files["update-settings.json"] = json.dumps(settings).encode()
+        files["PACKAGE-MANIFEST.json"] = json.dumps(package_manifest(files, version)).encode()
+        for name, data in files.items():
+            if "/" not in name:
+                (self.root_files / name).write_bytes(data)
+        recipe = self.prepare(version)
+        self.assemble(version=version)
+        self.assertEqual(recipe["version"], version)
+        self.assertEqual(recipe["target"]["asset"], "ChatGPT-Company-1.1.7.5-win-x64.zip")
+        self.assertEqual((self.base / "rebuilt.zip").read_bytes(), (self.patch_dir / recipe["target"]["asset"]).read_bytes())
+        with zipfile.ZipFile(self.base / "rebuilt.zip") as archive:
+            self.assertEqual(json.loads(archive.read(publisher.ROOT + "/PACKAGE-MANIFEST.json"))["version"], version)
+        with self.assertRaisesRegex(ValueError, "version/repository/tag"):
+            publisher.verify_signed_manifest(self.manifest, "1.1.7", public_xml=PUBLIC_XML)
 
     def test_exact_reconstruction_and_vendor_raw_preservation(self):
         recipe = self.prepare()
