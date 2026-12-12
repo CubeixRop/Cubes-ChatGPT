@@ -37,6 +37,16 @@ The readonly hunt record identifies three unresolved hypotheses, and two behavio
 4. Complete the final-source regression-hunt workflow, including its distinct verification stages, or report the precise unresolved status. Do not relabel the read-only package review as experimental replay.
 5. Keep both 1.1.7 GitHub releases as drafts until all mandatory checks pass. Then publish both canonical and compatibility-feed releases and verify their public download links and bytes. Keep 1.1.5 and 1.1.6 unchanged.
 
-The API-key tutorial is in both draft descriptions: open the EXE, open a chat, click the model name, choose Manage API keys, add a named credential for the shown provider endpoint (new profiles default to Xingchi), enable/assign it as Primary or Fallback, select a model, and send a message. Each colleague supplies their own provider credential; a GitHub token is not an AI credential.
+The API-key tutorial is in both draft descriptions: open the EXE, open a chat, click the model name, choose Manage API keys, add a named credential for the shown provider endpoint (new profiles default to Xingchi), enable/assign it as Primary or Fallback, select a model, and send a message. Each colleague supplies their own provider credential; a GitHub token is not an AI credential. Carry this short tutorial into the planned 1.1.7.5 release description and link to the repository picture guide; do not upload the guide itself as a release asset.
+
+## Continued work on 2026-12-12
+
+Revalidated the current candidate10 drafts by release ID. Both canonical and compatibility-feed drafts remain at tag v1.1.7 and target the expected source identities; each holds the same four candidate10 assets with matching GitHub SHA-256 digests. The API-key steps are present in both descriptions. Published 1.1.5 and 1.1.6 are still present and unchanged. No public v1.1.7 tag exists.
+
+Updated the tracked repository map using the branch's actual inventory: 127 release-branch files and 70 files on current canonical main. Read-only mappers covered all 127 files. Refreshed the graph after edits. The seven-page UI guide is now linked by the docs landing page; it remains outside release assets.
+
+Fixed the chunk-upload fallback for planned four-part versions such as 1.1.7.5. Added offline signed-manifest upload acceptance and five-part rejection cases; the chunk uploader suite passes all 19 tests. This is a source/docs change for a future update and is not included in candidate10's 1.1.7 artifacts, which remain pinned to e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd. Include the API-key tutorial in the future 1.1.7.5 release description.
+
+After both 1.1.7 feeds are published and their downloads verify, update the user's local Cube-GPT from that public release. Before updating, capture only a local metadata/hash inventory of the existing company profile; do not copy or expose chat text. Verify after restart that the same profile opens and its chat/history files remain present. Preserve a local rollback copy if available disk space allows.
 
 Build artifacts and synthetic profiles are external to Git and must not be committed. Keep credentials, tokens, private signing keys, DPAPI blobs, personal chats, and raw provider diagnostics out of Git, screenshots, reports, and release artifacts. Read-only subagents may map and review the repository; only the primary agent performs mutations. Use the graph for source navigation and rebuild it after code changes.

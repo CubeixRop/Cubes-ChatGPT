@@ -4,22 +4,22 @@ Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. This map w
 
 ## Scope and branch differences
 
-The inspected default-branch commit `c8e3752` has **67 tracked files**. The working `release/1.1.7-multikey` commit `7620547` has **117 tracked files**, including all 67 default-branch paths and 50 additional paths. The content of shared paths can differ. Guidance files added after this inventory are listed separately below.
+The inspected default-branch commit `58923dbf9a9bb52a172b6e8a1c28b3fe695a9032` has **70 tracked files**. The working `release/1.1.7-multikey` commit `db0b153aedf9b0aa2906c1dd81f9760fc3cbe797` has **127 tracked files**, including all 70 default-branch paths and 57 additional paths. The content of shared paths can differ.
 
 | Area | Default branch | Working release | Purpose |
 | --- | ---: | ---: | --- |
-| Root | 2 | 2 | README and ignore rules |
+| Root | 3 | 3 | Repository instructions, README and ignore rules |
 | `.github/` | 2 | 2 | Manual draft assembly workflows |
 | `broker/` | 0 | 6 | 1.1.7 credential/request manager |
 | `client/` | 13 | 14 | Startup, profile repair, signed updates |
-| `docs/` | 12 | 32 | Guides and capture provenance |
+| `docs/` | 14 | 39 | Guides and capture provenance |
 | `graphify-out/` | 3 | 3 | Generated navigation graph |
 | `launcher/` | 9 | 10 | Native Windows EXE bootstrapper |
 | `publisher/` | 17 | 18 | Signing, draft uploads, bundled CLI |
 | `tests/` | 4 | 10 | Startup/update/native integration checks |
 | `tools/` | 5 | 10 | Exact ZIP/EXE/full/repair builders |
 | `ui/` | 0 | 10 | Maintained native model-menu integration |
-| **Total** | **67** | **117** | Before guidance additions |
+| **Total** | **70** | **127** | Current tracked snapshots |
 
 No vendor app/runtime, release EXE, private profile, signing private key, or complete package manifest is tracked. They are authenticated external build inputs or generated outputs. There is no root package/project dependency manifest, solution or project file. Read each component's prerequisites.
 
@@ -88,9 +88,9 @@ line framing, final output draining and actual exit-code propagation.
 
 **`ui/` (release only):** `README.md`, `patch_app.py`, `main-bridge.js`, `update-main.js`, `keys-preload.js`, `keys.css`, `test_patch.py`, `test_bridge.cjs`, `test_updates.cjs`, and `test_dom.cjs`. The patcher authenticates pristine native entries, appends maintained native/preload extensions, embeds CSS, removes only obsolete bytecode for changed entries, recomputes ASAR integrity and updates its executable resource. The bridge restricts trusted-frame IPC; the preload owns the model-menu panel, key actions, waiting/retry controls, font inheritance and update notice. Tests separate archive integrity, IPC, simulated controller and DOM behavior from actual-app verification.
 
-**`docs/` (39 tracked release files):** `README.md` records the older guide provenance. `build-guide.cjs` generates the guide. `Cube-GPT-Guide.html` and `Cube-GPT-Guide-1.html` through `-7.html` are eight HTML files; `Cube-GPT-Guide-1.png` through `-7.png` are seven rendered images. Pages/images 4â€“6 are release additions. `screenshots/chat-compose-demo.png`, `screenshots/cube-gpt-1.1.6-access.png`, and `screenshots/cube-gpt-1.1.6-key.png` are three original older captures. Release-only `1.1.7-image-verification.md` distinguishes native fixture success from live permission. Release-only `tutorial-1.1.7/README.md` records capture provenance, and its twelve `raw/` captures are `01-model-menu.png`, `02-manager.png`, `03-add-key.png`, `04-controls-order.png`, `05-primary-off.png`, `06-replace-key.png`, `07-delete-scope.png`, `08-fallback-status.png`, `09-wait-cancel.png`, `10-permissions.png`, `11-updated-restart.png`, and `12-add-key-eye.png`. Keep original real UI pixels and label synthetic provider demonstrations. Guides remain in Git, outside release assets.
+**`docs/` (39 tracked files on this branch):** `README.md` links the current seven-picture guide and notes that guide files stay out of releases. `build-guide.cjs` generates the guide. `Cube-GPT-Guide.html` and `Cube-GPT-Guide-1.html` through `-7.html` are eight HTML files; `Cube-GPT-Guide-1.png` through `-7.png` are seven rendered images. `screenshots/chat-compose-demo.png`, `screenshots/cube-gpt-1.1.6-access.png`, and `screenshots/cube-gpt-1.1.6-key.png` are three older captures. Release-only `1.1.7-image-verification.md` distinguishes native fixture success from live permission. Release-only `tutorial-1.1.7/README.md` records capture provenance; its fifteen `raw/` captures are `01-model-menu.png` through `15-update-ready.png`. Keep original real UI pixels and label synthetic provider demonstrations. Release descriptions include a short API-key setup tutorial and link to the guide; guide files remain in Git, outside release assets.
 
-**`graphify-out/`:** `graph.json`, `graph.html`, and `GRAPH_REPORT.md` are generated navigation artifacts. No wiki was present. The inspected default graph was built at `0c02dc1c`; the release graph at `7b3b50b7`, behind inspected source. Use graph relationships to locate code, then current source to verify behavior. Strict read-only mapping must use in-memory traversal because the CLI query can create a cache stamp.
+**`graphify-out/`:** `graph.json`, `graph.html`, and `GRAPH_REPORT.md` are generated navigation artifacts. No wiki was present. The graph is refreshed with `graphify update .` after source changes; use graph relationships to locate code, then current source to verify behavior. Strict read-only mapping must use in-memory traversal because the CLI query can create a cache stamp.
 
 ## Commands and prerequisites
 
@@ -132,4 +132,4 @@ Before release, verify complete matching app/UI/broker/CLI artifacts, supported 
 
 ## Final transport review checkpoint
 
-The df6a965 source inventory has 127 tracked files: root3, .github2, broker6, client14, docs39, graphify-out3, launcher10, publisher18, tests12, tools10 and ui10. The earlier table records historical mapping counts. Current transport changes preserve explicit native catalogs through a dedicated fixed loopback route and a private DPAPI startup snapshot. Native stream inactivity remains controlled by the bundled runtime. All 111 paths changed from released1.1.6 to df6a965 were accounted for by the final read-only mapping; generated documentation/graphs were grouped by purpose rather than treated as runtime proof.
+The current release branch inventory has 127 tracked files: root3, .github2, broker6, client14, docs39, graphify-out3, launcher10, publisher18, tests12, tools10 and ui10. The read-only mapping covered every tracked path. Current transport changes preserve explicit native catalogs through a dedicated fixed loopback route and a private DPAPI startup snapshot. Native stream inactivity remains controlled by the bundled runtime. Generated documentation and graph files are grouped by purpose rather than treated as runtime proof.

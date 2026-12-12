@@ -21,6 +21,7 @@ TEST_D = 24668352254138828774554167174327916596011543415774205716135060853227210
 class FakeGitHub:
     def __init__(self):
         self.calls, self.inventory = [], []
+        self.version = '1.2.0'
         self.published, self.timeout_after_commit = False, False
         self.next_id = 1
         self.lock = threading.Lock()
@@ -52,7 +53,7 @@ class FakeGitHub:
                 return dict(default_branch='main')
             if '/assets?' in url:
                 return [dict(a) for a in self.inventory]
-            return dict(id=99, draft=not self.published, tag_name='v1.2.0', upload_url='https://uploads.github.com/repos/' + module.REPOSITORY + '/releases/99/assets{?name,label}')
+            return dict(id=99, draft=not self.published, tag_name='v' + self.version, upload_url='https://uploads.github.com/repos/' + module.REPOSITORY + '/releases/99/assets{?name,label}')
 
 
 class ChunkTests(unittest.TestCase):
@@ -94,6 +95,22 @@ class ChunkTests(unittest.TestCase):
         archive = self.archive()
         self.assertEqual(len(archive.parts), 3)
         self.assertEqual([p['size'] for p in archive.parts], [4, 4, 2])
+
+    def test_four_part_version_upload(self):
+        self.payload.update(version='1.1.7.5', tag='v1.1.7.5', asset='ChatGPT-Company-1.1.7.5-win-x64.zip')
+        self.sign()
+        self.client.version = '1.1.7.5'
+        self.publisher().run()
+        names = {item['name'] for item in self.client.inventory}
+        self.assertIn('ChatGPT-Company-1.1.7.5-win-x64.zip.part000', names)
+        self.assertIn('ChatGPT-Company-1.1.7.5-win-x64.zip.part001', names)
+        self.assertIn('company-update.json', names)
+
+    def test_five_part_version_rejected(self):
+        self.payload.update(version='1.1.7.5.1', tag='v1.1.7.5.1', asset='ChatGPT-Company-1.1.7.5.1-win-x64.zip')
+        self.sign()
+        with self.assertRaisesRegex(RuntimeError, 'Invalid signed version'):
+            self.archive()
 
     def test_tampered_signature_rejected(self):
         envelope = json.loads(self.manifest.read_text())

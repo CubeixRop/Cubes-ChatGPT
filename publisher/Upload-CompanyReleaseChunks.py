@@ -87,7 +87,7 @@ class PreparedArchive:
         require(type(payload['schema']) is int and payload['schema'] == 1, 'Unsupported payload schema.')
         require(payload['repository'] == TRUST_REPOSITORY, 'Signed repository does not match this publisher.')
         self.version = payload['version']
-        require(isinstance(self.version, str) and re.fullmatch(r'(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})', self.version), 'Invalid signed version.')
+        require(isinstance(self.version, str) and re.fullmatch(r'(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2,3}', self.version), 'Invalid signed version.')
         self.name = 'ChatGPT-Company-' + self.version + '-win-x64.zip'
         require(payload['tag'] == 'v' + self.version and payload['asset'] == self.name and payload['rootFolder'] == 'ChatGPT-Company', 'Signed archive naming mismatch.')
         require(type(payload['minUpdaterVersion']) is int and payload['minUpdaterVersion'] == 1, 'Unsupported updater version.')

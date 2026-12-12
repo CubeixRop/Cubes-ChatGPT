@@ -47,7 +47,7 @@ The chunk and raw-reuse cloud helpers upload to the canonical repository only. A
 
 ## Large ZIP upload fallback
 
-If a direct upload times out, use `Upload-CompanyReleaseChunks.py` with Python 3.9 or newer. It uses only the Python standard library and needs no installed packages. It verifies the prepared RSA signature against your separately trusted public key, verifies the complete ZIP's signed size and SHA-256, and uploads the exact signed `company-update.json` plus 100 MiB parts using three connections. The part count is calculated for each ZIP; the supported maximum is 2 GiB.
+If a direct upload times out, use `Upload-CompanyReleaseChunks.py` with Python 3.9 or newer. It uses only the Python standard library and needs no installed packages. It accepts the same three- or four-part numeric versions as the direct publisher, including `1.1.7.5`. It verifies the prepared RSA signature against your separately trusted public key, verifies the complete ZIP's signed size and SHA-256, and uploads the exact signed `company-update.json` plus 100 MiB parts using three connections. The part count is calculated for each ZIP; the supported maximum is 2 GiB.
 
 1. Run `Publish-CompanyRelease.ps1 -PrepareOnly` as above against the final audited ZIP. Preserve that ZIP and its prepared `company-update.json` unchanged.
 2. Reuse the matching version's draft from the failed upload, or create a draft with the exact tag `v1.2.0` in GitHub. Obtain its numeric release ID from the authenticated releases API. `PrepareOnly` creates local files only; the chunk helper requires an existing matching draft and never creates or publishes a release.

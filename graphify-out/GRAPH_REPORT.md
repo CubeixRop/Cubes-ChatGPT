@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-12)
 
 ## Corpus Check
-- 80 files · ~101,024 words
+- 80 files · ~101,164 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: .cmd 4, (none) 3, .toml 1)
 
 ## Summary
-- 1349 nodes · 3215 edges · 64 communities (33 shown, 31 thin omitted)
+- 1352 nodes · 3223 edges · 62 communities (37 shown, 25 thin omitted)
 - Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 143 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `df6a9650`
+- Built from commit: `db0b153a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -19,13 +19,13 @@
 - CompanyCli
 - Connection
 - raw_zip_release.py
-- Test-CompanyUpdater.ps1
+- Company-Update.ps1
 - BundleStore
-- LauncherForm
+- Test-ProfileRepair.ps1
 - env
 - env
 - CompanyBroker.cs
-- CubeGpt.cs
+- Test-CompanyUpdater.ps1
 - steps
 - steps
 - assemble_exe.py
@@ -50,7 +50,7 @@
 - test_dom.cjs
 - test_updates.cjs
 - RepairTests
-- docs/README.md
+- Test-CompanyUpdaterRename.ps1
 - BrokerTests
 - patch_app.py
 - BrokerStartupTests
@@ -74,10 +74,8 @@
 - NativeLauncherTests
 - Response
 - hashlib
-- FakeCodex
-- CredentialStore
+- Apply-CubeGPT-Repair.ps1
 - Provider
-- CompanyProcess
 
 ## God Nodes (most connected - your core abstractions)
 1. `BrokerTests` - 88 edges
@@ -86,10 +84,10 @@
 4. `BundleStore` - 29 edges
 5. `AssemblyTests` - 28 edges
 6. `BrokerError` - 26 edges
-7. `WorkflowTests` - 26 edges
-8. `require()` - 25 edges
-9. `RawZipTests` - 25 edges
-10. `ChunkTests` - 24 edges
+7. `ChunkTests` - 26 edges
+8. `WorkflowTests` - 26 edges
+9. `require()` - 25 edges
+10. `RawZipTests` - 25 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Build and publish` --references--> `sha256()`  [INFERRED]
@@ -106,23 +104,27 @@
 ## Import Cycles
 - None detected.
 
-## Communities (64 total, 31 thin omitted)
+## Communities (62 total, 25 thin omitted)
 
 ### Community 0 - "CompanyCli"
-Cohesion: 0.11
-Nodes (7): ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo
+Cohesion: 0.09
+Nodes (8): ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo, FakeCodex
 
 ### Community 2 - "raw_zip_release.py"
 Cohesion: 0.17
 Nodes (24): build(), inventory(), main(), overlay_files(), main(), prepare(), assemble(), check_file() (+16 more)
 
-### Community 3 - "Test-CompanyUpdater.ps1"
-Cohesion: 0.08
-Nodes (44): Assert-CompanyBundle(), Assert-CompanyCachedProof(), Assert-CompanyObject(), Assert-CompanyRelativePath(), Assert-CompanySchema(), ConvertTo-CompanyVersion(), Expand-CompanyArchive(), Get-CompanyCachedBundle() (+36 more)
+### Community 3 - "Company-Update.ps1"
+Cohesion: 0.30
+Nodes (21): Assert-CompanyBundle(), Assert-CompanyCachedProof(), Assert-CompanyObject(), Assert-CompanyRelativePath(), Assert-CompanySchema(), ConvertTo-CompanyVersion(), Expand-CompanyArchive(), Get-CompanyCachedBundle() (+13 more)
 
 ### Community 4 - "BundleStore"
 Cohesion: 0.11
 Nodes (10): BoundedStream, CanRead, CanSeek, CanWrite, Length, Position, BundleStore, Record (+2 more)
+
+### Community 5 - "Test-ProfileRepair.ps1"
+Cohesion: 0.25
+Nodes (11): Get-CompanyPreflightKey(), Get-CompanyProfileProvider(), Invoke-CompanyPreflightRequest(), Invoke-CompanyProfileParser(), Repair-CompanyXingchiProvider(), Test-CompanyProviderKey(), Update-CompanyProfileConfig(), Assert-FailedUnchanged() (+3 more)
 
 ### Community 6 - "env"
 Cohesion: 0.04
@@ -133,12 +135,12 @@ Cohesion: 0.04
 Nodes (44): env, runs-on, steps, timeout-minutes, description, required, type, concurrency (+36 more)
 
 ### Community 8 - "CompanyBroker.cs"
-Cohesion: 0.13
-Nodes (3): CapacityRule, CubeGpt, CubeGpt.Broker
+Cohesion: 0.05
+Nodes (10): CapacityRule, CubeGpt, CubeGpt.Broker, CredentialStore, CompanyProcess, LauncherForm, ProfileCredentials, Program (+2 more)
 
-### Community 9 - "CubeGpt.cs"
-Cohesion: 0.18
-Nodes (3): Program, SettingsFailure, StartupException
+### Community 9 - "Test-CompanyUpdater.ps1"
+Cohesion: 0.19
+Nodes (9): Write-CompanyJson(), Cache-Root(), Check(), Fixture-Release(), Make-Archive(), Put(), Reject(), Reset-Cache() (+1 more)
 
 ### Community 10 - "steps"
 Cohesion: 0.06
@@ -157,8 +159,8 @@ Cohesion: 0.27
 Nodes (4): BundleStoreTests, digest(), manifest_bytes(), payload()
 
 ### Community 19 - "Start-Company.ps1"
-Cohesion: 0.12
-Nodes (25): Get-CompanyPreflightKey(), Get-CompanyProfileProvider(), Invoke-CompanyPreflightRequest(), Invoke-CompanyProfileParser(), Repair-CompanyXingchiProvider(), Test-CompanyProviderKey(), Update-CompanyProfileConfig(), Assert-CompanyClosed() (+17 more)
+Cohesion: 0.19
+Nodes (14): Assert-CompanyClosed(), Assert-RuntimeFiles(), Get-CompanyProcessProfile(), Get-CompanyRunningMainProcess(), Get-NormalizedPath(), Get-RuntimeLinkTarget(), Initialize-CompanyRuntime(), Invoke-CompanyBrokerAdmin() (+6 more)
 
 ### Community 20 - "test_update_spawn.cjs"
 Cohesion: 0.22
@@ -166,7 +168,7 @@ Nodes (5): assert, fs, os, path, { spawn, spawnSync }
 
 ### Community 21 - "Cube-GPT"
 Cohesion: 0.06
-Nodes (31): Cube-GPT agent instructions, Preserve a useful handoff, Product and release invariants, Start each run with current evidence, Subagents and repository mapping, Verification and publication, Windows UI work, 1.1.7 image verification (+23 more)
+Nodes (32): Cube-GPT agent instructions, Preserve a useful handoff, Product and release invariants, Start each run with current evidence, Subagents and repository mapping, Verification and publication, Windows UI work, 1.1.7 image verification (+24 more)
 
 ### Community 22 - "Small uploads for root-only company updates"
 Cohesion: 0.40
@@ -200,6 +202,10 @@ Nodes (7): assert, { EventEmitter }, fs, NONCE, path, source, vm
 Cohesion: 0.16
 Nodes (6): manifest(), RepairTests, b64(), rsa_component(), row(), sha()
 
+### Community 35 - "Test-CompanyUpdaterRename.ps1"
+Cohesion: 0.19
+Nodes (8): Cache-Root(), Check(), Fixture-Release(), Make-Archive(), Put(), Reject(), Reset-Cache(), Sign()
+
 ### Community 36 - "BrokerTests"
 Cohesion: 0.06
 Nodes (5): BrokerTests, slow(), primary(), await_waiters(), event()
@@ -219,6 +225,10 @@ Nodes (6): assert, { EventEmitter }, fs, path, source, vm
 ### Community 44 - "keys-preload.js"
 Cohesion: 0.18
 Nodes (24): Administration contract, Credential storage, Cube-GPT local request manager, Isolated protocol tests, Provider transport and recovery, api(), attachMenu(), close() (+16 more)
+
+### Community 46 - "tutorial-1.1.7/README.md"
+Cohesion: 0.33
+Nodes (3): Cube-GPT picture guide, Cube-GPT 1.1.7 real UI tutorial, Model-menu key management
 
 ### Community 47 - "require"
 Cohesion: 0.14
@@ -240,25 +250,29 @@ Nodes (3): CadenceSession, new_session(), NativeSession
 Cohesion: 0.48
 Nodes (4): main(), sha(), validate_version(), sha()
 
+### Community 60 - "Apply-CubeGPT-Repair.ps1"
+Cohesion: 0.24
+Nodes (6): Initialize-CompanyUpdater(), Assert-PlainAncestors(), Assert-Relative(), Get-RepairHash(), Get-RepairInventory(), Get-RepairLongPath()
+
 ## Knowledge Gaps
 - **6 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+1 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 409 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **31 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **25 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Program` connect `Program` to `CompanyBroker.cs`, `CompanyCli`, `FakeCodex`, `json`?**
+- **Why does `Program` connect `Program` to `CompanyBroker.cs`, `CompanyCli`, `json`?**
   _High betweenness centrality (0.205) - this node is a cross-community bridge._
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _6 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
-  _Cohesion score 0.10621468926553672 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.0913613749434645 - nodes in this community are weakly interconnected._
 - **Why does `BrokerTests` connect `BrokerTests` to `json`?**
   _High betweenness centrality (0.102) - this node is a cross-community bridge._
-- **Should `Test-CompanyUpdater.ps1` be split into smaller, more focused modules?**
-  _Cohesion score 0.0819252432155658 - nodes in this community are weakly interconnected._
-- **Why does `WorkflowTests` connect `WorkflowTests` to `pathlib`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
 - **Should `BundleStore` be split into smaller, more focused modules?**
   _Cohesion score 0.11008325624421832 - nodes in this community are weakly interconnected._
+- **Why does `WorkflowTests` connect `WorkflowTests` to `pathlib`?**
+  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+- **Should `env` be split into smaller, more focused modules?**
+  _Cohesion score 0.044444444444444446 - nodes in this community are weakly interconnected._
