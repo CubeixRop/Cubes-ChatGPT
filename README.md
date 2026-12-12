@@ -1,5 +1,7 @@
 # Cube-GPT
 
+For development and update work, start with [AGENTS.md](AGENTS.md), the [repository map](docs/REPO_MAP.md), and the [current handoff](docs/HANDOFF.md). The guidance distinguishes the published source from the working release branch and requires read-only mapping subagents.
+
 Cube-GPT is a Windows company distribution with an in-app API key manager, a shared request manager, signed app updates, and automatic context compaction every 95 completed turns per chat. Each colleague supplies their own provider credential. The distribution contains no copied chats or saved credentials.
 
 The 1.1.7 implementation is being verified. Use the [published releases](https://github.com/CubeixRop/Cubes-ChatGPT/releases) for available downloads. A version is ready only when its release is published.
