@@ -9,9 +9,9 @@ Publish 1.1.7 first. Version 1.1.7.5 is the next planned update; no 1.1.7.5 pack
 Canonical repository: CubeixRop/Cubes-ChatGPT. The installed updater retains the compatibility-feed identity CubeixRop/chatgpt-company-releases. Canonical main contains AGENTS.md warm-start and read-only mapper instructions at commit 58923dbf9a9bb52a172b6e8a1c28b3fe695a9032. The implementation branch is release/1.1.7-multikey at source commit e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd.
 
 Two v1.1.7 GitHub releases exist as drafts, not published releases. Canonical draft:
-https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/untagged-0493e080dff3dbb67542
+https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/untagged-62f76e3456840f95f366
 Compatibility-feed draft:
-https://github.com/CubeixRop/chatgpt-company-releases/releases/tag/untagged-9096a81f5913364e1f7e
+https://github.com/CubeixRop/chatgpt-company-releases/releases/tag/untagged-737f909bf069cbe8a2ab
 
 Both drafts contain the matching candidate10 full ZIP, one-app EXE, complete 1.1.6 repair ZIP, and signed update metadata. GitHub asset digests match the local prepared artifacts. The release descriptions now include a short step-by-step API-key setup tutorial and link to the real UI picture guide. The guide is not a release asset. No release has been published; do not infer publication from draft assets or untagged URLs.
 
