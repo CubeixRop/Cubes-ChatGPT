@@ -79,92 +79,92 @@ reports=[]
 with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     state=Path(td)/'main'
     s=Session(state,COMPANY_FAKE_DUPLICATE='1')
-    s.turns('A',1,79)
-    assert s.counter('A')['CompletedTurns']==79 and len(s.compacts('A'))==0
+    s.turns('A',1,94)
+    assert s.counter('A')['CompletedTurns']==94 and len(s.compacts('A'))==0
     # Drain the duplicate completion, then cross the boundary.
     s.call('test/barrier',{})
-    s.turns('A',80,80); s.wait_compact('A'); s.call('test/barrier',{})
-    assert s.counter('A')['CompletedTurns']==80 and len(s.compacts('A'))==1
-    s.turns('B',1,79); s.call('test/barrier',{})
+    s.turns('A',95,95); s.wait_compact('A'); s.call('test/barrier',{})
+    assert s.counter('A')['CompletedTurns']==95 and len(s.compacts('A'))==1
+    s.turns('B',1,94); s.call('test/barrier',{})
     assert len(s.compacts('B'))==0
-    s.turns('B',80,80); s.wait_compact('B'); s.call('test/barrier',{})
-    assert s.counter('B')['CompletedTurns']==80 and len(s.compacts('B'))==1
-    s.turns('A',81,120); s.call('test/barrier',{})
+    s.turns('B',95,95); s.wait_compact('B'); s.call('test/barrier',{})
+    assert s.counter('B')['CompletedTurns']==95 and len(s.compacts('B'))==1
+    s.turns('A',96,120); s.call('test/barrier',{})
     assert s.counter('A')['CompletedTurns']==120
     s.close()
-    # Persisted count survives process restart; exactly 60 more reaches A160.
+    # Persisted count survives process restart; exactly 70 more reaches A190.
     s=Session(state,COMPANY_FAKE_DUPLICATE='1')
-    s.turns('A',121,159); s.call('test/barrier',{})
-    assert len(s.compacts('A'))==0 and s.counter('A')['CompletedTurns']==159
-    s.turns('A',160,160); s.wait_compact('A'); s.call('test/barrier',{})
-    assert s.counter('A')['CompletedTurns']==160 and s.counter('A')['CompactedThrough']==160 and len(s.compacts('A'))==1
+    s.turns('A',121,189); s.call('test/barrier',{})
+    assert len(s.compacts('A'))==0 and s.counter('A')['CompletedTurns']==189
+    s.turns('A',190,190); s.wait_compact('A'); s.call('test/barrier',{})
+    assert s.counter('A')['CompletedTurns']==190 and s.counter('A')['CompactedThrough']==190 and len(s.compacts('A'))==1
     # Failed/interrupted turns, unrelated background turns and replay are excluded.
     for status in ('failed','interrupted'):
         rid='bad-'+status
         s.call('turn/start',{'threadId':'A','input':[],'testTurnId':rid,'testStatus':status})
         s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']==rid)
     s.call('test/event',{'event':{'method':'turn/completed','params':{'threadId':'A','turn':{'id':'background','status':'completed','items':[]}}}})
-    s.call('test/event',{'event':{'method':'turn/completed','params':{'threadId':'A','turn':{'id':'A-160','status':'completed','items':[]}}}})
-    assert s.counter('A')['CompletedTurns']==160
+    s.call('test/event',{'event':{'method':'turn/completed','params':{'threadId':'A','turn':{'id':'A-190','status':'completed','items':[]}}}})
+    assert s.counter('A')['CompletedTurns']==190
     response=s.call('test/echo',{'unicode':'你好','nested':{'hello':[1,2,3]}})
     assert response['result']['params']['unicode']=='你好'
     s.close()
     persisted=(state/'turn-counters.json').read_text()
     assert 'SYNTHETIC_SECRET' not in persisted and 'input' not in persisted and 'text' not in persisted
-    reports.append('PASS: A79/A80/A159/A160, independent B80, duplicates, restart, failed/interrupted/background exclusion, GUI JSON/Unicode, metadata-only storage')
+    reports.append('PASS: A94/A95/A189/A190, independent B95, duplicates, restart, failed/interrupted/background exclusion, GUI JSON/Unicode, metadata-only storage')
 
     s=Session(Path(td)/'failure',COMPANY_FAKE_COMPACT='fail-once')
-    s.turns('F',1,80); s.call('test/barrier',{})
-    assert s.counter('F')['Pending'] and s.counter('F')['CompletedTurns']==80
+    s.turns('F',1,95); s.call('test/barrier',{})
+    assert s.counter('F')['Pending'] and s.counter('F')['CompletedTurns']==95
     # Before the next user turn, retry; on success queued input is forwarded.
-    s.turns('F',81,81); s.call('test/barrier',{})
-    assert s.counter('F')['CompletedTurns']==81 and not s.counter('F')['Pending'] and len(s.compacts('F'))==2
+    s.turns('F',96,96); s.call('test/barrier',{})
+    assert s.counter('F')['CompletedTurns']==96 and not s.counter('F')['Pending'] and len(s.compacts('F'))==2
     s.close()
     reports.append('PASS: compaction JSON-RPC failure persists pending and retries; queued next user turn completes')
 
     s=Session(Path(td)/'held',COMPANY_FAKE_COMPACT='hold')
-    s.turns('H',1,80)
+    s.turns('H',1,95)
     s.call('test/barrier',{})
-    s.send('turn/start',{'threadId':'H','input':[],'testTurnId':'H-81'},'queued-user')
+    s.send('turn/start',{'threadId':'H','input':[],'testTurnId':'H-96'},'queued-user')
     s.call('test/barrier',{})
     assert not any(m.get('id')=='queued-user' for m in s.requests())
     s.call('test/release',{})
     # Release may have been consumed while waiting for the test/release response.
     if not any(m.get('id')=='queued-user' for m in s.seen): s.wait(lambda m:m.get('id')=='queued-user')
-    if not any(m.get('method')=='turn/completed' and m['params']['turn']['id']=='H-81' for m in s.seen): s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']=='H-81')
-    assert s.counter('H')['CompletedTurns']==81 and len(s.compacts('H'))==1
+    if not any(m.get('method')=='turn/completed' and m['params']['turn']['id']=='H-96' for m in s.seen): s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']=='H-96')
+    assert s.counter('H')['CompletedTurns']==96 and len(s.compacts('H'))==1
     requests=s.requests(); ci=next(i for i,m in enumerate(requests) if m.get('method')=='test/release'); ui=next(i for i,m in enumerate(requests) if m.get('id')=='queued-user')
     assert ci<ui
     s.close()
-    reports.append('PASS: immediate user turn91 is held until compaction completes, then forwarded exactly once')
+    reports.append('PASS: immediate user turn96 is held until compaction completes, then forwarded exactly once')
 
     s=Session(Path(td)/'late-failure',COMPANY_FAKE_COMPACT='hold-fail-once')
-    s.turns('L',1,80); s.call('test/barrier',{})
-    s.send('turn/start',{'threadId':'L','input':[],'testTurnId':'L-81'},'post-failure-user')
+    s.turns('L',1,95); s.call('test/barrier',{})
+    s.send('turn/start',{'threadId':'L','input':[],'testTurnId':'L-96'},'post-failure-user')
     s.call('test/release',{})
-    if not any(m.get('method')=='turn/completed' and m['params']['turn']['id']=='L-81' for m in s.seen): s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']=='L-81')
+    if not any(m.get('method')=='turn/completed' and m['params']['turn']['id']=='L-96' for m in s.seen): s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']=='L-96')
     s.wait_compact('L'); s.call('test/barrier',{})
-    assert s.counter('L')['CompletedTurns']==81 and s.counter('L')['CompactedThrough']==80 and len(s.compacts('L'))==2
-    s.turns('L',82,159); s.call('test/barrier',{}); assert len(s.compacts('L'))==2
-    s.turns('L',160,160); s.wait_compact('L'); s.call('test/barrier',{})
-    assert s.counter('L')['CompletedTurns']==160 and s.counter('L')['CompactedThrough']==160 and len(s.compacts('L'))==3
+    assert s.counter('L')['CompletedTurns']==96 and s.counter('L')['CompactedThrough']==95 and len(s.compacts('L'))==2
+    s.turns('L',97,189); s.call('test/barrier',{}); assert len(s.compacts('L'))==2
+    s.turns('L',190,190); s.wait_compact('L'); s.call('test/barrier',{})
+    assert s.counter('L')['CompletedTurns']==190 and s.counter('L')['CompactedThrough']==190 and len(s.compacts('L'))==3
     s.close()
-    reports.append('PASS: asynchronous failed compaction releases queued turn91, retries, and preserves next boundary at160')
+    reports.append('PASS: asynchronous failed compaction releases queued turn96, retries, and preserves next boundary at190')
 
     # Pending work also survives shutdown/restart without resetting the counter.
     s=Session(Path(td)/'pending',COMPANY_FAKE_COMPACT='fail-once')
-    s.turns('P',1,80); s.call('test/barrier',{}); assert s.counter('P')['Pending']; s.close()
+    s.turns('P',1,95); s.call('test/barrier',{}); assert s.counter('P')['Pending']; s.close()
     s=Session(Path(td)/'pending')
     s.call('thread/resume',{'threadId':'P'}); s.wait_compact('P'); s.call('test/barrier',{})
-    assert s.counter('P')['CompactedThrough']==80 and s.counter('P')['CompletedTurns']==80
+    assert s.counter('P')['CompactedThrough']==95 and s.counter('P')['CompletedTurns']==95
     s.close(); reports.append('PASS: pending compaction survives restart and resumes on chat load')
 
     s=Session(Path(td)/'watchdog',COMPANY_FAKE_COMPACT='hold',COMPANY_COMPACTION_TIMEOUT_SECONDS='1')
-    s.turns('W',1,80); s.call('test/barrier',{})
-    s.send('turn/start',{'threadId':'W','input':[],'testTurnId':'W-81'},'watchdog-user')
-    s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']=='W-81',timeout=12)
+    s.turns('W',1,95); s.call('test/barrier',{})
+    s.send('turn/start',{'threadId':'W','input':[],'testTurnId':'W-96'},'watchdog-user')
+    s.wait(lambda m:m.get('method')=='turn/completed' and m['params']['turn']['id']=='W-96',timeout=12)
     s.call('test/barrier',{})
-    assert s.counter('W')['CompletedTurns']==81 and s.counter('W')['Pending']
+    assert s.counter('W')['CompletedTurns']==96 and s.counter('W')['Pending']
     assert any(m.get('method')=='turn/interrupt' for m in s.requests())
     s.close()
     reports.append('PASS: stalled compaction watchdog interrupts, releases queued user turn, and preserves pending retry')
@@ -179,23 +179,23 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     reports.append('PASS: independent simultaneous app-server processes merge counters without losing another chat')
 
     s=Session(Path(td)/'late-response',COMPANY_FAKE_LATE_RESPONSE='1')
-    # Completion can race the start response. Still compact exactly at80.
-    for n in range(1,81):
+    # Completion can race the start response. Still compact exactly at95.
+    for n in range(1,96):
         s.call('turn/start',{'threadId':'R','input':[],'testTurnId':'R-%d'%n})
     s.wait_compact('R'); s.call('test/barrier',{})
-    assert s.counter('R')['CompletedTurns']==80 and len(s.compacts('R'))==1
-    s.close(); reports.append('PASS: completion-before-start-response ordering still compacts at80')
+    assert s.counter('R')['CompletedTurns']==95 and len(s.compacts('R'))==1
+    s.close(); reports.append('PASS: completion-before-start-response ordering still compacts at95')
 
     state=Path(td)/'sampling'
     s=Session(state)
     s.held_turn('S','single-user-turn')
-    for n in range(1,80):s.usage('S','single-user-turn',n*13,duplicate=True)
+    for n in range(1,95):s.usage('S','single-user-turn',n*13,duplicate=True)
     s.held_turn('OTHER','other-active')
     for n in range(1,11):s.usage('OTHER','other-active',n*13)
-    assert s.counter('S')['ModelResponsesSinceCompaction']==79 and len(s.compacts('S'))==0
+    assert s.counter('S')['ModelResponsesSinceCompaction']==94 and len(s.compacts('S'))==0
     assert s.counter('OTHER')['ModelResponsesSinceCompaction']==10
-    s.usage('S','single-user-turn',80*13,duplicate=True)
-    assert s.counter('S')['Pending'] and s.counter('S')['ModelResponsesSinceCompaction']==80
+    s.usage('S','single-user-turn',95*13,duplicate=True)
+    assert s.counter('S')['Pending'] and s.counter('S')['ModelResponsesSinceCompaction']==95
     assert not s.compacts('S'),'Sampling threshold must not interrupt active work'
     s.finish('S','single-user-turn');s.wait_compact('S');s.call('test/barrier',{})
     assert s.counter('S')['CompletedTurns']==1 and s.counter('S')['CompactedThrough']==0
@@ -204,24 +204,24 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     s.close()
     s=Session(state)
     s.call('thread/resume',{'threadId':'S'})
-    s.usage('S','single-user-turn',80*13,duplicate=True)
+    s.usage('S','single-user-turn',95*13,duplicate=True)
     assert s.counter('S')['ModelResponsesSinceCompaction']==0 and not s.compacts('S')
     s.close()
-    reports.append('PASS:80 distinct model-usage snapshots in one userturn compact onlywhenidle; duplicate/restart replay and independentchats deduplicated; user80 cadence unchanged')
+    reports.append('PASS:95 distinct model-usage snapshots in one userturn compact onlywhenidle; duplicate/restart replay and independentchats deduplicated; user95 cadence unchanged')
 
     state=Path(td)/'sampling-pending'
     s=Session(state,COMPANY_FAKE_COMPACT='fail-once')
     s.held_turn('SP','sp-active')
-    for n in range(1,81):s.usage('SP','sp-active',n*15)
+    for n in range(1,96):s.usage('SP','sp-active',n*15)
     s.finish('SP','sp-active');s.call('test/barrier',{})
-    assert s.counter('SP')['Pending'] and s.counter('SP')['ModelResponsesSinceCompaction']==80
+    assert s.counter('SP')['Pending'] and s.counter('SP')['ModelResponsesSinceCompaction']==95
     s.close()
     s=Session(state)
     s.call('thread/resume',{'threadId':'SP'});s.wait_compact('SP');s.call('test/barrier',{})
     assert not s.counter('SP')['Pending'] and s.counter('SP')['ModelResponsesSinceCompaction']==0
     assert s.counter('SP')['CompletedTurns']==1
     s.close()
-    reports.append('PASS: failed sampling compaction retainspending80 acrossrestart; proven successful retry resets onlymodelcount')
+    reports.append('PASS: failed sampling compaction retainspending95 acrossrestart; proven successful retry resets onlymodelcount')
 
     limit_error={'message':'HTTP400 {"error":{"type":"invalid_request_error","code":"session_turn_limit_exceeded","message":"PROVIDER_ERROR_TEXT_MUST_NOT_BE_PERSISTED"}}','codexErrorInfo':'badRequest'}
     s=Session(Path(td)/'limit-recovery')
@@ -264,11 +264,11 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     s.call('thread/compact/start',{'threadId':'MANUAL'});s.wait_compact('MANUAL');s.call('test/barrier',{})
     assert s.counter('MANUAL')['ModelResponsesSinceCompaction']==0
     assert s.counter('MANUAL')['CompletedTurns']==50 and s.counter('MANUAL')['CompactedThrough']==0
-    s.turns('MANUAL',51,79);s.call('test/barrier',{});assert len(s.compacts('MANUAL'))==1
-    s.turns('MANUAL',80,80);s.wait_compact('MANUAL');s.call('test/barrier',{})
-    assert s.counter('MANUAL')['CompactedThrough']==80 and len(s.compacts('MANUAL'))==2
+    s.turns('MANUAL',51,94);s.call('test/barrier',{});assert len(s.compacts('MANUAL'))==1
+    s.turns('MANUAL',95,95);s.wait_compact('MANUAL');s.call('test/barrier',{})
+    assert s.counter('MANUAL')['CompactedThrough']==95 and len(s.compacts('MANUAL'))==2
     s.close()
-    reports.append('PASS: successfulmanualcompaction resetsmodelbudget whileoriginalcompleted-user80 schedule remainsfixed')
+    reports.append('PASS: successfulmanualcompaction resetsmodelbudget whileoriginalcompleted-user95 schedule remainsfixed')
 
     s=Session(Path(td)/'manual-failed',COMPANY_FAKE_COMPACT='hold-fail-once')
     for n in range(1,11):s.usage('MF','earlier',n*20)
@@ -280,10 +280,30 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     reports.append('PASS: failedmanualcompaction neverresetsmodelcount orcountsitsownusage')
 
     state=Path(td)/'legacy';state.mkdir()
-    (state/'turn-counters.json').write_text(json.dumps({'Version':1,'Chats':{'OLD':{'CompletedTurns':79,'CompactedThrough':0,'Pending':False,'CompletedTurnIds':['OLD-%d'%n for n in range(1,80)],'UserTurnIds':[],'IgnoredTurnIds':[]}}}))
-    s=Session(state);s.turns('OLD',80,80);s.wait_compact('OLD');s.call('test/barrier',{})
-    assert s.counter('OLD')['CompletedTurns']==80 and s.counter('OLD')['CompactedThrough']==80 and s.counter('OLD')['ModelResponsesSinceCompaction']==0
+    (state/'turn-counters.json').write_text(json.dumps({'Version':1,'Chats':{'OLD':{'CompletedTurns':94,'CompactedThrough':0,'Pending':False,'CompletedTurnIds':['OLD-%d'%n for n in range(1,95)],'UserTurnIds':[],'IgnoredTurnIds':[]}}}))
+    s=Session(state);s.turns('OLD',95,95);s.wait_compact('OLD');s.call('test/barrier',{})
+    assert s.counter('OLD')['CompletedTurns']==95 and s.counter('OLD')['CompactedThrough']==95 and s.counter('OLD')['ModelResponsesSinceCompaction']==0
     s.close();reports.append('PASS: oldVersion1 counterfiles migrate withoutlosingcompleted-usercounts')
+
+    # Real previous releases recorded multiples of80. Preserve their counts,
+    # but use the new absolute95/190 boundaries instead of waiting until175/255.
+    for old_boundary, next_boundary in ((80,95),(160,190)):
+        state=Path(td)/('old80-cadence-'+str(old_boundary));state.mkdir()
+        name='UPGRADE-'+str(old_boundary)
+        (state/'turn-counters.json').write_text(json.dumps({'Version':1,'Chats':{name:{
+            'CompletedTurns':old_boundary,'CompactedThrough':old_boundary,
+            'Pending':False,'CompletedTurnIds':[name+'-'+str(n) for n in range(1,old_boundary+1)],
+            'UserTurnIds':[],'IgnoredTurnIds':[]}}}))
+        s=Session(state);s.call('thread/resume',{'threadId':name});s.call('test/barrier',{})
+        assert s.counter(name)['CompletedTurns']==old_boundary and not s.compacts(name)
+        s.turns(name,old_boundary+1,next_boundary-1);s.call('test/barrier',{})
+        assert not s.compacts(name) and s.counter(name)['CompletedTurns']==next_boundary-1
+        s.close();s=Session(state)
+        s.turns(name,next_boundary,next_boundary);s.wait_compact(name);s.call('test/barrier',{})
+        assert s.counter(name)['CompletedTurns']==next_boundary and s.counter(name)['CompactedThrough']==next_boundary
+        assert len(s.compacts(name))==1
+        s.close()
+    reports.append('PASS: upgrade preserves old80/160 counters and uses95/190 boundaries acrossrestart withoutreset orduplicatecompaction')
 
     s=Session(Path(td)/'usage-optout')
     s.call('initialize',{'clientInfo':{'name':'test','version':'1'},'capabilities':{'optOutNotificationMethods':['thread/tokenUsage/updated','error','item/started','turn/completed','unrelated/notification']}})
@@ -315,7 +335,7 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
         assert turn in s.counter(thread)['IgnoredTurnIds'] and s.counter(thread)['CompletedTurns']==0
         # A terminal turn is idle even when its turn/start response arrives last.
         # Crossing the usage threshold must compact immediately, not stay busy.
-        for n in range(1,81):s.usage(thread,turn,n*17)
+        for n in range(1,96):s.usage(thread,turn,n*17)
         s.wait_compact(thread);s.call('test/barrier',{})
         assert len(s.compacts(thread))==1 and not s.counter(thread)['Pending']
         assert s.counter(thread)['ModelResponsesSinceCompaction']==0

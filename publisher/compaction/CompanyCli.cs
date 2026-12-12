@@ -70,7 +70,7 @@ public static class CompanyCli {
     private static CounterFile Counters;
     private static string CounterPath;
     private static bool Enabled = true;
-    private const int Interval = 80;
+    private const int Interval = 95;
     private static bool StorageWarning;
     private static Mutex StorageMutex;
     private static int CompactTimeoutSeconds = 180;
@@ -157,7 +157,9 @@ public static class CompanyCli {
         foreach (string response in c.ModelResponseIds) if (!c.CompactedModelResponseIds.Contains(response)) c.ModelResponsesSinceCompaction++;
         c.LimitRepairPending = false;
         foreach (string turn in c.LimitTurnIds) if (!c.RepairedLimitTurnIds.Contains(turn)) { c.LimitRepairPending = true; break; }
-        c.Pending = c.CompletedTurns - c.CompactedThrough >= Interval || c.ModelResponsesSinceCompaction >= Interval || c.LimitRepairPending;
+        // Keep absolute per-chat boundaries when upgrading from an older interval.
+        // For example, compactedThrough=80 must next reach95, not175.
+        c.Pending = (c.CompletedTurns / Interval) * Interval > c.CompactedThrough || c.ModelResponsesSinceCompaction >= Interval || c.LimitRepairPending;
     }
     private static void MergeIds(List<string> local, List<string> other) {
         foreach (string id in other) if (!local.Contains(id)) local.Add(id);

@@ -1,6 +1,6 @@
 # Cube-GPT
 
-Cube-GPT is a Windows company distribution with an in-app API key manager, a shared request manager, signed app updates, and automatic context compaction every 80 completed turns per chat. Each colleague supplies their own provider credential. The distribution contains no copied chats or saved credentials.
+Cube-GPT is a Windows company distribution with an in-app API key manager, a shared request manager, signed app updates, and automatic context compaction every 95 completed turns per chat. Each colleague supplies their own provider credential. The distribution contains no copied chats or saved credentials.
 
 The 1.1.7 implementation is being verified. Use the [published releases](https://github.com/CubeixRop/Cubes-ChatGPT/releases) for available downloads. A version is ready only when its release is published.
 
@@ -63,7 +63,7 @@ Ask **Create an image of a blue cube on a desk.** Image creation is enabled in c
 
 To change local tool access, close Cube-GPT and open **Cube-GPT Access Settings** from the desktop. Choose **Standard access** or **Full access**, review the description, and save. Full access allows local tools broader access to files and commands under your Windows account. It does not grant provider model or image permissions.
 
-Each chat requests compaction after its 80th, 160th, 240th, and later completed user turns. Retries and credential changes do not count as extra completed turns or reset that schedule. Failed and interrupted turns do not increase it. Counts persist across restarts. Compaction runs at an idle boundary and summarizes older context, so keep essential details in files or instructions. An additional observed model-response budget and explicit provider turn-limit repair can request earlier compaction; see the [compaction implementation](publisher/compaction/README.md) for boundaries and limitations.
+Each chat requests compaction after its 95th, 190th, 285th, and later completed user turns. Retries and credential changes do not count as extra completed turns or reset that schedule. Failed and interrupted turns do not increase it. Counts persist across restarts. Compaction runs at an idle boundary and summarizes older context, so keep essential details in files or instructions. An additional observed model-response budget and explicit provider turn-limit repair can request earlier compaction; see the [compaction implementation](publisher/compaction/README.md) for boundaries and limitations.
 
 ## Automatic updates and repair
 
