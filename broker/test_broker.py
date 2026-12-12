@@ -7,6 +7,7 @@ import gzip
 import http.client
 import http.server
 import json
+import os
 import pathlib
 import socket
 import subprocess
@@ -16,9 +17,10 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent
-EXE = ROOT / 'build' / 'company-broker.exe'
+EXE = pathlib.Path(os.environ.get('COMPANY_BROKER_TEST_OUTPUT', str(ROOT / 'build' / 'company-broker.exe')))
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -89,19 +91,26 @@ class BrokerTests(unittest.TestCase):
         self.process = None
         self.start()
 
-    def start(self, *extra, default_model='fixture-model'):
+    def start(self, *extra, default_model='fixture-model', catalog_url=None):
         self.session_path.unlink(missing_ok=True)
+        settings_file = None
+        if catalog_url is not None:
+            settings_file = self.profile / ('.provider-start-' + uuid.uuid4().hex + '.dpapi')
+            settings_file.write_bytes(self.fixture_dpapi(json.dumps({'modelCatalogUrl': catalog_url}).encode(), protect=True))
         self.process = subprocess.Popen([
             str(EXE), '--profile', str(self.profile), '--provider',
             f'http://127.0.0.1:{self.server.server_port}/v1',
             *(['--model', default_model] if default_model is not None else []), '--session', str(self.session_path),
             '--test-upstream-http', '--capacity-policy', str(self.policy),
             '--test-recovery-seconds', '2', *extra,
+            *(['--provider-settings-file', str(settings_file)] if settings_file else []),
         ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             if self.session_path.exists():
                 self.session = json.loads(self.session_path.read_text())
+                if settings_file:
+                    settings_file.unlink()
                 return
             if self.process.poll() is not None:
                 raise RuntimeError(self.process.communicate())
@@ -652,6 +661,78 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.call('/v1/models')[0], 200)
         self.assertEqual(self.admin('state')['pool']['assignments'], [])
         self.assertEqual(self.request()[1]['error']['code'], 'no_enabled_keys')
+
+    def test_configured_catalog_destination_query_and_auth_are_preserved_privately(self):
+        other = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
+        other.daemon_threads = True
+        other.calls, other.request_headers, other.behaviours = [], [], {}
+        other.lock = threading.Lock()
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        try:
+            self.stop()
+            url = f'http://127.0.0.1:{other.server_port}/custom?access=fixture%2Fvalue%26tail&client_version=old'
+            self.start(catalog_url=url)
+            self.keys()
+            before = self.session_path.read_text()
+            status, result = self.call('/v1/model-catalog?client_version=new')
+            self.assertEqual(status, 200, result)
+            self.assertEqual(other.calls[0][1], '/custom?access=fixture%2Fvalue%26tail&client_version=old&client_version=new')
+            self.assertEqual(other.calls[0][0], 'fixture-primary')
+            self.assertNotIn(self.session['token'], json.dumps(other.request_headers))
+            self.assertNotIn('access=', before)
+            self.assertEqual(self.call('/admin', {'op': 'discover', 'id': self.admin('state')['keys'][0]['id']})[0], 200)
+            self.assertEqual(self.server.calls[-1][1], '/v1/models')
+            for path, body in (('/v1/model-catalog/other', None), ('/v1/model-catalog', {})):
+                self.assertIn(self.call(path, body)[0], (404, 405))
+            self.assertEqual(len(other.calls), 1)
+        finally:
+            other.shutdown(); other.server_close()
+
+    def test_catalog_errors_do_not_poison_provider_health_or_follow_redirects(self):
+        first, second = self.keys()
+        for status, code in ((401, 'invalid_api_key'), (429, 'fixture_shared_capacity')):
+            self.server.behaviours['fixture-primary'] = lambda h, p, status=status, code=code: h.reply(status, {'error': {'code': code}})
+            self.assertEqual(self.call('/v1/model-catalog')[0], status)
+            self.assertEqual(self.admin('state')['keys'][0]['status'], 'Ready')
+            self.assertNotIn('fixture-fallback', [c[0] for c in self.server.calls])
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(302, {}, {'Location': 'http://127.0.0.1:1/private-catalog'})
+        self.assertEqual(self.call('/v1/model-catalog')[0], 502)
+        self.assertEqual(len(self.server.calls), 3)
+        self.server.behaviours.clear()
+        self.assertEqual(self.request()[0], 200)
+
+    def test_cancel_and_disconnect_abort_accepted_idle_reads_and_release_allocation(self):
+        self.keys()
+        entered, disconnected = threading.Event(), threading.Event()
+        def idle(h, p):
+            h.send_response(200); h.send_header('Content-Type', 'text/event-stream')
+            h.send_header('Transfer-Encoding', 'chunked'); h.end_headers()
+            h.wfile.write(b'3\r\n:\n\n\r\n'); h.wfile.flush(); entered.set()
+            h.connection.settimeout(5)
+            try:
+                self.assertEqual(h.connection.recv(1), b'')
+                disconnected.set()
+            except OSError:
+                pass
+        self.server.behaviours['fixture-primary'] = idle
+        for close_client in (False, True):
+            entered.clear(); disconnected.clear()
+            port = int(self.session['baseUrl'].split(':')[2].split('/')[0])
+            connection = socket.create_connection(('127.0.0.1', port), timeout=5)
+            body = json.dumps({'model': 'fixture-model', 'input': 'Synthetic idle cancellation'}).encode()
+            connection.sendall((f'POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {self.session["token"]}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n').encode() + body)
+            self.assertTrue(entered.wait(3))
+            if close_client:
+                connection.close()
+            else:
+                request = self.admin('state')['requests'][0]
+                self.admin('cancel', requestId=request['requestId'])
+            self.assertTrue(disconnected.wait(3), 'Accepted upstream read was not aborted')
+            deadline = time.monotonic() + 3
+            while self.admin('state')['requests'] and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertEqual(self.admin('state')['requests'], [])
+            connection.close()
 
     def test_catalog_auth_and_listing_denial_do_not_rotate_or_mark_model_denied(self):
         first, second = self.keys()

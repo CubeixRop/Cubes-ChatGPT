@@ -66,6 +66,7 @@ namespace CubeGpt.Broker {
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         static Library State;
         static string Profile, Store, Endpoint, DefaultModel, Token, Session;
+        static Uri ModelCatalog;
         static Dictionary<string, DateTime> Cooldowns = new Dictionary<string, DateTime>();
         static Dictionary<string, int> Inflight = new Dictionary<string, int>();
         static Dictionary<string, string> Capacity = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -386,12 +387,24 @@ namespace CubeGpt.Broker {
                 }
             }
         }
-        static HttpWebRequest Upstream(string path, string method, string secret) {
+        static HttpWebRequest Upstream(string path, string method, string secret, bool nativeCatalog = false, bool credentialProbe = false) {
             Uri uri = new Uri(Endpoint + path);
-            if (uri.GetLeftPart(UriPartial.Authority) != new Uri(Endpoint).GetLeftPart(UriPartial.Authority)) throw new BrokerError(400, "invalid_destination", "Provider destination mismatch.");
+            if (nativeCatalog) {
+                // Destination comes only from the startup profile. Preserve its
+                // escaped query and append the native runtime's query additions.
+                // Explicit cross-origin catalogs used provider auth in the native
+                // runtime too; never send the local session capability upstream.
+                int query = path.IndexOf('?');
+                string addition = query < 0 ? "" : path.Substring(query + 1);
+                string target = ModelCatalog.AbsoluteUri;
+                if (addition.Length > 0) target += (ModelCatalog.Query.Length > 0 ? "&" : "?") + addition;
+                uri = new Uri(target);
+            } else if (uri.GetLeftPart(UriPartial.Authority) != new Uri(Endpoint).GetLeftPart(UriPartial.Authority)) throw new BrokerError(400, "invalid_destination", "Provider destination mismatch.");
             HttpWebRequest h = (HttpWebRequest)WebRequest.Create(uri);
             h.Method = method; h.AllowAutoRedirect = false; h.Proxy = null; h.KeepAlive = true;
-            h.Timeout = 600000; h.ReadWriteTimeout = 600000; h.AllowWriteStreamBuffering = false;
+            // Native stream_idle_timeout_ms remains authoritative. The existing
+            // cancellation/disconnect watcher aborts blocked network operations.
+            h.Timeout = credentialProbe ? 600000 : Timeout.Infinite; h.ReadWriteTimeout = credentialProbe ? 600000 : Timeout.Infinite; h.AllowWriteStreamBuffering = false;
             h.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             h.Headers[HttpRequestHeader.Authorization] = "Bearer " + secret;
             return h;
@@ -403,7 +416,7 @@ namespace CubeGpt.Broker {
             try {
                 while (true) {
                     KeyRecord key = Allocate(pending, client, id);
-                    HttpWebRequest h = Upstream("/models", "GET", key.secret);
+                    HttpWebRequest h = Upstream("/models", "GET", key.secret, false, true);
                     h.UserAgent = "Cube-GPT/1.1.7"; h.Accept = "application/json";
                     bool finished = false;
                     Thread cancel = new Thread(() => {
@@ -676,7 +689,9 @@ namespace CubeGpt.Broker {
         static void Proxy(Request client) {
             if (client.method != "GET" && client.method != "POST" && client.method != "DELETE") throw new BrokerError(405, "method_not_allowed", "Unsupported provider method.");
             string suffix = client.path.Substring(3);
-            if (!Regex.IsMatch(suffix, @"^/(responses(?:/compact)?|models(?:/[^/?]+)?|images/(?:generations|edits)|files(?:/[^/?]+(?:/content)?)?)(?:\?[^\r\n]*)?$")) throw new BrokerError(404, "unsupported_provider_path", "This provider operation is not supported by the local manager.");
+            if (!Regex.IsMatch(suffix, @"^/(responses(?:/compact)?|model-catalog|models(?:/[^/?]+)?|images/(?:generations|edits)|files(?:/[^/?]+(?:/content)?)?)(?:\?[^\r\n]*)?$")) throw new BrokerError(404, "unsupported_provider_path", "This provider operation is not supported by the local manager.");
+            bool nativeCatalog = Regex.IsMatch(suffix, "^/model-catalog(?:\\?[^\\r\\n]*)?$");
+            if (nativeCatalog && (client.method != "GET" || client.body.Length != 0)) throw new BrokerError(405, "method_not_allowed", "Catalog discovery requires GET without a body.");
             Dictionary<string, object> body = null;
             string contentEncoding = GetHeader(client, "Content-Encoding");
             if (contentEncoding.Length > 0 && !contentEncoding.Equals("identity", StringComparison.OrdinalIgnoreCase))
@@ -684,7 +699,7 @@ namespace CubeGpt.Broker {
             if (client.body.Length > 0 && GetHeader(client, "Content-Type").StartsWith("application/json", StringComparison.OrdinalIgnoreCase)) {
                 body = ParseJson(client.body);
             }
-            bool discovery = client.method == "GET" && Regex.IsMatch(suffix, "^/models(?:/[^/?]+)?(?:\\?[^\\r\\n]*)?$");
+            bool discovery = client.method == "GET" && (nativeCatalog || Regex.IsMatch(suffix, "^/models(?:/[^/?]+)?(?:\\?[^\\r\\n]*)?$"));
             bool neutralFile = String.IsNullOrEmpty(DefaultModel) && Regex.IsMatch(suffix, "^/files(?:/[^/?]+(?:/content)?)?(?:\\?[^\\r\\n]*)?$");
             string model = discovery || neutralFile ? "" : body == null ? DefaultModel : Model(body), pinned = null;
             if (body == null && GetHeader(client, "Content-Type").StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase)) {
@@ -729,7 +744,7 @@ namespace CubeGpt.Broker {
             try {
                 while (true) {
                     KeyRecord key = Allocate(r, client, pinned);
-                    HttpWebRequest h = Upstream(suffix, client.method, key.secret);
+                    HttpWebRequest h = Upstream(suffix, client.method, key.secret, nativeCatalog);
                     bool finished = false;
                     Thread cancel = new Thread(() => {
                         while (!Volatile.Read(ref finished)) {
@@ -758,7 +773,9 @@ namespace CubeGpt.Broker {
                             int status = (int)response.StatusCode;
                             if (status >= 300) {
                                 byte[] error = ReadLimited(response.GetResponseStream(), 1048576);
-                                string scope = CapacityScope(response, error);
+                                // A configured metadata service cannot establish
+                                // generation-provider capacity or credential health.
+                                string scope = nativeCatalog ? null : CapacityScope(response, error);
                                 if (scope != null) {
                                     lock (Gate) { if (!r.deadline.HasValue) r.deadline = DateTime.UtcNow.AddSeconds(RecoverySeconds); r.rejected.Add(key.id); }
                                     string cooldownScope = r.libraryScope ? scope == "credential-model" ? "credential" : scope == "model" ? "endpoint" : scope : scope;
@@ -769,12 +786,13 @@ namespace CubeGpt.Broker {
                                 lock (Gate) {
                                     KeyRecord saved = State.keys.Find(k => k.id == key.id);
                                     if (saved != null && saved.secret == key.secret) {
-                                        if (status == 401) saved.invalid = true;
+                                        if (status == 401 && !nativeCatalog) saved.invalid = true;
                                         if (!r.libraryScope && (status == 403 || status == 404) && ModelDenied(error)) saved.deniedModels[model] = true;
-                                        if (status == 401 || (!r.libraryScope && (status == 403 || status == 404) && ModelDenied(error))) Save();
+                                        if ((status == 401 && !nativeCatalog) || (!r.libraryScope && (status == 403 || status == 404) && ModelDenied(error))) Save();
                                     }
                                 }
                                 // Never expose upstream redirects or raw error bodies that may echo secrets.
+                                if (nativeCatalog) throw new BrokerError(status >= 300 && status < 400 ? 502 : status, "catalog_unavailable", "The configured model catalog could not be read. Check its availability and configuration. Provider credential health and model execution permission were not changed; no redirect or automatic credential switch was followed.");
                                 if (discovery && status == 403) throw new BrokerError(403, "model_listing_denied", "This credential cannot list provider models. Permission to execute a selected model or tool has not been determined. Use Check models for a different saved credential.");
                                 throw ProviderError(status, error, key.secret);
                             }
@@ -784,7 +802,7 @@ namespace CubeGpt.Broker {
                             if (jsonResponse && !sse) {
                                 // Persist object ownership before returning remote IDs to a caller.
                                 byte[] content = ReadLimited(response.GetResponseStream(), 67108864);
-                                ObserveObjects(content, key);
+                                if (!nativeCatalog) ObserveObjects(content, key);
                                 WriteHead(client, status, response.ContentType, true, r.id);
                                 WriteChunk(client.stream, content, content.Length);
                                 client.stream.Write(Utf8.GetBytes("0\r\n\r\n"), 0, 5); client.stream.Flush();
@@ -792,7 +810,7 @@ namespace CubeGpt.Broker {
                             }
                             WriteHead(client, status, response.ContentType ?? "application/octet-stream", true, r.id);
                             using (Stream input = response.GetResponseStream())
-                            using (SseOwnershipObserver observer = sse ? new SseOwnershipObserver(key) : null) {
+                            using (SseOwnershipObserver observer = sse && !nativeCatalog ? new SseOwnershipObserver(key) : null) {
                                 byte[] chunk = new byte[16384]; int n;
                                 while ((n = input.Read(chunk, 0, chunk.Length)) != 0) {
                                     if (r.cancelled || client.Closed) throw new IOException("Client disconnected.");
@@ -926,12 +944,41 @@ namespace CubeGpt.Broker {
             Mutex mutex = null;
             try {
                 Dictionary<string, string> options = new Dictionary<string, string>();
-                bool importLegacy = false;
-                for (int i = 0; i < args.Length; i++) { if (args[i] == "--test-upstream-http") { TestHttp = true; continue; } if (args[i] == "--import-legacy") { importLegacy = true; continue; } if (i + 1 >= args.Length || !args[i].StartsWith("--")) throw new ArgumentException("Invalid manager arguments."); options.Add(args[i], args[++i]); }
+                bool importLegacy = false, settingsInput = false;
+                for (int i = 0; i < args.Length; i++) { if (args[i] == "--test-upstream-http") { TestHttp = true; continue; } if (args[i] == "--import-legacy") { importLegacy = true; continue; } if (args[i] == "--provider-settings-stdin") { settingsInput = true; continue; } if (i + 1 >= args.Length || !args[i].StartsWith("--")) throw new ArgumentException("Invalid manager arguments."); options.Add(args[i], args[++i]); }
                 Profile = Path.GetFullPath(options["--profile"]); Store = Path.Combine(Profile, "api-keys.dpapi"); Session = Path.GetFullPath(options["--session"]); options.TryGetValue("--model", out DefaultModel);
                 Uri provider;
                 if (!Uri.TryCreate(options["--provider"].TrimEnd('/'), UriKind.Absolute, out provider) || provider.UserInfo.Length > 0 || provider.Query.Length > 0 || provider.Fragment.Length > 0 || (provider.Scheme != "https" && !(TestHttp && provider.Scheme == "http" && provider.IsLoopback))) throw new ArgumentException("The provider must be an HTTPS endpoint.");
                 Endpoint = provider.AbsoluteUri.TrimEnd('/');
+                ModelCatalog = new Uri(Endpoint + "/models");
+                string settingsFile;
+                bool settingsFileInput = options.TryGetValue("--provider-settings-file", out settingsFile);
+                if (settingsInput && settingsFileInput) throw new ArgumentException("Ambiguous catalog configuration.");
+                if (settingsInput || settingsFileInput) {
+                    byte[] settingsBytes;
+                    if (settingsFileInput) {
+                        string settingsPath = Path.GetFullPath(settingsFile);
+                        PlainPath(settingsPath);
+                        if (Path.GetDirectoryName(settingsPath) != Profile || !Regex.IsMatch(Path.GetFileName(settingsPath), @"^\.provider-start-[a-f0-9]{32}\.dpapi$")) throw new ArgumentException("Invalid catalog configuration.");
+                        byte[] encrypted;
+                        using (FileStream input = new FileStream(settingsPath, FileMode.Open, FileAccess.Read, FileShare.Read)) encrypted = ReadLimited(input, 131072);
+                        try { settingsBytes = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser); }
+                        finally { Array.Clear(encrypted, 0, encrypted.Length); }
+                    } else settingsBytes = ReadLimited(Console.OpenStandardInput(), 65536);
+                    Dictionary<string, object> settings;
+                    try { if (settingsBytes.Length > 65536) throw new ArgumentException("Invalid catalog configuration."); settings = ParseJson(settingsBytes); }
+                    finally { Array.Clear(settingsBytes, 0, settingsBytes.Length); }
+                    if (settings.Keys.Any(k => k != "modelCatalogUrl")) throw new ArgumentException("Invalid catalog configuration.");
+                    object value = Get(settings, "modelCatalogUrl");
+                    if (value != null && !(value is string)) throw new ArgumentException("Invalid catalog configuration.");
+                    string configured = value as string;
+                    if (!String.IsNullOrEmpty(configured)) {
+                        Uri catalog;
+                        if (configured.Length > 16384 || !Uri.TryCreate(configured, UriKind.Absolute, out catalog) || catalog.UserInfo.Length > 0 || catalog.Fragment.Length > 0 ||
+                            (catalog.Scheme != "https" && !(TestHttp && catalog.Scheme == "http" && catalog.IsLoopback))) throw new ArgumentException("The model catalog must be an HTTPS endpoint.");
+                        ModelCatalog = catalog;
+                    }
+                }
                 bool owns; mutex = new Mutex(true, "Local\\CubeGptBroker-" + ObjectId(Profile.ToUpperInvariant()).Replace('/', '_').Replace('+', '-'), out owns);
                 if (!owns) throw new IOException("A local key manager already owns this profile.");
                 // OpenAI's documented temporary rate errors have conservatively endpoint-wide scope.

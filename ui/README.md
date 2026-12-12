@@ -70,10 +70,11 @@ does not claim that an in-flight generation survives a process restart. The
 helper does not forcibly terminate processes if a normal quit is refused.
 Only Electron's final `quit` event sends a matching per-worker acknowledgement
 through a private stdin pipe. A user close, pipe EOF without acknowledgement,
-invalid acknowledgement or canceled quit never authorizes relaunch. If normal
-quit is refused, a 15-second watchdog clears the ready state, cancels the stale
-helper and resumes checks after cleanup. A manual exit before that watchdog
-also clears the canceled automatic restart's intent. Cancellation aborts network IO and
+invalid acknowledgement or canceled quit never authorizes relaunch. A prevented
+`before-quit` event cancels restart intent. The vendor's legitimate `will-quit`
+service drain and subsequent recursive quit retain it, including slow drains.
+After the exact owner exits, the helper bounds the final acknowledgement drain.
+Cancellation aborts network IO and
 cooperatively unwinds hashing/extraction so the existing `finally` blocks remove
 only that attempt's incomplete download/stage; it does not hard-kill the helper.
 Read-only native update IPC accepts only trusted main frames. All added UI

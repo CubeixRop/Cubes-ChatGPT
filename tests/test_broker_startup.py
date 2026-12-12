@@ -16,6 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CSC = Path(os.environ.get("WINDIR", "C:/Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+BROKER_EXE = Path(os.environ.get("COMPANY_BROKER_UNDER_TEST", str(ROOT / "broker/build/company-broker.exe")))
 
 
 class BrokerStartupTests(unittest.TestCase):
@@ -118,7 +119,7 @@ public static class LaunchProbe {
         selected = next(v for v in values if v.startswith("model_providers="))
         override = tomllib.loads(selected)["model_providers"]["Company.Custom"]
         self.assertEqual(override["base_url"], "http://127.0.0.1:18741/v1")
-        self.assertEqual(override["model_catalog_url"], "http://127.0.0.1:18741/v1/models")
+        self.assertEqual(override["model_catalog_url"], "http://127.0.0.1:18741/v1/model-catalog")
         self.assertEqual(override["request_max_retries"], 0)
         self.assertEqual(override["stream_max_retries"], 0)
         self.assertFalse(override["supports_websockets"])
@@ -194,13 +195,13 @@ public static class LaunchProbe {
                 finally:
                     server.shutdown(); server.server_close()
 
-    @unittest.skipUnless((ROOT / "broker/build/company-broker.exe").exists(), "build the broker before startup lifecycle checks")
+    @unittest.skipUnless(BROKER_EXE.exists(), "build the broker before startup lifecycle checks")
     def test_powershell_broker_start_owner_transfer_shutdown_and_legacy_migration(self):
         with tempfile.TemporaryDirectory(dir=self.path) as temp:
             temp = Path(temp)
             bundle = temp / "bundle"; bundle.mkdir()
             profile = temp / "profile"; profile.mkdir()
-            shutil.copy2(ROOT / "broker/build/company-broker.exe", bundle / "company-broker.exe")
+            shutil.copy2(BROKER_EXE, bundle / "company-broker.exe")
             script = temp / "start.ps1"
             quote = lambda value: "'" + str(value).replace("'", "''") + "'"
             script.write_text("""$ErrorActionPreference='Stop'
@@ -209,7 +210,7 @@ $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile(SOURCE,[ref]$tokens,[ref]$errors)
 foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) { . ([scriptblock]::Create($node.Extent.Text)) }
 [IO.File]::WriteAllText(LEGACY,(ConvertFrom-SecureString (ConvertTo-SecureString 'fixture-legacy-credential' -AsPlainText -Force)))
-$provider=[pscustomobject]@{BaseUrl='https://api.openai.com/v1'; DefaultModel='gpt-6.1-sol'; ProviderId='OpenAI'}
+$provider=[pscustomobject]@{BaseUrl='https://api.openai.com/v1'; DefaultModel='gpt-6.1-sol'; ProviderId='OpenAI'; SensitiveModelCatalogUrl='https://catalog.example.test/models?fixture_private=synthetic'}
 $session=Start-CompanyBroker BUNDLE PROFILE $provider $false
 Invoke-CompanyBrokerAdmin $session @{op='owner';pid=OWNER}
 Write-Output 'READY'
@@ -218,6 +219,10 @@ Write-Output 'READY'
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("READY", result.stdout)
             session = json.loads((profile / "broker-session.json").read_text())
+            self.assertFalse(list(profile.glob('.provider-start-*.dpapi')))
+            command = subprocess.run(['powershell.exe', '-NoProfile', '-Command', '(Get-CimInstance Win32_Process -Filter "ProcessId=' + str(session['pid']) + '").CommandLine'], capture_output=True, text=True, check=True).stdout
+            self.assertNotIn('fixture_private', command)
+            self.assertNotIn('fixture_private', (profile / 'broker-session.json').read_text())
             def admin(body):
                 request = urllib.request.Request(session["adminUrl"], json.dumps(body).encode(), {"Authorization": "Bearer " + session["token"], "Content-Type": "application/json"})
                 with urllib.request.urlopen(request, timeout=5) as response:
@@ -250,11 +255,46 @@ Write-Output 'READY'
         result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    @unittest.skipUnless((ROOT / "broker/build/company-broker.exe").exists(), "build the broker before full startup fixture checks")
+    def test_private_catalog_envelope_acl_and_failure_cleanup(self):
+        with tempfile.TemporaryDirectory(dir=self.path) as temp:
+            temp = Path(temp); bundle = temp / 'bundle'; bundle.mkdir(); profile = temp / 'profile'; profile.mkdir()
+            capture = temp / 'capture.json'; source = temp / 'Capture.cs'
+            source.write_text(r'''
+using System;using System.IO;using System.Linq;using System.Security.AccessControl;using System.Security.Cryptography;using System.Security.Principal;using System.Text;using System.Web.Script.Serialization;
+public static class Capture {
+ public static int Main(string[] args) {
+  string path=args[Array.IndexOf(args,"--provider-settings-file")+1];
+  string json=Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser));
+  var data=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,string>>(json);
+  var acl=File.GetAccessControl(path);var current=WindowsIdentity.GetCurrent().User;var system=new SecurityIdentifier("S-1-5-18");
+  bool privateAcl=acl.AreAccessRulesProtected && acl.GetOwner(typeof(SecurityIdentifier)).Equals(current);
+  foreach(FileSystemAccessRule r in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))) if(!r.IdentityReference.Equals(current)&&!r.IdentityReference.Equals(system))privateAcl=false;
+  File.WriteAllText(Environment.GetEnvironmentVariable("CUBE_CATALOG_CAPTURE"),new JavaScriptSerializer().Serialize(new {privateAcl=privateAcl,catalogCorrect=data["modelCatalogUrl"]=="https://catalog.example.test/models?access=synthetic%2Fvalue%26tail",argvPrivate=!String.Join(" ",args).Contains("access=")}));
+  return 1;
+ }
+}
+''')
+            subprocess.run([str(CSC), '/nologo', '/target:winexe', '/r:System.Core.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll', '/out:' + str(bundle / 'company-broker.exe'), str(source)], check=True, capture_output=True)
+            quote = lambda p: "'" + str(p).replace("'", "''") + "'"
+            script = temp / 'start.ps1'
+            script.write_text("""$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile(SOURCE,[ref]$tokens,[ref]$errors)
+foreach($node in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){. ([scriptblock]::Create($node.Extent.Text))}
+$provider=[pscustomobject]@{BaseUrl='https://api.xingchiapi.com/v1';DefaultModel='fixture-model';ProviderId='OpenAI';SensitiveModelCatalogUrl='https://catalog.example.test/models?access=synthetic%2Fvalue%26tail'}
+try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected startup'} catch {if($_.Exception.Message -notlike 'The local API key manager could not start*'){throw}}
+""".replace('SOURCE', quote(ROOT / 'client/Start-Company.ps1')).replace('BUNDLE', quote(bundle)).replace('PROFILE', quote(profile)))
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(script)], env=dict(os.environ, CUBE_CATALOG_CAPTURE=str(capture)), capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads(capture.read_text()), {'privateAcl': True, 'catalogCorrect': True, 'argvPrivate': True})
+            self.assertFalse(list(profile.glob('.provider-start-*.dpapi')))
+            self.assertNotIn('synthetic%2Fvalue', result.stdout + result.stderr)
+
+    @unittest.skipUnless(BROKER_EXE.exists(), "build the broker before full startup fixture checks")
     def test_full_powershell_start_opens_with_empty_library_then_manager_adds_primary(self):
         self.check_full_powershell_start()
 
-    @unittest.skipUnless((ROOT / "broker/build/company-broker.exe").exists(), "build the broker before full startup fixture checks")
+    @unittest.skipUnless(BROKER_EXE.exists(), "build the broker before full startup fixture checks")
     def test_full_powershell_start_allows_omitted_model_without_inventing_one(self):
         self.check_full_powershell_start(omit_model=True)
 
@@ -275,7 +315,7 @@ Write-Output 'READY'
                 "Start-Company.ps1": ROOT / "client/Start-Company.ps1",
                 "Company-ProfileRepair.ps1": ROOT / "client/Company-ProfileRepair.ps1",
                 "company-config.toml": ROOT / "client/company-config.toml",
-                "company-broker.exe": ROOT / "broker/build/company-broker.exe",
+                "company-broker.exe": BROKER_EXE,
                 "company-cli.exe": self.bridge,
                 "app/ChatGPT.exe": self.launch_probe,
                 "app/resources/codex.exe": self.probe,

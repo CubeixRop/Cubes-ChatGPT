@@ -228,6 +228,27 @@ credential. Deleting a key retains these hashed ownership tombstones.
 
 ## Isolated protocol tests
 
+The native runtime reads `GET /v1/model-catalog` through its local capability.
+Its destination is a fixed snapshot of the profile's explicit catalog URL, or
+the provider's `/models` default. A native query is appended to the configured
+query without replacing existing parameters. The route accepts no body or
+destination URL and follows no redirects. It uses the selected provider
+credential, preserving the native runtime's explicit cross-origin catalog
+authentication behavior. Catalog errors do not invalidate generation credentials,
+set provider cooldowns, or trigger automatic rotation. The manager's credential
+validation still uses provider `/models` separately.
+
+Startup transfers private catalog parameters in a temporary CurrentUser-DPAPI
+file with CurrentUser/System access only. The launcher deletes it after startup
+or startup failure. Its random path may enter arguments; the URI/query does not
+enter process arguments, session metadata, UI snapshots, or diagnostics.
+
+Native operations have no additional manager request/read timeout; the native
+runtime's preserved stream idle setting controls inactivity. Existing native
+disconnect and Cancel watchers abort blocked upstream operations and release
+allocations. Explicit management credential probes retain a ten-minute network
+bound, separate from the single capacity recovery deadline.
+
 Run `python -m unittest discover -s broker -p test_broker.py -v` on Windows.
 Tests launch the real compiled manager, a local HTTP fixture provider, and an
 isolated temporary profile. `--test-upstream-http` permits HTTP only for a

@@ -22,7 +22,7 @@ internal static class Runner {
   static int Main(string[] args) {
     var assembly = Assembly.LoadFrom(args[0]);
     var type = assembly.GetType("CubeGpt.LauncherForm", true);
-    using (var form = (Form)Activator.CreateInstance(type, new object[] { false })) {
+    using (var form = (Form)Activator.CreateInstance(type, new object[] { false, false })) {
       bool hasKeyInput = form.Controls.Cast<Control>().Any(control => control is TextBox || control is MaskedTextBox);
       var flags = BindingFlags.Instance | BindingFlags.NonPublic;
       var description = (Label)type.GetField("description", flags).GetValue(form);

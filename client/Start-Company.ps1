@@ -232,23 +232,59 @@ function Start-CompanyBroker([string]$BundleRoot, [string]$CompanyData, $Provide
     }
     $defaultModel = [string]$ProviderInfo.DefaultModel
     if ($defaultModel -and ([string]::IsNullOrWhiteSpace($defaultModel) -or [regex]::IsMatch($defaultModel, '["\x00-\x1f]'))) { throw 'The configured default model is invalid.' }
-    $arguments = @('--profile', ('"' + $CompanyData + '"'), '--provider', ('"' + $ProviderInfo.BaseUrl + '"'), '--session', ('"' + $sessionPath + '"'), '--owner-pid', [string]$PID)
+    $settingsPath = Join-Path $CompanyData ('.provider-start-' + [Guid]::NewGuid().ToString('N') + '.dpapi')
+    $arguments = @('--profile', ('"' + $CompanyData + '"'), '--provider', ('"' + $ProviderInfo.BaseUrl + '"'), '--session', ('"' + $sessionPath + '"'), '--owner-pid', [string]$PID, '--provider-settings-file', ('"' + $settingsPath + '"'))
     # Model is optional in a valid CLI profile. Let the runtime select its model;
     # metadata discovery and manager startup must not force the shipped default.
     if ($defaultModel) { $arguments += @('--model', ('"' + $defaultModel + '"')) }
     if ($ImportLegacy) { $arguments += '--import-legacy' }
-    $broker = Start-Process -FilePath $brokerExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    # Catalog queries can contain access parameters. Stage only CurrentUser
+    # DPAPI ciphertext with a private ACL; no URI/query enters argv or session
+    # metadata. Shell launch avoids inheriting a caller's redirected pipe handles.
+    try {
+        Add-Type -AssemblyName System.Security
+        $catalogUrl = ''
+        if ($ProviderInfo.PSObject.Properties['SensitiveModelCatalogUrl']) { $catalogUrl = [string]$ProviderInfo.SensitiveModelCatalogUrl }
+        $settings = @{ modelCatalogUrl = $catalogUrl } | ConvertTo-Json -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($settings)
+        if ($bytes.Length -gt 65536) { throw 'Catalog configuration is too large.' }
+        $encrypted = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $acl = New-Object Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl.SetOwner($identity)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($identity, [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)))
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier('S-1-5-18')), [Security.AccessControl.FileSystemRights]::FullControl, [Security.AccessControl.AccessControlType]::Allow)))
+        $file = New-Object IO.FileStream($settingsPath, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $acl)
+        try { $file.Write($encrypted, 0, $encrypted.Length); $file.Flush($true) } finally { $file.Dispose() }
+        $broker = Start-Process -FilePath $brokerExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    } catch {
+        if ([IO.File]::Exists($settingsPath)) { [IO.File]::Delete($settingsPath) }
+        throw 'The local API key manager configuration could not be transferred.'
+    } finally {
+        $settings = $null; $catalogUrl = $null
+        if ($bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }
+        if ($encrypted) { [Array]::Clear($encrypted, 0, $encrypted.Length) }
+    }
     $session = $null
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        if ($broker.HasExited) { throw 'The local API key manager could not start. Check access to local application data.' }
-        if ([IO.File]::Exists($sessionPath)) {
-            try {
-                $candidate = [IO.File]::ReadAllText($sessionPath) | ConvertFrom-Json
-                if ([int]$candidate.pid -eq $broker.Id -and ([string]$candidate.token).Length -ge 32) { $session = $candidate; break }
-            } catch { }
+    try {
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($broker.HasExited) { throw 'The local API key manager could not start. Check access to local application data.' }
+            if ([IO.File]::Exists($sessionPath)) {
+                try {
+                    $candidate = [IO.File]::ReadAllText($sessionPath) | ConvertFrom-Json
+                    if ([int]$candidate.pid -eq $broker.Id -and ([string]$candidate.token).Length -ge 32) { $session = $candidate; break }
+                } catch { }
+            }
+            Start-Sleep -Milliseconds 100
         }
-        Start-Sleep -Milliseconds 100
+    } finally {
+        try {
+            if ([IO.File]::Exists($settingsPath)) { [IO.File]::Delete($settingsPath) }
+        } finally {
+            if (-not $session) { try { if (-not $broker.HasExited) { $broker.Kill() } } catch { } }
+        }
     }
     if (-not $session) { try { $broker.Kill() } catch { }; throw 'The local API key manager did not become ready.' }
     $env:CUBE_GPT_BROKER_SESSION = $sessionPath

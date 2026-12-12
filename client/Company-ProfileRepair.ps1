@@ -142,6 +142,7 @@ def migrate(payload):
                   and data.get('review_model') == 'gpt-6.1-sol' and provider == legacy_116_fields
                   and all(type(provider[k]) is type(v) for k, v in legacy_116_fields.items()))
     metadata = {'base_url': base if broker_eligible else '', 'default_model': data.get('model', ''),
+                'model_catalog_url': provider.get('model_catalog_url', ''),
                 'broker_eligible': broker_eligible, 'legacy_116_provider': legacy_116}
     applies = bool(parsed and parsed.scheme == 'https' and parsed.hostname in ('api.openai.com', 'api.xingchiapi.com')
                    and parsed.port in (None, 443) and parsed.path.rstrip('/') == '/v1'
@@ -408,7 +409,7 @@ function Get-CompanyProfileProvider {
     $secureKey = $null
     try {
         if ($result.inline_key) { $secureKey = ConvertTo-SecureString -String ([string]$result.inline_key) -AsPlainText -Force }
-        return [PSCustomObject]@{ Applies = [bool]$result.applies; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; SecureKey = $secureKey; BaseUrl = [string]$result.base_url; DefaultModel = [string]$result.default_model; BrokerEligible = [bool]$result.broker_eligible; Legacy116Provider = [bool]$result.legacy_116_provider }
+        return [PSCustomObject]@{ Applies = [bool]$result.applies; ProviderId = [string]$result.provider_id; EnvKey = [string]$result.env_key; AuthKind = [string]$result.auth_kind; SecureKey = $secureKey; BaseUrl = [string]$result.base_url; DefaultModel = [string]$result.default_model; SensitiveModelCatalogUrl = [string]$result.model_catalog_url; BrokerEligible = [bool]$result.broker_eligible; Legacy116Provider = [bool]$result.legacy_116_provider }
     } finally { $result.text = $null; $result.inline_key = $null }
 }
 

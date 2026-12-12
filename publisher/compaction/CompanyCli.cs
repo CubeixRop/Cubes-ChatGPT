@@ -512,7 +512,7 @@ public static class CompanyCli {
         // and the runtime recursively merges these fields with the real profile.
         string providerOverrides = "{" + Json.Serialize(provider) + "={" +
             "base_url=" + Json.Serialize(baseUrl.TrimEnd('/')) + "," +
-            "model_catalog_url=" + Json.Serialize(baseUrl.TrimEnd('/') + "/models") + "," +
+            "model_catalog_url=" + Json.Serialize(baseUrl.TrimEnd('/') + "/model-catalog") + "," +
             "env_key=\"CUBE_GPT_LOCAL_TOKEN\",requires_openai_auth=false," +
             "supports_websockets=false,request_max_retries=0,stream_max_retries=0}}";
         add("model_providers", providerOverrides);

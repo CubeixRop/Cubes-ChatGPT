@@ -59,6 +59,8 @@ Readable local history can follow permitted capacity fallback. Encrypted reasoni
 
 The bundled runtime uses authenticated HTTP and streaming SSE through the local manager. Provider WebSocket transport is disabled for this release. The manager listens only on `127.0.0.1`, requires a private per-session capability, rejects browser-origin requests, and does not follow provider redirects. Profiles with unmanaged inline provider authorization retain their configuration; the managed key panel is unavailable until they use the supported managed credential configuration.
 
+An explicitly configured model catalog remains the source of native model choices, including its existing query parameters. **Check models** continues to check the provider's standard model-list endpoint. A catalog failure does not establish a generation credential or model-permission failure. The native runtime retains control of the profile's stream idle timeout; the local manager does not impose a shorter ten-minute read limit.
+
 ## Images, access, and compaction
 
 Ask **Create an image of a blue cube on a desk.** Image creation is enabled in company configuration, but the provider, model, and credential must support the tool. Image operations may consume separate credits. A model-list check does not verify image permissions. During 1.1.7 verification, both designated Xingchi credentials returned **Image generation is not enabled for this group**. A compatible local provider fixture completed the actual bundled app-server's native image operation, but live image creation remains blocked by provider permission. See the [image verification evidence](docs/1.1.7-image-verification.md).
@@ -109,6 +111,8 @@ The [picture guide](docs/Cube-GPT-Guide.html) uses isolated demonstration data a
 ![Replace a credential, remove an assignment, or delete a saved key](docs/Cube-GPT-Guide-5.png)
 
 ![Choose access and understand images, updates, and compaction](docs/Cube-GPT-Guide-6.png)
+
+![Follow the animated update circle and automatic restart](docs/Cube-GPT-Guide-7.png)
 
 ## Privacy and package integrity
 
