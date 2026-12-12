@@ -78,12 +78,12 @@ try {
         if ($payloadBytes.Length -gt 1048576 -or -not $rsa.VerifyData($payloadBytes,[Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'),[Convert]::FromBase64String($envelope.signature))) { throw 'Repair signature verification failed.' }
         $meta = [Text.Encoding]::UTF8.GetString($payloadBytes) | ConvertFrom-Json
     } finally { $rsa.Dispose() }
-    if ($meta.schema -ne 1 -or $meta.kind -cne 'Cube-GPT-portable-repair' -or $meta.sourceVersion -cne '1.1.6' -or $meta.targetVersion -cne '1.1.7') { throw 'Unsupported repair version.' }
+    if ($meta.schema -ne 1 -or $meta.kind -cne 'Cube-GPT-portable-repair' -or $meta.sourceVersion -cne '1.1.6' -or $meta.targetVersion -cne '__TARGET_VERSION__') { throw 'Unsupported repair version.' }
     $manifestPath = Join-Path $TargetDirectory 'PACKAGE-MANIFEST.json'
-    if (-not [IO.File]::Exists((Get-RepairLongPath $manifestPath)) -or (Get-RepairHash $manifestPath) -cne $meta.sourceManifestSha256) { throw 'This repair supports the unmodified extracted 1.1.6 ZIP only. Use the full 1.1.7 EXE or ZIP for other installations.' }
+    if (-not [IO.File]::Exists((Get-RepairLongPath $manifestPath)) -or (Get-RepairHash $manifestPath) -cne $meta.sourceManifestSha256) { throw 'This repair supports the unmodified extracted 1.1.6 ZIP only. Use the full __TARGET_VERSION__ EXE or ZIP for other installations.' }
     if ((Split-Path -Leaf $TargetDirectory) -cne 'ChatGPT-Company') { throw 'Select the extracted ChatGPT-Company folder.' }
     $versionParent = Split-Path -Parent $TargetDirectory
-    if ((Split-Path -Leaf $versionParent) -eq '1.1.6' -and (Split-Path -Leaf (Split-Path -Parent $versionParent)) -eq 'App') { throw 'This folder is managed by the EXE. Download the full 1.1.7 EXE instead.' }
+    if ((Split-Path -Leaf $versionParent) -eq '1.1.6' -and (Split-Path -Leaf (Split-Path -Parent $versionParent)) -eq 'App') { throw 'This folder is managed by the EXE. Download the full __TARGET_VERSION__ EXE instead.' }
     $old = [IO.File]::ReadAllText((Get-RepairLongPath $manifestPath)) | ConvertFrom-Json
     if ($old.version -cne '1.1.6') { throw 'Unsupported source package.' }
     $oldRows = Get-RepairInventory $old
@@ -128,7 +128,7 @@ try {
     $nextManifestPath = Join-CompanyPath $payload 'PACKAGE-MANIFEST.json'
     if ([CompanyUpdater.IO]::Hash($nextManifestPath) -cne $meta.targetManifestSha256) { throw 'Target manifest verification failed.' }
     $nextManifest = Read-CompanyJson $nextManifestPath 33554432
-    if ($nextManifest.version -cne '1.1.7') { throw 'Unsupported target package.' }
+    if ($nextManifest.version -cne '__TARGET_VERSION__') { throw 'Unsupported target package.' }
     $newRows = Get-RepairInventory $nextManifest
     foreach ($name in $newRows.Keys) {
         $row = $newRows[$name]
@@ -193,14 +193,14 @@ try {
         if ($rollbackErrors) { throw ('Repair failed and rollback could not restore every file. Keep the backup beside the folder and use the full package. Original error: ' + $failure.Exception.Message) }
         throw $failure
     }
-    Write-Host 'Cube-GPT was repaired to 1.1.7. A rollback backup was retained beside the folder.'
+    Write-Host 'Cube-GPT was repaired to __TARGET_VERSION__. A rollback backup was retained beside the folder.'
     if ($RepairXingchiProvider) {
-        # First replace the faulty 1.1.6 helper with the verified 1.1.7 files.
+        # First replace the faulty 1.1.6 helper with the verified __TARGET_VERSION__ files.
         # Launching 1.1.6 after only editing config.toml would undo the correction.
         $launchArgs = @('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $TargetDirectory 'Start-Company.ps1'),'-SkipUpdate','-RepairXingchiProvider')
         if ($CompanyDataDirectory) { $launchArgs += @('-CompanyDataDirectory',$CompanyDataDirectory) }
         & powershell.exe @launchArgs
-        if ($LASTEXITCODE -ne 0) { throw 'The application files are repaired to 1.1.7, but the Xingchi profile repair did not finish. Close Cube-GPT and retry Start-Company.ps1 -RepairXingchiProvider. No provider-bound API key library was moved or rebound.' }
+        if ($LASTEXITCODE -ne 0) { throw 'The application files are repaired to __TARGET_VERSION__, but the Xingchi profile repair did not finish. Close Cube-GPT and retry Start-Company.ps1 -RepairXingchiProvider. No provider-bound API key library was moved or rebound.' }
     } else { Write-Host 'Run START-CHATGPT.cmd.' }
 } catch {
     Write-Host ('Repair stopped: '+$_.Exception.Message) -ForegroundColor Red

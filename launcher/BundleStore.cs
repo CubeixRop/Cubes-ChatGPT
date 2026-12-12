@@ -297,7 +297,7 @@ namespace CubeGpt
 
         private static void ValidateBuildInfo()
         {
-            if (String.IsNullOrEmpty(BuildInfo.Version) || !Regex.IsMatch(BuildInfo.Version, @"^[0-9]+\.[0-9]+\.[0-9]+$", RegexOptions.CultureInvariant) ||
+            if (String.IsNullOrEmpty(BuildInfo.Version) || !Regex.IsMatch(BuildInfo.Version, @"\A(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2,3}\z", RegexOptions.CultureInvariant) ||
                 BuildInfo.PayloadBytes <= 0 || !IsHash(BuildInfo.PayloadSha256) || !IsHash(BuildInfo.ManifestSha256))
                 throw new InvalidDataException("The Cube-GPT executable build information is invalid.");
         }

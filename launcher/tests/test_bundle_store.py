@@ -94,7 +94,7 @@ class BundleStoreTests(unittest.TestCase):
         cls.sequence += 1
         folder = cls.work / ("build-" + str(cls.sequence))
         folder.mkdir()
-        harness = HARNESS.replace("__VERSION__", VERSION).replace("__PAYLOAD_SHA__", digest(archive))
+        harness = HARNESS.replace("__VERSION__", json.dumps(VERSION)[1:-1]).replace("__PAYLOAD_SHA__", digest(archive))
         harness = harness.replace("__PAYLOAD_BYTES__", str(len(archive))).replace("__MANIFEST_SHA__", digest(manifest_bytes()))
         source = folder / "Harness.cs"
         source.write_text(harness, encoding="utf-8")
@@ -132,6 +132,35 @@ class BundleStoreTests(unittest.TestCase):
         self.assertEqual((self.bundle(store) / "app/ChatGPT.exe").read_bytes(), BASE["app/ChatGPT.exe"])
         self.assertEqual(self.run_fixture(store), str(self.bundle(store)))
         self.assertFalse(list((store / "App").glob(".quarantine-*")))
+
+    def test_four_part_version_extracts_and_verifies_exact_manifest(self):
+        global VERSION
+        saved_version = VERSION
+        try:
+            VERSION = '1.1.7.5'
+            executable = self.compile(payload())
+            store = self.store()
+            self.assertEqual(self.run_fixture(store, executable), str(self.bundle(store)))
+            self.assertEqual(self.run_fixture(store, executable), str(self.bundle(store)))
+            verified = subprocess.run([str(executable), '--verify', str(self.bundle(store))],
+                                      capture_output=True, text=True, timeout=30)
+            self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+        finally:
+            VERSION = saved_version
+
+    def test_version_with_trailing_newline_rejected_before_extraction(self):
+        global VERSION
+        saved_version = VERSION
+        try:
+            for version in ('1.1.7\n', '1.1.7.5\n', '1.1.7.5\r\n'):
+                with self.subTest(version=repr(version)):
+                    VERSION = version
+                    executable = self.compile(payload())
+                    store = self.store('-' + str(self.sequence))
+                    self.assertIn('build information is invalid', self.run_fixture(store, executable, ok=False))
+                    self.assertFalse(store.exists())
+        finally:
+            VERSION = saved_version
 
     def test_same_length_tamper_restored_and_quarantined(self):
         store = self.store()

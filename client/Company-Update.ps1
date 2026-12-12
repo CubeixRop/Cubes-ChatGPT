@@ -149,7 +149,8 @@ function Assert-CompanySchema($Value) {
 }
 
 function ConvertTo-CompanyVersion($Value) {
-    if ($Value -isnot [string] -or $Value -cnotmatch '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$') { throw 'Invalid version' }
+    if ($Value -isnot [string] -or $Value -cnotmatch '\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8}))?\z') { throw 'Invalid version' }
+    if ($Value.Split('.').Count -eq 3) { return [version]($Value + '.0') }
     return [version]$Value
 }
 
@@ -476,10 +477,12 @@ function Get-CompanyCachedBundle([string]$CacheRoot, [string]$KeyXml, $Settings)
         $name = [IO.Path]::GetFileName($directory)
         try { $null = ConvertTo-CompanyVersion $name; $otherVersions += $name } catch { }
     }
-    foreach ($name in ($otherVersions | Sort-Object { [version]$_ } -Descending)) { if (-not $candidates.Contains($name)) { $candidates.Add($name) } }
+    foreach ($name in ($otherVersions | Sort-Object { ConvertTo-CompanyVersion $_ } -Descending)) { if (-not $candidates.Contains($name)) { $candidates.Add($name) } }
     # The unsigned pointer is a hint, never permission to downgrade a valid
     # installed version. Always choose the highest authenticated intact copy.
-    foreach ($version in ($candidates | Sort-Object { [version]$_ } -Descending -Unique)) {
+    # Preserve distinct signed spellings such as1.1.7 and1.1.7.0 even though
+    # they compare equally. A broken copy of one must not hide the other.
+    foreach ($version in ($candidates | Sort-Object { ConvertTo-CompanyVersion $_ } -Descending)) {
         try {
             if ((ConvertTo-CompanyVersion $version) -lt (ConvertTo-CompanyVersion $Settings.version)) { continue }
             $bundle = Join-CompanyPath $versionsRoot $version
@@ -517,7 +520,7 @@ function Get-CompanyRelease($Settings, [string]$KeyXml, [switch]$Direct) {
         $url = 'https://github.com/' + $downloadRepository + '/releases/download/' + $payload.tag + '/' + $payload.asset
         return [pscustomobject]@{ Payload = $payload; Envelope = $envelope; Url = $url }
     }
-    if ($release -isnot [pscustomobject] -or $release.tag_name -isnot [string] -or $release.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $release.draft -isnot [bool] -or $release.prerelease -isnot [bool] -or $release.draft -or $release.prerelease) { throw 'Invalid stable release' }
+    if ($release -isnot [pscustomobject] -or $release.tag_name -isnot [string] -or $release.tag_name -cnotmatch '\Av(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2,3}\z' -or $release.draft -isnot [bool] -or $release.prerelease -isnot [bool] -or $release.draft -or $release.prerelease) { throw 'Invalid stable release' }
     $metadataAssets = @($release.assets | Where-Object { $_.name -ceq 'company-update.json' })
     if ($metadataAssets.Count -ne 1) { throw 'Missing release metadata' }
     $base = 'https://github.com/' + $downloadRepository + '/releases/download/' + $release.tag_name + '/'

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Existing draft release version (x.y.z; no v prefix)
+        description: Existing draft release version (x.y.z or x.y.z.r; no v prefix)
         required: true
         type: string
       release_id:

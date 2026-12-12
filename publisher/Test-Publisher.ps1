@@ -242,7 +242,18 @@ try {
     Assert-Test ([IO.File]::ReadAllText($legacyResult.ManifestPath) -ceq [IO.File]::ReadAllText($result.ManifestPath)) 'Both feeds receive byte-identical signed metadata for the same ZIP.'
     Assert-Rejected { Assert-CompanyRepository 'OtherCo/Cubes-ChatGPT' } 'does not match' 'A similarly named foreign publishing destination fails closed.'
     Assert-Rejected -Action { & (Join-Path $PSScriptRoot 'Publish-CompanyRelease.ps1') @prepare } -Expected 'already exist' -Message 'Prepared metadata must not be silently replaced.'
-    foreach ($invalid in @('v1.1.0', '1.1', '01.1.0', '1.1.0-beta', '1.1.0.0', '2147483648.1.0')) {
+    $patchZipPath = Join-Path $testRoot 'patch-fixture.zip'
+    New-TestZip -Path $patchZipPath -PublicXml $publicXml -PinnedVersion '1.1.7.5'
+    $patchPrepare = @{} + $prepare
+    $patchPrepare.Version='1.1.7.5'; $patchPrepare.ZipPath=$patchZipPath
+    $patchPrepare.OutputDirectory=Join-Path $testRoot 'prepared-patch'
+    $patchResult=& (Join-Path $PSScriptRoot 'Publish-CompanyRelease.ps1') @patchPrepare
+    $patchEnvelope=[IO.File]::ReadAllText($patchResult.ManifestPath) | ConvertFrom-Json
+    $patchBytes=[Convert]::FromBase64String($patchEnvelope.payload)
+    $patchPayload=[Text.Encoding]::UTF8.GetString($patchBytes) | ConvertFrom-Json
+    Assert-Test ($verifyKey.VerifyData($patchBytes,$oid,[Convert]::FromBase64String($patchEnvelope.signature))) 'Four-part release metadata retains RSA signature validation.'
+    Assert-Test ($patchPayload.version -ceq '1.1.7.5' -and $patchPayload.tag -ceq 'v1.1.7.5' -and $patchPayload.asset -ceq 'ChatGPT-Company-1.1.7.5-win-x64.zip') 'Four-part release preserves exact signed tag and asset names.'
+    foreach ($invalid in @('v1.1.0', '1.1', '01.1.0', '1.1.0-beta', '1.1.0.0.0', '1.1.7.05', '1.1.7.1000000000', '2147483648.1.0',"1.1.7`n","1.1.7.5`n","1.1.7.5`r`n")) {
         Assert-Rejected -Action { Assert-CompanyVersion -Value $invalid } -Expected 'Version' -Message ('Invalid version must be rejected: ' + $invalid)
     }
     Assert-Rejected -Action { Assert-CompanyRepository -Value 'https://github.com/ExampleCo/company-chat' } -Expected 'owner/repo' -Message 'Repository URLs must not be accepted as owner/repo.'

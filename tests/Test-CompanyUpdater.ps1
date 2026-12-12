@@ -130,6 +130,26 @@ try {
     $v12 = Fixture-Release '1.2.0'
     $v13 = Fixture-Release '1.3.0'
     $settings = Read-CompanySettings $original.Root
+    Check ((ConvertTo-CompanyVersion '1.1.7') -eq (ConvertTo-CompanyVersion '1.1.7.0')) 'three-part versions normalize to revision zero'
+    Check ((ConvertTo-CompanyVersion '1.1.7.5') -gt (ConvertTo-CompanyVersion '1.1.7')) 'next four-part patch sorts after current release'
+    Check ((ConvertTo-CompanyVersion '1.1.7.5') -lt (ConvertTo-CompanyVersion '1.1.8')) 'next patch sorts before next three-part minor'
+    foreach ($invalidVersion in @('1.1','1.1.7.05','01.1.7.5','1.1.7.5.0','1.1.7-beta','1.1.7.1000000000',"1.1.7`n","1.1.7.5`n","1.1.7.5`r`n")) {
+        Reject { ConvertTo-CompanyVersion $invalidVersion } ('invalid version rejected: ' + $invalidVersion)
+    }
+    $nextPatch = Fixture-Release '1.1.7.5'
+    Reset-Cache
+    Activate-Fixture $nextPatch
+    $script:releaseResponse.tag_name = "v1.1.7.5`n"
+    Reject { Get-CompanyRelease $settings $script:publicXml } 'API release tags reject trailing newline'
+    foreach ($apiMode in @($null,'403')) {
+        Reset-Cache
+        Activate-Fixture $nextPatch
+        $script:apiFailure=$apiMode
+        $patchRelease=Get-CompanyRelease $settings $script:publicXml
+        Check ($patchRelease.Payload.version -ceq '1.1.7.5' -and $patchRelease.Url.Contains('/v1.1.7.5/ChatGPT-Company-1.1.7.5-win-x64.zip')) 'four-part signed release preserves exact tag and asset through API or direct discovery'
+        $patchRoot=Get-CompanyLaunchBundle -InstallRoot $original.Root -Force
+        Check ($patchRoot -ceq (Join-CompanyPath (Cache-Root) 'versions/1.1.7.5')) 'four-part signed package stages and selects authenticated target'
+    }
     foreach ($failure in @('403','timeout','offline')) {
         Reset-Cache
         Activate-Fixture $v12

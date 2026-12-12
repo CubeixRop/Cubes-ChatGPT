@@ -7,8 +7,8 @@ function Get-DefaultSigningKeyPath {
 
 function Assert-CompanyVersion {
     param([Parameter(Mandatory = $true)][string]$Value)
-    if ($Value -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-        throw 'Version must be three numbers, such as 1.1.0, without a v prefix, suffix, or leading zeros.'
+    if ($Value -cnotmatch '\A(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8}))?\z') {
+        throw 'Version must be three or four numbers, such as 1.1.7 or 1.1.7.5, without a v prefix, suffix, or leading zeros.'
     }
     foreach ($part in $Value.Split('.')) {
         $number = 0
@@ -187,7 +187,7 @@ function Set-CompanyReleaseState {
         [Parameter(Mandatory = $true)][string]$ReleaseBody,
         [switch]$Publish
     )
-    if ($ReleaseId -le 0 -or $Tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid release ID or tag for the final release update.' }
+    if ($ReleaseId -le 0 -or $Tag -cnotmatch '\Av(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2,3}\z') { throw 'Invalid release ID or tag for the final release update.' }
     $expectedDraft = -not $Publish
     # GitHub can replace an untagged draft's tag when it is omitted from PATCH.
     # Pin the exact version on both draft edits and explicit publication.
