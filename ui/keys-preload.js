@@ -361,8 +361,10 @@
       updateIndicator.dataset.state = updateState.state;
       updateIndicator.classList.toggle('cube-update-complete', updateState.state === 'ready');
       const text = { checking: 'Checking for updates', downloading: 'Downloading update', verifying: 'Verifying update', ready: 'Update ready · restarting' }[updateState.state] || '';
-      updateIndicator.querySelector('strong').textContent = text;
-      updateIndicator.querySelector('.cube-update-words > span').textContent = 'Cube-GPT will restart automatically';
+      const heading = updateIndicator.querySelector('strong');
+      const detail = updateIndicator.querySelector('.cube-update-words > span');
+      if (heading.textContent !== text) heading.textContent = text;
+      if (detail.textContent !== 'Cube-GPT will restart automatically') detail.textContent = 'Cube-GPT will restart automatically';
       updateIndicator.title = updateState.version ? `${text} · ${updateState.version}. Cube-GPT will restart automatically.` : `${text}. Cube-GPT will restart automatically when an update is ready.`;
       // Follow the real sidebar title. A fixed fallback remains visible if the
       // sidebar is collapsed or a future vendor layout omits that title.
@@ -372,8 +374,21 @@
         return /^(?:ChatGPT(?: Work)?|Cube-GPT|Codex)$/.test(element.textContent.trim()) && rect.width > 30 && rect.width < 280 && rect.height > 10 && rect.height < 64 && rect.left < 320 && rect.top < 160;
       });
       const rect = title?.getBoundingClientRect();
-      updateIndicator.style.left = rect ? `${Math.max(12, rect.left)}px` : '16px';
-      updateIndicator.style.top = rect ? `${rect.bottom + 12}px` : '56px';
+      // Reserve real space in the sidebar header. A fixed card below its title
+      // covers New chat and Projects in the shipped vendor layout.
+      const titleBar = title?.closest('[class*="navigation-header"]');
+      const header = titleBar?.parentElement;
+      const inSidebar = header?.closest('nav[aria-label="Home"]');
+      const docked = Boolean(header && inSidebar);
+      const appMenu = document.querySelector('[role="menubar"][aria-label="Application menu"]');
+      const compact = Boolean(!docked && appMenu?.parentElement);
+      const container = docked ? header : (compact ? appMenu.parentElement : document.body);
+      if (updateIndicator.parentElement !== container) container.append(updateIndicator);
+      if (docked && titleBar.nextElementSibling !== updateIndicator) titleBar.after(updateIndicator);
+      updateIndicator.classList.toggle('cube-update-docked', docked);
+      updateIndicator.classList.toggle('cube-update-titlebar', compact);
+      updateIndicator.style.left = docked || compact ? '' : (rect ? `${Math.max(12, rect.left)}px` : '16px');
+      updateIndicator.style.top = docked || compact ? '' : (rect ? `${rect.bottom + 12}px` : '56px');
     }
     const onUpdate = (_event, value) => {
       if (!value || !['checking', 'downloading', 'verifying', 'idle', 'unavailable', 'ready'].includes(value.state)) return;
@@ -395,7 +410,7 @@
     }, true);
     const observer = new MutationObserver(() => {
       if (renderQueued) return;
-      renderQueued = true; queueMicrotask(() => { renderQueued = false; inheritAppFont(); detectModel(); attachMenu(); });
+      renderQueued = true; queueMicrotask(() => { renderQueued = false; inheritAppFont(); renderUpdate(); detectModel(); attachMenu(); });
     });
     observer.observe(document.body, { subtree: true, childList: true });
     function detectModel() {

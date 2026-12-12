@@ -51,8 +51,9 @@ the harness. It is neither a packaged-app test nor live-provider verification.
 The separate bridge checks verify rejection of untrusted frames, invalid
 operations, and invalid local endpoints.
 
-`update-main.js` starts the fixed `Company-UpdateWorker.ps1` helper immediately
-after Electron is ready, then checks again 60 seconds after each completed
+`update-main.js` starts the fixed `Company-UpdateWorker.ps1` helper through the
+already bundled CLI's detached `--update-worker` mode immediately after Electron
+is ready, then checks again 60 seconds after each completed
 check. There is no six-hour cache suppression. The running app uses the public
 signed manifest directly, avoiding anonymous GitHub REST API limits. Network
 availability, GitHub propagation and download time still affect delivery time.
@@ -71,7 +72,8 @@ Only Electron's final `quit` event sends a matching per-worker acknowledgement
 through a private stdin pipe. A user close, pipe EOF without acknowledgement,
 invalid acknowledgement or canceled quit never authorizes relaunch. If normal
 quit is refused, a 15-second watchdog clears the ready state, cancels the stale
-helper and resumes checks after cleanup. Cancellation aborts network IO and
+helper and resumes checks after cleanup. A manual exit before that watchdog
+also clears the canceled automatic restart's intent. Cancellation aborts network IO and
 cooperatively unwinds hashing/extraction so the existing `finally` blocks remove
 only that attempt's incomplete download/stage; it does not hard-kill the helper.
 Read-only native update IPC accepts only trusted main frames. All added UI

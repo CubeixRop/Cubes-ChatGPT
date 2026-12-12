@@ -539,7 +539,8 @@ function Get-CompanyLaunchBundle {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$InstallRoot, [switch]$Force,
         [switch]$StageOnly, [scriptblock]$Progress)
-    $original = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+    $original = [IO.Path]::GetFullPath($InstallRoot)
+    if ($original.Length -gt [IO.Path]::GetPathRoot($original).Length) { $original = $original.TrimEnd('\') }
     $fallback = $original
     $cacheRoot = $null
     $mutex = $null

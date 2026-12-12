@@ -7,7 +7,7 @@
   const fs = require('node:fs');
   const channel = 'cube-gpt:update-state';
   const allowedStates = new Set(['checking', 'downloading', 'verifying', 'idle', 'unavailable', 'ready']);
-  let current = { state: 'checking', version: null }, worker = null, timer = null, quitting = false, restarting = false, restartTimer = null, quitWatchdog = null, restartAttempted = false, committed = false, readyNonce = null;
+  let current = { state: 'checking', version: null }, worker = null, timer = null, quitting = false, restarting = false, restartTimer = null, quitWatchdog = null, restartAttempted = false, automaticQuitEntered = false, committed = false, readyNonce = null;
   function trusted(event) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {
@@ -35,7 +35,7 @@
   }
   function recoverCancelledQuit() {
     if (committed) return;
-    quitting = false; restarting = false; restartAttempted = false; readyNonce = null;
+    quitting = false; restarting = false; restartAttempted = false; automaticQuitEntered = false; readyNonce = null;
     clearTimeout(restartTimer); clearTimeout(quitWatchdog); cancelWorker();
     publish({ state: 'unavailable', version: null });
     if (!worker) schedule();
@@ -49,12 +49,14 @@
     const root = path.dirname(path.dirname(process.execPath));
     const profile = process.env.CUBE_GPT_COMPANY_DATA;
     const systemRoot = process.env.SystemRoot;
-    if (!profile || !path.isAbsolute(profile) || !systemRoot || !path.isAbsolute(systemRoot)) {
+    const fullyQualified = value => typeof value === 'string' && path.isAbsolute(value) && path.parse(value).root.length > 1;
+    if (!fullyQualified(profile) || !fullyQualified(systemRoot)) {
       publish({ state: 'unavailable', version: null }); schedule(); return;
     }
     const helper = path.join(root, 'Company-UpdateWorker.ps1');
+    const bridge = path.join(root, 'company-cli.exe');
     try {
-      if (!fs.statSync(helper).isFile()) throw Error('Missing updater');
+      if (!fs.statSync(helper).isFile() || !fs.statSync(bridge).isFile()) throw Error('Missing updater');
       // Never forward provider credentials or the broker capability to this
       // public-download helper. It uses the pinned public signing key only.
       const env = {};
@@ -62,9 +64,9 @@
         if (process.env[name]) env[name] = process.env[name];
       }
       publish({ state: 'checking', version: null });
-      worker = spawn(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', helper,
-          '-InstallRoot', root, '-CompanyDataDirectory', profile, '-AppProcessId', String(process.pid)],
+      // The detached native bridge survives libuv's attached-child job cleanup
+      // and starts Windows PowerShell with supported hidden console handles.
+      worker = spawn(bridge, ['--update-worker', profile, String(process.pid)],
         { cwd: root, env, windowsHide: true, detached: true, stdio: ['pipe', 'pipe', 'ignore'] });
       let buffered = '', invalid = false;
       worker.stdin.on('error', () => {});
@@ -78,7 +80,7 @@
           if (!line) continue;
           try {
             const value = JSON.parse(line);
-            if (!allowedStates.has(value.state) || (value.version !== null && value.version !== '' && !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(value.version))) throw Error('Invalid updater state');
+            if (!allowedStates.has(value.state) || (value.version !== null && value.version !== '' && (typeof value.version !== 'string' || !/^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2,3}$(?![\s\S])/.test(value.version)))) throw Error('Invalid updater state');
             if (value.state === 'ready' && (!value.version || typeof value.nonce !== 'string' || !/^[a-f0-9]{32}$/.test(value.nonce))) throw Error('Missing ready acknowledgement nonce');
             publish({ state: value.state, version: value.version || null });
             if (value.state === 'ready') {
@@ -106,7 +108,11 @@
   }
   app.on('before-quit', () => {
     quitting = true; clearTimeout(timer); watchQuit();
-    if (!restartAttempted) {
+    // A second quit sequence after the automatic one was canceled is a user
+    // exit. It must not inherit the earlier ready nonce during the watchdog.
+    if (restartAttempted && !automaticQuitEntered) automaticQuitEntered = true;
+    else {
+      restartAttempted = false;
       restarting = false; readyNonce = null; clearTimeout(restartTimer); cancelWorker();
     }
   });

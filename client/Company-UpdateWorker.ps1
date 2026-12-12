@@ -15,9 +15,10 @@ function Publish-State([string]$State, [string]$Version, [string]$Nonce) {
     [Console]::Out.Flush()
 }
 try {
-    $root = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
-    if ($root -ine [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')) { throw 'Wrong update root' }
-    $companyData = [IO.Path]::GetFullPath($CompanyDataDirectory).TrimEnd('\')
+    $root = [IO.Path]::GetFullPath($InstallRoot)
+    $scriptRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+    if ($root.TrimEnd('\') -ine $scriptRoot.TrimEnd('\')) { throw 'Wrong update root' }
+    $companyData = [IO.Path]::GetFullPath($CompanyDataDirectory)
     $owner = Get-Process -Id $AppProcessId -ErrorAction Stop
     if ($owner.Path -ine [IO.Path]::Combine($root,'app\ChatGPT.exe')) { throw 'Wrong app owner' }
     $ownerStarted = $owner.StartTime.ToUniversalTime().Ticks

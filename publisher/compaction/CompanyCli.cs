@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -554,8 +555,108 @@ public static class CompanyCli {
             direct.WaitForExit(); error.Join(1000); return direct.ExitCode;
         }
     }
+    // Electron's attached Windows children belong to libuv's kill-on-close job.
+    // Run this fixed bridge detached, then create Windows PowerShell with a
+    // hidden console and real redirected handles. PowerShell 5.1 itself cannot
+    // start reliably under DETACHED_PROCESS. No provider state is used here.
+    private static bool FullyQualifiedPath(string value) {
+        if (String.IsNullOrWhiteSpace(value)) return false;
+        string root = Path.GetPathRoot(value);
+        return !String.IsNullOrEmpty(root) &&
+            (Regex.IsMatch(root, @"\A[A-Za-z]:[\\/]\z") ||
+             Regex.IsMatch(root, @"\A[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?\z"));
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool PeekNamedPipe(IntPtr pipe, IntPtr buffer, uint size,
+        IntPtr bytesRead, out uint available, IntPtr bytesLeft);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool ReadFile(IntPtr file, byte[] buffer, uint count,
+        out uint read, IntPtr overlapped);
+    private static void ReadServerOutput() {
+        // Native descendants can inherit the stdout writer and keep it open
+        // after the actual app-server has exited. Drain its queued bytes, then
+        // use the owner's exit as the boundary rather than waiting for EOF
+        // from unrelated inherited handles. Never impose an output deadline.
+        FileStream stream = (FileStream)Child.StandardOutput.BaseStream;
+        IntPtr handle = stream.SafeFileHandle.DangerousGetHandle();
+        byte[] bytes = new byte[16384]; char[] chars = new char[Utf8.GetMaxCharCount(bytes.Length)];
+        Decoder decoder = Utf8.GetDecoder(); StringBuilder line = new StringBuilder();
+        bool first = true, afterCr = false;
+        Action<int> consume = delegate(int count) {
+            for (int i = 0; i < count; i++) {
+                char ch = chars[i];
+                if (first) { first = false; if (ch == '\uFEFF') continue; }
+                if (ch == '\n' && afterCr) { afterCr = false; continue; }
+                if (ch == '\r' || ch == '\n') {
+                    lock (Gate) ServerLine(line.ToString()); line.Length = 0; afterCr = ch == '\r';
+                } else { afterCr = false; line.Append(ch); }
+            }
+        };
+        while (true) {
+            // Observe exit first, then peek: an empty pre-exit peek followed
+            // by exit could otherwise discard the native process's last write.
+            bool exited = Child.HasExited; uint available;
+            if (!PeekNamedPipe(handle, IntPtr.Zero, 0, IntPtr.Zero, out available, IntPtr.Zero)) {
+                int error = Marshal.GetLastWin32Error();
+                if (error == 109 || error == 232) break;
+                throw new System.ComponentModel.Win32Exception(error);
+            }
+            if (available == 0) { if (exited) break; Thread.Sleep(10); continue; }
+            // FileStream.Read can prefetch beyond the requested count into its
+            // private buffer, invisible to PeekNamedPipe. Read the handle only.
+            uint read;
+            if (!ReadFile(handle, bytes, Math.Min((uint)bytes.Length, available), out read, IntPtr.Zero)) {
+                int error = Marshal.GetLastWin32Error();
+                if (error == 109 || error == 232) break;
+                throw new System.ComponentModel.Win32Exception(error);
+            }
+            if (read == 0) break;
+            consume(decoder.GetChars(bytes, 0, (int)read, chars, 0, false));
+        }
+        consume(decoder.GetChars(bytes, 0, 0, chars, 0, true));
+        if (line.Length != 0) lock (Gate) ServerLine(line.ToString());
+    }
+    private static int UpdateWorker(string[] args) {
+        int owner;
+        if (args.Length != 3 || !FullyQualifiedPath(args[1]) ||
+            !Int32.TryParse(args[2], out owner) || owner <= 0 || owner.ToString() != args[2]) return 2;
+        // Keep a drive root's separator: "C:" would resolve the helper relative
+        // to that drive's current directory instead of beside this executable.
+        string root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+        string profile = Path.GetFullPath(args[1]);
+        string script = Path.Combine(root, "Company-UpdateWorker.ps1");
+        string system = Environment.GetEnvironmentVariable("SystemRoot");
+        if (!FullyQualifiedPath(system) || !File.Exists(script)) return 2;
+        ProcessStartInfo start = new ProcessStartInfo(Path.Combine(system, @"System32\WindowsPowerShell\v1.0\powershell.exe"));
+        string[] command = { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", script,
+            "-InstallRoot", root, "-CompanyDataDirectory", profile, "-AppProcessId", args[2] };
+        List<string> quoted = new List<string>(); foreach (string arg in command) quoted.Add(Quote(arg));
+        start.Arguments = String.Join(" ", quoted.ToArray()); start.WorkingDirectory = root;
+        start.UseShellExecute = false; start.CreateNoWindow = true;
+        start.RedirectStandardInput = true; start.RedirectStandardOutput = true; start.RedirectStandardError = true;
+        // Enforce the same public-download-only environment even when invoked
+        // directly instead of through the trusted Electron controller.
+        Dictionary<string, string> environment = new Dictionary<string, string>();
+        foreach (string name in new [] { "SystemRoot", "WINDIR", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "USERPROFILE", "PATH", "PATHEXT", "COMSPEC" }) {
+            string value = Environment.GetEnvironmentVariable(name); if (value != null) environment[name] = value;
+        }
+        start.EnvironmentVariables.Clear(); foreach (KeyValuePair<string, string> entry in environment) start.EnvironmentVariables[entry.Key] = entry.Value;
+        using (Process helper = Process.Start(start)) {
+            Thread input = new Thread(delegate() {
+                try { Console.OpenStandardInput().CopyTo(helper.StandardInput.BaseStream); }
+                catch { }
+                finally { try { helper.StandardInput.Close(); } catch { } }
+            }); input.IsBackground = true; input.Start();
+            Thread errors = new Thread(delegate() { try { helper.StandardError.BaseStream.CopyTo(Stream.Null); } catch { } });
+            errors.IsBackground = true; errors.Start();
+            try { helper.StandardOutput.BaseStream.CopyTo(Console.OpenStandardOutput()); }
+            catch { /* The old app may close its output pipe after final quit. */ }
+            helper.WaitForExit(); errors.Join(1000); return helper.ExitCode;
+        }
+    }
     public static int Main(string[] args) {
         try {
+            if (args.Length > 0 && args[0] == "--update-worker") return UpdateWorker(args);
             string root = AppDomain.CurrentDomain.BaseDirectory;
             string real = Environment.GetEnvironmentVariable("COMPANY_REAL_CODEX");
             if (String.IsNullOrWhiteSpace(real)) real = Path.Combine(root, "app", "resources", "codex.exe");
@@ -599,7 +700,7 @@ public static class CompanyCli {
             }); input.IsBackground = true; input.Start();
             Thread errors = new Thread(delegate() { try { Child.StandardError.BaseStream.CopyTo(Console.OpenStandardError()); } catch {} });
             errors.IsBackground = true; errors.Start();
-            string serverLine; while ((serverLine = Child.StandardOutput.ReadLine()) != null) lock (Gate) ServerLine(serverLine);
+            ReadServerOutput();
             Child.WaitForExit(); watchdog.Dispose(); errors.Join(1000); return Child.ExitCode;
         } catch {
             Console.Error.WriteLine("Company Chat: command-line bridge stopped unexpectedly.");

@@ -186,7 +186,8 @@ class NativeSession:
                     self.messages.put(json.loads(line))
                 except ValueError:
                     pass
-        threading.Thread(target=read_output, daemon=True).start()
+        self.output_reader = threading.Thread(target=read_output, daemon=True)
+        self.output_reader.start()
         def read_errors():
             for line in self.process.stderr:
                 # Export booleans only. Runtime diagnostics may contain prompts
@@ -195,7 +196,8 @@ class NativeSession:
                     self.stderr_flags['bridgeUnexpectedStop'] = True
                 if ' ERROR ' in line or 'error:' in line.lower():
                     self.stderr_flags['nativeErrorLogged'] = True
-        threading.Thread(target=read_errors, daemon=True).start()
+        self.error_reader = threading.Thread(target=read_errors, daemon=True)
+        self.error_reader.start()
         self.rpc('initialize', {'clientInfo': {'name': 'native-compaction-fixture', 'version': label},
                                 'capabilities': {'experimentalApi': True}})
         self.send({'method': 'initialized', 'params': {}})
@@ -252,14 +254,22 @@ class NativeSession:
                 raise RuntimeError('Native compaction did not expose a contextCompaction item')
 
     def close(self):
+        started = time.monotonic()
+        terminated_after_timeout = False
         self.process.stdin.close()
         try:
             self.process.wait(timeout=15)
         except subprocess.TimeoutExpired:
+            terminated_after_timeout = True
             self.process.terminate()
             self.process.wait(timeout=5)
+        self.output_reader.join(timeout=1)
+        self.error_reader.join(timeout=1)
         if self.process.returncode:
-            raise RuntimeError('Native app-server exit ' + str(self.process.returncode) + '; diagnostic flags=' + str(self.stderr_flags))
+            raise RuntimeError('Native app-server exit ' + str(self.process.returncode) +
+                               '; terminatedAfterInputCloseTimeout=' + str(terminated_after_timeout) +
+                               '; closeSeconds=' + str(round(time.monotonic() - started, 3)) +
+                               '; diagnostic flags=' + str(self.stderr_flags))
 
 
 def main():

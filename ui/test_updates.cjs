@@ -36,9 +36,10 @@ function setup(overrides = {}, quitRefused = false) {
   let tested = 0;
   const test = setup(); await Promise.resolve();
   assert.equal(test.calls.length, 1, 'First discovery starts as soon as app is ready');
-  assert.deepEqual(Array.from(test.calls[0].args.slice(-6)), ['-InstallRoot', 'C:\\Cube', '-CompanyDataDirectory', 'C:\\Company Data', '-AppProcessId', '4321']);
+  assert.equal(test.calls[0].exe, 'C:\\Cube\\company-cli.exe');
+  assert.deepEqual(Array.from(test.calls[0].args), ['--update-worker', 'C:\\Company Data', '4321']);
   assert.equal(test.calls[0].options.windowsHide, true); assert.equal(test.calls[0].options.shell, undefined);
-  assert.equal(test.calls[0].options.detached, true, 'Relaunch helper may outlive the old app');
+  assert.equal(test.calls[0].options.detached, true, 'The fixed native bridge must outlive Electron job cleanup');
   for (const key of ['OPENAI_API_KEY', 'CUBE_GPT_BROKER_SESSION', 'GH_TOKEN']) assert.equal(test.calls[0].options.env[key], undefined);
   assert.equal(test.calls[0].args.includes('fixture-secret-never-forward'), false); tested++;
   for (const url of ['https://evil.invalid/index.html', 'app://user@-/index.html', 'app://-/other.html']) {
@@ -83,9 +84,29 @@ function setup(overrides = {}, quitRefused = false) {
   resumedPoll.fn(); assert.equal(refused.calls.length, 2);
   refused.app.emit('quit');
   assert.equal(refused.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'Later user exit cannot reuse the old ready acknowledgement'); tested++;
+  const earlyExit = setup({}, true); await Promise.resolve(); earlyExit.emit({ state: 'ready', version: '1.1.7.5', nonce: NONCE });
+  earlyExit.timers.find(t => t.ms === 1500).fn();
+  earlyExit.app.emit('before-quit'); earlyExit.app.emit('quit');
+  assert.equal(earlyExit.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'User exit immediately after a canceled automatic quit never reopens the app');
+  assert.ok(earlyExit.calls[0].process.controls.includes('cancel\n')); tested++;
   const manual = setup(); await Promise.resolve(); manual.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
   manual.app.emit('before-quit'); manual.app.emit('quit');
   assert.equal(manual.timers.find(t => t.ms === 1500).cancelled, true);
   assert.equal(manual.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'User close during the completion beat does not reopen app'); tested++;
+  const patch = setup(); await Promise.resolve(); patch.emit({ state: 'ready', version: '1.1.7.5', nonce: NONCE });
+  assert.equal(patch.read(patch.event).version, '1.1.7.5');
+  patch.timers.find(t => t.ms === 1500).fn();
+  assert.equal(patch.quitCount(), 1); assert.deepEqual(patch.calls[0].process.controls, [`restart:${NONCE}\n`]); tested++;
+  for (const version of ['1.1.7.05', '1.1.7.5.0', '01.1.7.5', '1.1.7-beta', '1.1.7\n', '1.1.7.5\n', '1.1.7.5\r\n', 1175, ['1.1.7.5']]) {
+    const malformed = setup(); await Promise.resolve(); malformed.emit({ state: 'ready', version, nonce: NONCE });
+    assert.equal(malformed.quitCount(), 0); assert.deepEqual(malformed.calls[0].process.controls, ['cancel\n']);
+  }
+  tested++;
+  for (const overrides of [{ CUBE_GPT_COMPANY_DATA: 'C:relative' }, { CUBE_GPT_COMPANY_DATA: '\\current-drive' }, { SystemRoot: '\\Windows' }]) {
+    const relative = setup(overrides); await Promise.resolve();
+    assert.equal(relative.calls.length, 0, 'Drive-relative roots cannot launch an updater');
+    assert.equal(relative.read(relative.event).state, 'unavailable');
+  }
+  tested++;
   console.log(`${tested} native update-controller scenarios passed (simulated Electron/OS plumbing).`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
