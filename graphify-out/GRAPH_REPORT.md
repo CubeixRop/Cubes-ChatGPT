@@ -1,24 +1,23 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-12)
 
 ## Corpus Check
-- 73 files · ~90,247 words
+- 74 files · ~91,364 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: .cmd 4, (none) 3, .toml 1)
 
 ## Summary
-- 1274 nodes · 3037 edges · 53 communities (30 shown, 23 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 140 edges (avg confidence: 0.85)
+- 1289 nodes · 3083 edges · 55 communities (31 shown, 24 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 141 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `8f8773cd`
+- Built from commit: `7b3b50b7`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - CompanyCli
 - Connection
-- test_repair.py
 - Test-CompanyUpdater.ps1
 - BundleStore
 - LauncherForm
@@ -66,7 +65,9 @@
 - Handler
 - build-guide.cjs
 - update-main.js
+- Fixture
 - NativeLauncherTests
+- Provider
 
 ## God Nodes (most connected - your core abstractions)
 1. `BrokerTests` - 85 edges
@@ -95,7 +96,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (53 total, 23 thin omitted)
+## Communities (55 total, 24 thin omitted)
 
 ### Community 0 - "CompanyCli"
 Cohesion: 0.06
@@ -122,8 +123,8 @@ Cohesion: 0.04
 Nodes (44): env, runs-on, steps, timeout-minutes, description, required, type, concurrency (+36 more)
 
 ### Community 8 - "hashlib"
-Cohesion: 0.18
-Nodes (5): main(), main(), sha(), fixture(), PatchTests
+Cohesion: 0.11
+Nodes (6): main(), sha(), sha(), test_key(), fixture(), PatchTests
 
 ### Community 9 - "Upload-CompanyReleaseChunks.py"
 Cohesion: 0.14
@@ -142,8 +143,8 @@ Cohesion: 0.21
 Nodes (21): anonymous_download_target(), api_headers(), api_json(), assemble(), AssemblyError, check_file(), cloud(), download_asset() (+13 more)
 
 ### Community 16 - "json"
-Cohesion: 0.09
-Nodes (13): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+5 more)
+Cohesion: 0.11
+Nodes (17): main(), read(), read_startup(), counters(), main(), sha(), admin(), read() (+9 more)
 
 ### Community 17 - "BundleStoreTests"
 Cohesion: 0.26
@@ -169,8 +170,12 @@ Nodes (4): Assemble in GitHub, Offline checks, Prepare locally, Small uploads fo
 Cohesion: 0.18
 Nodes (18): Assert-CompanyManifestObject(), Assert-CompanyPackageManifest(), Assert-CompanyRepository(), Assert-CompanyUploadedAsset(), Assert-CompanyVersion(), Assert-CompanyZipSettings(), Get-CompanyPublishRepositories(), Get-CompanyReusableDraft() (+10 more)
 
+### Community 25 - "NativeSession"
+Cohesion: 0.26
+Nodes (3): CadenceSession, new_session(), NativeSession
+
 ### Community 29 - "raw_zip_release.py"
-Cohesion: 0.17
+Cohesion: 0.16
 Nodes (26): build(), inventory(), main(), overlay_files(), main(), prepare(), assemble(), check_file() (+18 more)
 
 ### Community 30 - "RawZipTests"
@@ -198,7 +203,7 @@ Cohesion: 0.06
 Nodes (5): BrokerTests, slow(), primary(), await_waiters(), event()
 
 ### Community 37 - "patch_app.py"
-Cohesion: 0.27
+Cohesion: 0.28
 Nodes (9): Asar, digest(), integrity(), main(), patch(), patch_executable(), header_hash(), rewrite() (+1 more)
 
 ### Community 43 - "test_bridge.cjs"
@@ -219,23 +224,23 @@ Nodes (6): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule(
 
 ## Knowledge Gaps
 - **6 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+1 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 374 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **23 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 378 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **24 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Program` connect `Program` to `CompanyCli`, `json`?**
-  _High betweenness centrality (0.203) - this node is a cross-community bridge._
+  _High betweenness centrality (0.205) - this node is a cross-community bridge._
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _6 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
   _Cohesion score 0.055040197897340756 - nodes in this community are weakly interconnected._
 - **Why does `BrokerTests` connect `BrokerTests` to `json`?**
-  _High betweenness centrality (0.099) - this node is a cross-community bridge._
+  _High betweenness centrality (0.094) - this node is a cross-community bridge._
 - **Should `test_repair.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.08536585365853659 - nodes in this community are weakly interconnected._
-- **Why does `BundleStoreTests` connect `BundleStoreTests` to `test_repair.py`?**
+  _Cohesion score 0.13071895424836602 - nodes in this community are weakly interconnected._
+- **Why does `WorkflowTests` connect `WorkflowTests` to `test_repair.py`?**
   _High betweenness centrality (0.040) - this node is a cross-community bridge._
 - **Should `Test-CompanyUpdater.ps1` be split into smaller, more focused modules?**
   _Cohesion score 0.08415300546448087 - nodes in this community are weakly interconnected._
