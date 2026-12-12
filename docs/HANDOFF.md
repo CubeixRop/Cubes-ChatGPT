@@ -1,32 +1,42 @@
 # Cube-GPT working handoff
 
-Updated 2026-12-12. Revalidate Git, processes and GitHub before relying on this file.
+Updated 2026-12-12. Revalidate Git, running processes, and GitHub release state before relying on this file.
 
-## Version and release state
+## Version and repository
 
-Publish **1.1.7** first; **1.1.7.5** is the next planned update. Compaction remains **95 completed successful user turns per chat**. Published 1.1.5 and 1.1.6 assets must remain unchanged.
+Publish 1.1.7 first. Version 1.1.7.5 is the next planned update; no 1.1.7.5 package or release draft exists yet. Compaction is every 95 completed successful user turns per chat. Preserve the published 1.1.5 and 1.1.6 releases and their assets.
 
-The canonical repository is CubeixRop/Cubes-ChatGPT; installed update trust/feed identity remains CubeixRop/chatgpt-company-releases. Canonical main has warm-start instructions at58923db. Active implementation is release/1.1.7-multikey. A canonical117 draft exists with all four candidate9 assets uploaded and GitHub digests matching local artifacts. It is **unpublished**. No117 compatibility-feed release exists yet. Revalidate live state.
+Canonical repository: CubeixRop/Cubes-ChatGPT. The installed updater retains the compatibility-feed identity CubeixRop/chatgpt-company-releases. Canonical main contains AGENTS.md warm-start and read-only mapper instructions at commit 58923dbf9a9bb52a172b6e8a1c28b3fe695a9032. The implementation branch is release/1.1.7-multikey at source commit e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd.
 
-## Completed evidence and new fixes
+Two v1.1.7 GitHub releases exist as drafts, not published releases. Canonical draft:
+https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/untagged-0493e080dff3dbb67542
+Compatibility-feed draft:
+https://github.com/CubeixRop/chatgpt-company-releases/releases/tag/untagged-9096a81f5913364e1f7e
 
-Candidate9 source df6a9650d1076768de3864762da9a4a4901a8982 built and signed the full ZIP, one-app EXE, complete116 repair ZIP and update metadata. Its builder audit passed65799 assertions and all20385 final inventory files. Complete116 repair, released116 signed updater selection/extraction and actual EXE BundleStore extraction/reverification passed. Native history upgrade preserved synthetic chats/context/settings and migrated legacy DPAPI credentials. Native190-turn testing compacted at95/190, restarted at100, resumed the same chat and exited0. These are local checks, not live-provider certification.
+Both drafts contain the matching candidate10 full ZIP, one-app EXE, complete 1.1.6 repair ZIP, and signed update metadata. GitHub asset digests match the local prepared artifacts. The release descriptions now include a short step-by-step API-key setup tutorial and link to the real UI picture guide. The guide is not a release asset. No release has been published; do not infer publication from draft assets or untagged URLs.
 
-The candidate9 actual-app update check replaced PID31080 with25348 under the verified private1175 fixture, retaining the synthetic profile/history/counters. Configuration comparison found only eight expected vendor runtime-path/session changes. UI animation inherited the app font, and the full circle appeared only at verified-ready. Network discovery/download and ephemeral signing identity were fixture substitutions; production crypto/extraction/private handoff ran. Future1175 fixture is private, never a published version. Guides label capture provenance separately.
+## Candidate10 evidence
 
-The final read-only regression discovery covered all111 changed paths from released116 (57 files) to df6a965 (127 files). Its sealed hunt record identifies three hypotheses; formal independent experimental replay remains unperformed under the read-only-subagent requirement. Primary paired Windows experiments reproduced a reflected-constructor test failure, effective custom-catalog replacement, and a narrower600000ms broker read timeout. These are primary experiments, not independent skill confirmation.
+Candidate10 was built and signed from source commit e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd. Artifacts are in C:/Users/cubei/Downloads/Cube-GPT-1.1.7-build/prepared-10. ZIP SHA-256: aefc42d33adc2a0353eab5c02c7065bfc08d17b57eb91055333849abfee39cff. EXE SHA-256: 427e3da3310cef0f9ce8591efd17404269f4f4cfb5b1c7cb077c7a7035edeccc. Repair ZIP SHA-256: 689fb9519462681d0184dce0a92210db16f2a4e83e48cfc9755993f3ec21fbfc. Signed company-update.json SHA-256: 5833fbafb8642b0760213295f1b35783059044d81ef6faf2c66cea93bcfc03fc.
 
-Current source corrects the test constructor argument, preserves native custom catalogs through a dedicated fixed loopback route, and removes the intermediary timeout for native operations. Management credential probes retain their network bound. Explicit catalog queries travel via a private CurrentUser-DPAPI startup file, not arguments/session metadata. Catalog errors leave provider health/capacity unchanged. Native610-second accepted-idle testing completed with the timeout fix; old build failed after600seconds. Cross-origin custom catalog testing now returns the same inventory as116. All69 final broker tests passed with the production DPAPI-file transfer and catalog failure handling. Eleven final startup checks passed, including actual bundled HTTP/SSE runtime, explicit/automatic116 provider repair, private startup ACLs and failure cleanup. The matching CLI/broker passed the native190-turn95/190 cadence again. The production launcher Main/desktop-shortcut flow has not been run in an isolated Windows account.
+Candidate10 package audit, EXE BundleStore extraction/reverification, signed 1.1.6 updater selection, and exact 1.1.6 repair apply passed. The repair verified and applied the complete 20,385-file inventory. Broker tests (69), startup tests (11), and native 95/190-turn compaction tests passed. Native chat-history upgrade was checked with synthetic data.
 
-**Candidate9 is now superseded for broker, CLI and startup/profile files. Do not publish its uploaded draft assets.** Prepare a new matching candidate, audit it and replace only draft assets after verification. No source/package/publishing tokens or provider credentials belong in Git or artifacts.
+Candidate10 actual app update/restart proof is at build/actual-auto-restart-check/final10-r3-restart-proof.json. A private, locally signed synthetic 1.1.7.5 fixture passed exact 20,385-entry manifest verification and signer/public-key validation. The packaged app showed the animated circle using its app font, reached ready with a full circle, closed the old window, and launched the cached replacement app. The same synthetic conversation remained rendered; history, session-index, and turn-counter hashes were unchanged. The fixture substituted local update discovery/download and a private signing key; it does not prove live GitHub update propagation. The separate full EXE Program.Main and desktop-shortcut KnownFolder flow remains unverified.
 
-## Outstanding gates and next executable work
+## Source changes and regression evidence
 
-1. Freeze current transport fixes, rebuild graph, compile matching broker/CLI and prepare candidate10. Retain historical failures and exact source/component pins. Reuse completed checks only where changed bytes cannot affect them; rerun required startup/history/native/update/repair/package checks for final inputs.
-2. Final regression evidence is at the external df6a965 campaign. Accepted readonly prepare/hunt records are integrity-sealed, with three unresolved candidates; primary experiments and fixes are separate. Do not claim distinct reproduce/replay/adjudication compliance.
-3. Live Xingchi Primary capacity rejection followed by successful Fallback remains unverified. Eight simultaneous authorized requests completed on Primary; user cannot lower provider limits. Local capacity fixtures are not live evidence.
-4. Both designated Xingchi credentials returned403 Image generation is not enabled for this group, including production broker verification. Local native image generation passed, but live permissions remain unavailable.
-5. Actual EXE Program.Main/desktop-shortcut first launch needs an isolated Windows user or VM. BundleStore extraction is verified; hidden desktop or environment variables do not isolate KnownFolder writes.
-6. Keep tutorial/README current and guides out of release assets. Canonical main still documents116 apart from warm-start docs; publication must expose the correct117 documentation. Publish both canonical and compatibility feeds only after mandatory checks, then inspect public download hashes/links. Do not claim publication from a draft or upload.
+The final source preserves custom model catalogs through a private DPAPI startup file and fixed local route, and keeps the native stream idle timeout instead of imposing a shorter intermediary limit. Catalog failures do not poison provider health or trigger credential rotation. The corrected candidate10 artifacts include these changes.
 
-Local build/evidence roots are external, not tracked/distributable inputs. Revalidate existing process handles before restarting; a wait timeout is not termination. Only primary agents mutate. Subagents map/review strictly read-only and use the graph in memory.
+The readonly hunt record identifies three unresolved hypotheses, and two behavior regressions were reproduced and fixed by the primary agent. The candidate10 bounded readonly package review found no new actionable defect. Distinct reproduction, replay, and adjudication stages remain incomplete; do not claim a clean final campaign or independent experimental confirmation.
+
+## Mandatory publication blockers
+
+1. Live Xingchi Primary capacity rejection followed by successful Fallback has not been observed. The recorded eight-request concurrency test completed on Primary, and the user cannot lower provider limits. Local fixtures verify routing, not live Xingchi behavior.
+2. Both designated Xingchi test credentials returned HTTP 403 because image generation is not enabled for their group. Native local image tests passed, but live image permission remains unavailable.
+3. Full EXE Program.Main and desktop-shortcut first launch has not been tested in an isolated Windows KnownFolder profile. BundleStore extraction and the actual app restart are narrower checks.
+4. Complete the final-source regression-hunt workflow, including its distinct verification stages, or report the precise unresolved status. Do not relabel the read-only package review as experimental replay.
+5. Keep both 1.1.7 GitHub releases as drafts until all mandatory checks pass. Then publish both canonical and compatibility-feed releases and verify their public download links and bytes. Keep 1.1.5 and 1.1.6 unchanged.
+
+The API-key tutorial is in both draft descriptions: open the EXE, open a chat, click the model name, choose Manage API keys, add a named credential for the shown provider endpoint (new profiles default to Xingchi), enable/assign it as Primary or Fallback, select a model, and send a message. Each colleague supplies their own provider credential; a GitHub token is not an AI credential.
+
+Build artifacts and synthetic profiles are external to Git and must not be committed. Keep credentials, tokens, private signing keys, DPAPI blobs, personal chats, and raw provider diagnostics out of Git, screenshots, reports, and release artifacts. Read-only subagents may map and review the repository; only the primary agent performs mutations. Use the graph for source navigation and rebuild it after code changes.
