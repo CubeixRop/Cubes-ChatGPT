@@ -1,5 +1,7 @@
 # Cube-GPT
 
+For development and update work, start with [AGENTS.md](AGENTS.md), the [repository map](docs/REPO_MAP.md), and the [current handoff](docs/HANDOFF.md). The guidance distinguishes the published source from the working release branch and requires read-only mapping subagents.
+
 A clean Windows company app with automatic engine updates and context compaction.
 
 ## Picture guide
