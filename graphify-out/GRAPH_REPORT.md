@@ -1,17 +1,17 @@
-# Graph Report - Cubes-ChatGPT  (2026-12-11)
+# Graph Report - Cubes-ChatGPT  (2026-12-12)
 
 ## Corpus Check
-- 73 files · ~89,002 words
+- 73 files · ~90,158 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: .cmd 4, (none) 3, .toml 1)
 
 ## Summary
-- 1266 nodes · 3016 edges · 54 communities (31 shown, 23 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 139 edges (avg confidence: 0.85)
+- 1274 nodes · 3037 edges · 53 communities (30 shown, 23 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 140 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `ea896240`
+- Built from commit: `047da581`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -43,7 +43,7 @@
 - NativeSession
 - NativeSettingsTests
 - DraftTests
-- json
+- UpdateWorkerTests
 - raw_zip_release.py
 - RawZipTests
 - Program
@@ -54,7 +54,7 @@
 - BrokerTests
 - patch_app.py
 - BrokerStartupTests
-- test_patch.py
+- Response
 - FullReleaseTests
 - Session
 - Fixture
@@ -95,7 +95,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (54 total, 23 thin omitted)
+## Communities (53 total, 23 thin omitted)
 
 ### Community 0 - "CompanyCli"
 Cohesion: 0.06
@@ -122,8 +122,8 @@ Cohesion: 0.04
 Nodes (44): env, runs-on, steps, timeout-minutes, description, required, type, concurrency (+36 more)
 
 ### Community 8 - "hashlib"
-Cohesion: 0.20
-Nodes (6): main(), main(), sha(), main(), prepare(), sha()
+Cohesion: 0.18
+Nodes (5): main(), main(), sha(), fixture(), PatchTests
 
 ### Community 9 - "Upload-CompanyReleaseChunks.py"
 Cohesion: 0.14
@@ -138,12 +138,12 @@ Cohesion: 0.06
 Nodes (32): if, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, COMPANY_RELEASE_ID (+24 more)
 
 ### Community 12 - "assemble_exe.py"
-Cohesion: 0.20
+Cohesion: 0.21
 Nodes (21): anonymous_download_target(), api_headers(), api_json(), assemble(), AssemblyError, check_file(), cloud(), download_asset() (+13 more)
 
 ### Community 16 - "json"
 Cohesion: 0.09
-Nodes (6): counters(), main(), sha(), main(), sha256(), UpdateWorkerTests
+Nodes (13): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+5 more)
 
 ### Community 17 - "BundleStoreTests"
 Cohesion: 0.26
@@ -154,8 +154,8 @@ Cohesion: 0.11
 Nodes (25): Get-CompanyPreflightKey(), Get-CompanyProfileProvider(), Invoke-CompanyPreflightRequest(), Invoke-CompanyProfileParser(), Repair-CompanyXingchiProvider(), Test-CompanyProviderKey(), Update-CompanyProfileConfig(), Assert-CompanyClosed() (+17 more)
 
 ### Community 20 - "Company release publisher"
-Cohesion: 0.15
-Nodes (8): Build and publish, Company release publisher, GitHub token, Large ZIP upload fallback, Offline verification, Repository rename and older installations, Signing key, Response
+Cohesion: 0.25
+Nodes (7): Build and publish, Company release publisher, GitHub token, Large ZIP upload fallback, Offline verification, Repository rename and older installations, Signing key
 
 ### Community 21 - "Cube-GPT"
 Cohesion: 0.12
@@ -169,17 +169,13 @@ Nodes (4): Assemble in GitHub, Offline checks, Prepare locally, Small uploads fo
 Cohesion: 0.18
 Nodes (18): Assert-CompanyManifestObject(), Assert-CompanyPackageManifest(), Assert-CompanyRepository(), Assert-CompanyUploadedAsset(), Assert-CompanyVersion(), Assert-CompanyZipSettings(), Get-CompanyPublishRepositories(), Get-CompanyReusableDraft() (+10 more)
 
-### Community 28 - "json"
-Cohesion: 0.16
-Nodes (8): read(), read_startup(), admin(), read(), rpc(), send(), Fixture, response_sse()
-
 ### Community 29 - "raw_zip_release.py"
 Cohesion: 0.17
-Nodes (24): build(), inventory(), main(), overlay_files(), assemble(), check_file(), cloud(), copy_span() (+16 more)
+Nodes (26): build(), inventory(), main(), overlay_files(), main(), prepare(), assemble(), check_file() (+18 more)
 
 ### Community 30 - "RawZipTests"
-Cohesion: 0.20
-Nodes (5): sha256_file(), write_json(), package_manifest(), RawZipTests, sign_payload()
+Cohesion: 0.17
+Nodes (5): SafeGitHubRedirect, write_json(), package_manifest(), RawZipTests, sign_payload()
 
 ### Community 31 - "Program"
 Cohesion: 0.08
@@ -191,7 +187,7 @@ Nodes (12): assert, broker(), { chromium }, clone(), fs, http, operations, path 
 
 ### Community 33 - "test_updates.cjs"
 Cohesion: 0.20
-Nodes (6): assert, { EventEmitter }, fs, path, source, vm
+Nodes (7): assert, { EventEmitter }, fs, NONCE, path, source, vm
 
 ### Community 34 - "RepairTests"
 Cohesion: 0.16
@@ -202,11 +198,11 @@ Cohesion: 0.06
 Nodes (5): BrokerTests, slow(), primary(), await_waiters(), event()
 
 ### Community 37 - "patch_app.py"
-Cohesion: 0.28
+Cohesion: 0.27
 Nodes (9): Asar, digest(), integrity(), main(), patch(), patch_executable(), header_hash(), rewrite() (+1 more)
 
 ### Community 43 - "test_bridge.cjs"
-Cohesion: 0.22
+Cohesion: 0.20
 Nodes (6): assert, { EventEmitter }, fs, path, source, vm
 
 ### Community 44 - "keys-preload.js"
@@ -214,12 +210,12 @@ Cohesion: 0.18
 Nodes (24): Administration contract, Credential storage, Cube-GPT local request manager, Isolated protocol tests, Provider transport and recovery, api(), attachMenu(), close() (+16 more)
 
 ### Community 49 - "build-guide.cjs"
-Cohesion: 0.25
+Cohesion: 0.22
 Nodes (3): fs, pages, path
 
 ### Community 50 - "update-main.js"
-Cohesion: 0.32
-Nodes (3): check(), publish(), schedule()
+Cohesion: 0.44
+Nodes (6): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule(), watchQuit()
 
 ## Knowledge Gaps
 - **6 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+1 more)
@@ -230,16 +226,16 @@ Nodes (3): check(), publish(), schedule()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Program` connect `Program` to `CompanyCli`, `json`?**
-  _High betweenness centrality (0.211) - this node is a cross-community bridge._
+  _High betweenness centrality (0.203) - this node is a cross-community bridge._
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _6 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
   _Cohesion score 0.055040197897340756 - nodes in this community are weakly interconnected._
 - **Why does `BrokerTests` connect `BrokerTests` to `json`?**
-  _High betweenness centrality (0.101) - this node is a cross-community bridge._
+  _High betweenness centrality (0.099) - this node is a cross-community bridge._
+- **Should `test_repair.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.08536585365853659 - nodes in this community are weakly interconnected._
+- **Why does `BundleStoreTests` connect `BundleStoreTests` to `test_repair.py`?**
+  _High betweenness centrality (0.040) - this node is a cross-community bridge._
 - **Should `Test-CompanyUpdater.ps1` be split into smaller, more focused modules?**
   _Cohesion score 0.08415300546448087 - nodes in this community are weakly interconnected._
-- **Why does `BundleStoreTests` connect `BundleStoreTests` to `hashlib`?**
-  _High betweenness centrality (0.040) - this node is a cross-community bridge._
-- **Should `BundleStore` be split into smaller, more focused modules?**
-  _Cohesion score 0.10638297872340426 - nodes in this community are weakly interconnected._

@@ -199,9 +199,13 @@ pending request rather than persisting its potentially private body to disk.
 
 Remote response/file IDs are tracked by hashed identifier and credential revision
 inside encrypted storage. Known state is pinned to its creating credential.
-Ownership is saved before a remote identifier is exposed in JSON or SSE. Failure
-to save it stops that response without replaying accepted execution. Non-stream
-JSON is buffered up to 64 MiB to enforce this boundary; SSE remains incremental.
+Ownership is saved before returning non-stream JSON, before forwarding the chunk
+that completes an SSE event, or before a successful stream EOF. SSE remains
+incremental, so an earlier chunk can contain part of an identifier before its
+complete event is available for inspection. If saving fails, the manager closes
+the response without a successful HTTP completion and never replays accepted
+execution. An identifier whose ownership was not saved cannot authorize a later
+request. Non-stream JSON is buffered up to 64 MiB to enforce its return boundary.
 SSE ownership inspection assembles complete events from `data` fields, accepting
 the optional single space after the colon, multiple fields, LF/CRLF/CR line endings,
 and an initial UTF-8 BOM. Comments and other fields do not change the event data.
