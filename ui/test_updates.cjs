@@ -10,13 +10,19 @@ const source = fs.readFileSync(path.join(__dirname, 'update-main.js'), 'utf8');
 const NONCE = 'a'.repeat(32);
 function setup(overrides = {}, quitRefused = false) {
   const app = new EventEmitter(); let quitCount = 0, handler;
-  app.whenReady = () => Promise.resolve(); app.quit = () => { quitCount++; app.emit('before-quit'); if (!quitRefused) app.emit('quit'); };
+  app.whenReady = () => Promise.resolve(); app.quit = () => {
+    quitCount++;
+    const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    app.emit('before-quit', event);
+    if (quitRefused) event.preventDefault();
+    if (!event.defaultPrevented) app.emit('quit');
+  };
   const sent = [], calls = [], timers = [];
   const env = { SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Local', CUBE_GPT_COMPANY_DATA: 'C:\\Company Data',
     OPENAI_API_KEY: 'fixture-secret-never-forward', CUBE_GPT_BROKER_SESSION: 'fixture-capability-file', GH_TOKEN: 'fixture-publisher-never-forward', PATH: 'C:\\Windows', ...overrides };
   const child = () => { const value = new EventEmitter(); value.stdout = new EventEmitter(); value.kills = 0; value.kill = () => value.kills++; value.controls = []; value.stdin = new EventEmitter(); value.stdin.write = data => value.controls.push(data); value.stdin.end = data => { if (data) value.controls.push(data); }; return value; };
   const context = {
-    URL, Set, JSON, String, Error, process: { execPath: 'C:\\Cube\\app\\ChatGPT.exe', env, pid: 4321 },
+    URL, Set, JSON, String, Error, queueMicrotask, process: { execPath: 'C:\\Cube\\app\\ChatGPT.exe', env, pid: 4321 },
     setTimeout(fn, ms) { const timer = { fn, ms, cancelled: false }; timers.push(timer); return timer; },
     clearTimeout(timer) { if (timer) timer.cancelled = true; },
     require(name) {
@@ -75,7 +81,7 @@ function setup(overrides = {}, quitRefused = false) {
   const refused = setup({}, true); await Promise.resolve(); refused.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
   refused.timers.find(t => t.ms === 1500).fn();
   assert.equal(refused.quitCount(), 1); assert.deepEqual(refused.calls[0].process.controls, [], 'Canceled quit never acknowledges restart');
-  refused.timers.filter(t => t.ms === 15000 && !t.cancelled).at(-1).fn();
+  await Promise.resolve();
   assert.equal(refused.read(refused.event).state, 'unavailable');
   assert.deepEqual(refused.calls[0].process.controls, ['cancel\n']);
   refused.calls[0].process.emit('close', 0);
@@ -89,6 +95,33 @@ function setup(overrides = {}, quitRefused = false) {
   earlyExit.app.emit('before-quit'); earlyExit.app.emit('quit');
   assert.equal(earlyExit.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'User exit immediately after a canceled automatic quit never reopens the app');
   assert.ok(earlyExit.calls[0].process.controls.includes('cancel\n')); tested++;
+  const drained = setup(); await Promise.resolve();
+  drained.app.quit = () => {
+    const before = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+    drained.app.emit('before-quit', before());
+    const will = before(); will.preventDefault(); // Vendor drains, then re-enters quit.
+    drained.app.emit('will-quit', will);
+    setTimeout(() => {
+      drained.app.emit('before-quit', before());
+      drained.app.emit('will-quit', before()); drained.app.emit('quit');
+    }, 1);
+  };
+  drained.emit({ state: 'ready', version: '1.1.7.5', nonce: NONCE });
+  drained.timers.find(t => t.ms === 1500).fn();
+  assert.equal(drained.calls[0].process.controls.length, 0, 'No restart before vendor shutdown finishes');
+  assert.equal(drained.timers.some(t => t.ms === 15000 && !t.cancelled), false, 'A timer cannot revoke a valid slow shutdown');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(drained.calls[0].process.controls, [`restart:${NONCE}\n`], 'Vendor will-quit drain and recursive quit retain the one automatic restart'); tested++;
+  const laterPrevention = setup(); await Promise.resolve();
+  laterPrevention.app.on('before-quit', event => event.preventDefault());
+  laterPrevention.emit({ state: 'ready', version: '1.1.7.5', nonce: NONCE });
+  laterPrevention.timers.find(t => t.ms === 1500).fn(); await Promise.resolve();
+  assert.equal(laterPrevention.read(laterPrevention.event).state, 'unavailable');
+  assert.deepEqual(laterPrevention.calls[0].process.controls, ['cancel\n'], 'A later listener canceling before-quit is observed after dispatch'); tested++;
+  const finalBypass = setup({}, true); await Promise.resolve();
+  finalBypass.emit({ state: 'ready', version: '1.1.7.5', nonce: NONCE });
+  finalBypass.timers.find(t => t.ms === 1500).fn(); finalBypass.app.emit('quit');
+  assert.equal(finalBypass.calls[0].process.controls.some(value => value.startsWith('restart:')), false, 'Final quit before the cancellation microtask cannot acknowledge a prevented before-quit'); tested++;
   const manual = setup(); await Promise.resolve(); manual.emit({ state: 'ready', version: '1.2.0', nonce: NONCE });
   manual.app.emit('before-quit'); manual.app.emit('quit');
   assert.equal(manual.timers.find(t => t.ms === 1500).cancelled, true);

@@ -7,7 +7,7 @@
   const fs = require('node:fs');
   const channel = 'cube-gpt:update-state';
   const allowedStates = new Set(['checking', 'downloading', 'verifying', 'idle', 'unavailable', 'ready']);
-  let current = { state: 'checking', version: null }, worker = null, timer = null, quitting = false, restarting = false, restartTimer = null, quitWatchdog = null, restartAttempted = false, automaticQuitEntered = false, committed = false, readyNonce = null;
+  let current = { state: 'checking', version: null }, worker = null, timer = null, quitting = false, restarting = false, restartTimer = null, restartAttempted = false, beforeQuitEvent = null, committed = false, readyNonce = null;
   function trusted(event) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {
@@ -35,14 +35,10 @@
   }
   function recoverCancelledQuit() {
     if (committed) return;
-    quitting = false; restarting = false; restartAttempted = false; automaticQuitEntered = false; readyNonce = null;
-    clearTimeout(restartTimer); clearTimeout(quitWatchdog); cancelWorker();
+    quitting = false; restarting = false; restartAttempted = false; beforeQuitEvent = null; readyNonce = null;
+    clearTimeout(restartTimer); cancelWorker();
     publish({ state: 'unavailable', version: null });
     if (!worker) schedule();
-  }
-  function watchQuit() {
-    clearTimeout(quitWatchdog);
-    quitWatchdog = setTimeout(recoverCancelledQuit, 15000);
   }
   function check() {
     if (quitting || restarting || worker) return;
@@ -88,7 +84,7 @@
               // Leave one visible completion beat for the full ring, then use
               // Electron's normal close/quit handling. The helper waits for us.
               restartTimer = setTimeout(() => {
-                restartAttempted = true; watchQuit(); app.quit();
+                restartAttempted = true; app.quit();
               }, 1500);
               break;
             }
@@ -106,20 +102,28 @@
       });
     } catch { worker = null; publish({ state: 'unavailable', version: null }); schedule(); }
   }
-  app.on('before-quit', () => {
-    quitting = true; clearTimeout(timer); watchQuit();
-    // A second quit sequence after the automatic one was canceled is a user
-    // exit. It must not inherit the earlier ready nonce during the watchdog.
-    if (restartAttempted && !automaticQuitEntered) automaticQuitEntered = true;
-    else {
-      restartAttempted = false;
+  app.on('before-quit', event => {
+    // The vendor deliberately cancels will-quit while draining its services,
+    // then calls app.quit() again. Both before-quit events belong to that same
+    // operation. Only an actually prevented before-quit invalidates its intent.
+    if (beforeQuitEvent && beforeQuitEvent.defaultPrevented) recoverCancelledQuit();
+    beforeQuitEvent = event;
+    quitting = true; clearTimeout(timer);
+    if (!restartAttempted) {
       restarting = false; readyNonce = null; clearTimeout(restartTimer); cancelWorker();
     }
+    // Observe prevention after every listener has run, including listeners
+    // registered later. The next event and final quit also check synchronously
+    // so a manual exit in the same tick cannot reuse canceled restart intent.
+    queueMicrotask(() => {
+      if (!committed && beforeQuitEvent === event && event && event.defaultPrevented) recoverCancelledQuit();
+    });
   });
   // before-quit and will-quit can be canceled by vendor handlers. The final
   // quit event is the only native permission to relaunch after this exit.
   app.on('quit', () => {
-    committed = true; clearTimeout(quitWatchdog); clearTimeout(timer);
+    if (beforeQuitEvent && beforeQuitEvent.defaultPrevented) recoverCancelledQuit();
+    committed = true; clearTimeout(timer);
     if (restartAttempted && restarting && worker && readyNonce) {
       try { worker.stdin.end(`restart:${readyNonce}\n`); } catch { }
     } else cancelWorker();

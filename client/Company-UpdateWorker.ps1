@@ -45,11 +45,20 @@ try {
     Publish-State 'ready' $after.version $nonce
     # Electron performs its normal quit path. Never kill unrelated processes or
     # force a restart when a quit handler refuses to close the app.
-    $deadline = [DateTime]::UtcNow.AddSeconds(30)
-    while ([DateTime]::UtcNow -lt $deadline) {
+    # A valid vendor shutdown may drain services for longer than 30 seconds.
+    # Stay attached to its private control pipe until final quit acknowledges,
+    # cancellation/EOF revokes permission, or the exact owner disappears.
+    $ownerGoneDeadline = $null
+    while ($true) {
         [CompanyUpdater.Control]::ThrowIfCancelled()
         $current = Get-Process -Id $AppProcessId -ErrorAction SilentlyContinue
-        if ((-not $current -or $current.StartTime.ToUniversalTime().Ticks -ne $ownerStarted) -and [CompanyUpdater.Control]::Acknowledged) { break }
+        if (-not $current -or $current.StartTime.ToUniversalTime().Ticks -ne $ownerStarted) {
+            if ([CompanyUpdater.Control]::Acknowledged) { break }
+            # Allow the control reader to drain a final acknowledgement already
+            # in transit. EOF without it cancels; never wait on a reused PID.
+            if (-not $ownerGoneDeadline) { $ownerGoneDeadline = [DateTime]::UtcNow.AddSeconds(30) }
+            if ([DateTime]::UtcNow -ge $ownerGoneDeadline) { exit 1 }
+        }
         Start-Sleep -Milliseconds 250
     }
     $current = Get-Process -Id $AppProcessId -ErrorAction SilentlyContinue

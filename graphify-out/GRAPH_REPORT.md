@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-12)
 
 ## Corpus Check
-- 80 files · ~99,523 words
+- 80 files · ~99,895 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: .cmd 4, (none) 3, .toml 1)
 
 ## Summary
-- 1342 nodes · 3194 edges · 59 communities (33 shown, 26 thin omitted)
-- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 143 edges (avg confidence: 0.85)
+- 1342 nodes · 3192 edges · 59 communities (33 shown, 26 thin omitted)
+- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 142 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `9d522dba`
+- Built from commit: `cafc7cb7`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -191,7 +191,7 @@ Cohesion: 0.17
 Nodes (12): assert, broker(), { chromium }, clone(), fs, http, operations, path (+4 more)
 
 ### Community 33 - "test_updates.cjs"
-Cohesion: 0.22
+Cohesion: 0.18
 Nodes (7): assert, { EventEmitter }, fs, NONCE, path, source, vm
 
 ### Community 34 - "RepairTests"
@@ -223,12 +223,12 @@ Cohesion: 0.24
 Nodes (7): bounded_read(), ChunkPublisher, transfer(), exact_fields(), read_json(), require(), unique_object()
 
 ### Community 49 - "build-guide.cjs"
-Cohesion: 0.20
+Cohesion: 0.22
 Nodes (3): fs, pages, path
 
 ### Community 50 - "update-main.js"
-Cohesion: 0.54
-Nodes (6): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule(), watchQuit()
+Cohesion: 0.57
+Nodes (5): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule()
 
 ### Community 53 - "NativeSession"
 Cohesion: 0.26
@@ -236,7 +236,7 @@ Nodes (3): CadenceSession, new_session(), NativeSession
 
 ## Knowledge Gaps
 - **6 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+1 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 404 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 405 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **26 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions

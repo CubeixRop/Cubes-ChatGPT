@@ -69,7 +69,7 @@ function Get-CompanyLaunchBundle {
 }
 ''' % str(target).replace("'", "''")
             (install / 'Company-Update.ps1').write_text(updater, 'utf-8')
-            for action in ('ack', 'normal-close', 'cancel-ready', 'cancel-stale-ack', 'wrong-ack'):
+            for action in ('ack', 'slow-shutdown-ack', 'owner-exit-before-ack', 'normal-close', 'cancel-ready', 'cancel-stale-ack', 'wrong-ack'):
                 with self.subTest(action=action):
                     marker = target / 'launched.json'; marker.unlink(missing_ok=True)
                     owner, worker = self.start(root, install, profile, executable)
@@ -78,7 +78,17 @@ function Get-CompanyLaunchBundle {
                         self.assertEqual([v['state'] for v in messages], ['checking', 'downloading', 'verifying', 'ready'])
                         nonce = messages[-1]['nonce']; self.assertRegex(nonce, '^[a-f0-9]{32}$')
                         self.assertFalse(marker.exists(), 'No relaunch while old app still runs')
-                        if action == 'ack':
+                        if action == 'slow-shutdown-ack':
+                            # Keep the exact native owner and pipe alive beyond
+                            # the former 30-second helper deadline.
+                            time.sleep(31)
+                            self.assertIsNone(worker.poll(), 'Valid slow shutdown must retain its restart helper')
+                            self.assertFalse(marker.exists())
+                        if action == 'owner-exit-before-ack':
+                            owner.terminate(); owner.wait(timeout=5)
+                            time.sleep(1)
+                            self.assertIsNone(worker.poll(), 'Owner exit must allow the final control acknowledgement to drain')
+                        if action in ('ack', 'slow-shutdown-ack', 'owner-exit-before-ack'):
                             worker.stdin.write('restart:' + nonce + '\n'); worker.stdin.flush()
                         elif action == 'cancel-ready':
                             worker.stdin.write('cancel\n'); worker.stdin.flush()
@@ -90,7 +100,7 @@ function Get-CompanyLaunchBundle {
                         owner.terminate(); owner.wait(timeout=5)
                         output, error = worker.communicate(timeout=15)
                         self.assertEqual(worker.returncode, 0, error)
-                        if action == 'ack':
+                        if action in ('ack', 'slow-shutdown-ack', 'owner-exit-before-ack'):
                             self.assertEqual(output, '')
                             self.assertEqual(json.loads(marker.read_text()), {'skip': True, 'profile': str(profile)})
                         else:
