@@ -4,6 +4,8 @@ param(
     [switch]$CheckUpdates,
     [switch]$SkipUpdate,
     [switch]$RepairXingchiProvider,
+    [switch]$DirectLaunchBootstrap,
+    [int]$OwnerProcessId = 0,
     [string]$CompanyDataDirectory
 )
 
@@ -106,6 +108,12 @@ function Assert-CompanyClosed([string]$AppPath, [string]$ProfilePath) {
     $processes = Get-CimInstance -ClassName Win32_Process -Filter "Name='ChatGPT.exe'" -ErrorAction Stop
     foreach ($process in $processes) {
         if (Test-CompanyChildProcess $process.CommandLine) { continue }
+        if ($script:DirectLaunchBootstrap -and $OwnerProcessId -gt 0 -and [int]$process.ProcessId -eq $OwnerProcessId) {
+            if (-not $process.ExecutablePath -or ((Get-NormalizedPath $process.ExecutablePath) -ine (Get-NormalizedPath $AppPath))) {
+                throw 'The direct-start owner process does not match the packaged app.'
+            }
+            continue
+        }
         $sameApp = $process.ExecutablePath -and ((Get-NormalizedPath $process.ExecutablePath) -ieq (Get-NormalizedPath $AppPath))
         $activeProfile = Get-CompanyProcessProfile $process.CommandLine
         $sameProfile = $activeProfile -and ($activeProfile -ieq (Get-NormalizedPath $ProfilePath))
@@ -123,7 +131,81 @@ function Get-BundleManifest([string]$BundleRoot) {
     if (-not [IO.File]::Exists($manifestPath)) { throw 'The package manifest is missing. Extract the entire ZIP again.' }
     try { $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json }
     catch { throw 'The package manifest could not be read. Extract the entire ZIP again.' }
-    if (-not $manifest.files) { throw 'The package manifest has no files. Extract the entire ZIP again.' }
+    if ($manifest.schema -ne 1 -or $manifest.package -cne 'ChatGPT-Company' -or
+        $manifest.version -notmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2,3}$' -or
+        -not $manifest.files -or $manifest.files.Count -gt 50000) {
+        throw 'The package manifest has an invalid header or inventory. Extract the entire ZIP again.'
+    }
+    # Keep full verification on direct startup. Bounded read concurrency helps
+    # cold disks without creating one PowerShell object pipeline for each file.
+    if (-not ('CubeBundleInventory' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
+public sealed class CubeBundleInventory {
+    private readonly Dictionary<string, Tuple<long, string>> rows =
+        new Dictionary<string, Tuple<long, string>>(StringComparer.OrdinalIgnoreCase);
+    public void Add(string name, long bytes, string hash) {
+        if (rows.ContainsKey(name)) throw new InvalidDataException("The package manifest contains duplicate file paths.");
+        rows.Add(name, Tuple.Create(bytes, hash));
+    }
+    public void Verify(string folder) {
+        string root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+        if (!root.StartsWith(@"\\?\")) root = root.StartsWith(@"\\") ? @"\\?\UNC\" + root.Substring(2) : @"\\?\" + root;
+        var pending = new Stack<string>();
+        var actual = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        pending.Push(root);
+        while (pending.Count != 0) {
+            string directory = pending.Pop();
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("The application package contains a linked or redirected path.");
+            foreach (string file in Directory.GetFileSystemEntries(directory)) {
+                FileAttributes attributes = File.GetAttributes(file);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("The application package contains a linked or redirected path.");
+                if ((attributes & FileAttributes.Directory) != 0) { pending.Push(file); continue; }
+                if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Invalid application path.");
+                string name = file.Substring(root.Length).Replace('\\', '/');
+                if (name.Equals("PACKAGE-MANIFEST.json", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!actual.Add(name)) throw new InvalidDataException("The application package contains duplicate file paths.");
+                if (!rows.ContainsKey(name)) throw new InvalidDataException("An unlisted application file was found: " + name);
+            }
+        }
+        if (actual.Count != rows.Count) throw new InvalidDataException("The application package is missing one or more inventoried files.");
+        try {
+            Parallel.ForEach(actual, new ParallelOptions { MaxDegreeOfParallelism = 4 }, name => {
+                var row = rows[name];
+                using (var stream = new FileStream(root + name.Replace('/', '\\'), FileMode.Open, FileAccess.Read,
+                                                   FileShare.Read, 131072, FileOptions.SequentialScan)) {
+                    if (stream.Length != row.Item1) throw new InvalidDataException("An application file is incomplete: " + name);
+                    using (var sha = SHA256.Create()) {
+                        var digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+                        if (!String.Equals(digest, row.Item2, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("An application file failed its SHA-256 check: " + name);
+                    }
+                }
+            });
+        } catch (AggregateException error) { throw error.Flatten().InnerExceptions[0]; }
+    }
+}
+'@ -ErrorAction Stop
+    }
+    $records = New-Object CubeBundleInventory
+    foreach ($entry in $manifest.files) {
+        $relative = [string]$entry.path
+        if ([string]::IsNullOrWhiteSpace($relative) -or $relative.Length -gt 30000 -or $relative.Contains('\') -or
+            [IO.Path]::IsPathRooted($relative) -or $relative -match '(^|/)\.\.?(/|$)' -or $relative -match '[:<>"|?*\x00-\x1f]' -or
+            $relative.EndsWith('/') -or $relative -ieq 'PACKAGE-MANIFEST.json' -or
+            -not ($entry.bytes -is [int] -or $entry.bytes -is [long]) -or [long]$entry.bytes -lt 0 -or
+            [string]$entry.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
+            throw 'The package manifest contains an invalid file record.'
+        }
+        $records.Add($relative, [long]$entry.bytes, [string]$entry.sha256)
+    }
+    $records.Verify($BundleRoot)
     return $manifest
 }
 
@@ -135,7 +217,7 @@ function Assert-RuntimeFiles([string]$RuntimeRoot, $Manifest) {
         if (-not $relative.StartsWith('primary-runtime\', [StringComparison]::OrdinalIgnoreCase)) { continue }
         $runtimeCount++
         $relative = $relative.Substring('primary-runtime\'.Length)
-        $filePath = Join-Path $RuntimeRoot $relative
+        $filePath = [IO.Path]::Combine($RuntimeRoot, $relative)
         if ($relative.Split('\') -contains '..' -or [IO.Path]::IsPathRooted($relative)) { throw 'The runtime manifest contains an invalid path.' }
         if (-not $filePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { throw 'The runtime manifest contains an invalid path.' }
         $fileLength = [CompanyLauncherFile]::Length($filePath)
@@ -149,12 +231,13 @@ function Assert-RuntimeFiles([string]$RuntimeRoot, $Manifest) {
 }
 
 function Assert-ApplicationFiles([string]$BundleRoot, $Manifest) {
+    $byPath = @{}
+    foreach ($entry in $Manifest.files) { $byPath[[string]$entry.path] = $entry }
     foreach ($required in @('app/ChatGPT.exe', 'app/resources/app.asar', 'app/resources/codex.exe', 'company-cli.exe', 'company-broker.exe', 'compaction-settings.json', 'company-config.toml', 'Company-ProfileRepair.ps1')) {
         $filePath = Join-Path $BundleRoot $required.Replace('/', '\')
         $fileLength = [CompanyLauncherFile]::Length($filePath)
         if ($fileLength -lt 0) { throw ('A required application file is missing: ' + $required + '. Extract the entire ZIP again.') }
-        $entries = @($Manifest.files | Where-Object { ([string]$_.path).Replace('\', '/') -ieq $required })
-        if ($entries.Count -ne 1 -or $fileLength -ne [long]$entries[0].bytes) { throw ('A required application file is incomplete: ' + $required + '. Extract the entire ZIP again.') }
+        if (-not $byPath.ContainsKey($required) -or $fileLength -ne [long]$byPath[$required].bytes) { throw ('A required application file is incomplete: ' + $required + '. Extract the entire ZIP again.') }
     }
 }
 
@@ -306,7 +389,17 @@ try {
     $runtime = Join-Path $bundle 'primary-runtime'
     $Host.UI.RawUI.WindowTitle = 'Start Cube-GPT'
 
-    if (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates) -ImportLegacyKey ([bool]$ImportLegacyKey) -RepairXingchiProvider ([bool]$RepairXingchiProvider)) { exit 0 }
+    if ($DirectLaunchBootstrap) {
+        if ($OwnerProcessId -le 0 -or $OwnerProcessId -eq $PID) { throw 'The direct-start owner process is invalid.' }
+        $owner = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $OwnerProcessId) -ErrorAction Stop
+        if (-not $owner -or $owner.Name -cne 'ChatGPT.exe' -or -not $owner.ExecutablePath -or
+            (Get-NormalizedPath $owner.ExecutablePath) -ine (Get-NormalizedPath $app)) {
+            throw 'Direct startup is available only from the packaged Cube-GPT app.'
+        }
+        $script:DirectLaunchBootstrap = $true
+    }
+
+    if (-not $DirectLaunchBootstrap -and (Open-CompanyRunningApp -ProfilePath $electronProfile -ResetApiKey ([bool]$ResetApiKey) -CheckUpdates ([bool]$CheckUpdates) -ImportLegacyKey ([bool]$ImportLegacyKey) -RepairXingchiProvider ([bool]$RepairXingchiProvider))) { exit 0 }
 
     if ($ResetApiKey) { Write-Host 'Add or replace API keys from Cube-GPT: open the model menu and choose Manage API keys.' }
 
@@ -352,7 +445,7 @@ try {
     }
     if ($RepairXingchiProvider -or $repairKnown116) {
         $providerRepair = Repair-CompanyXingchiProvider -CompanyDataDirectory $companyData -PythonPath $validatorPython
-        Write-Host 'The company profile now uses Xingchi. Use a Xingchi API key in Manage API keys. Keep using 1.1.7; the older 1.1.6 launcher can restore the incorrect OpenAI settings.'
+        Write-Host 'The company profile now uses Xingchi. Use a Xingchi API key in Manage API keys. Keep using 1.1.8; the older 1.1.6 launcher can restore the incorrect OpenAI settings.'
     }
     $migration = Update-CompanyProfileConfig -ConfigPath $config -PythonPath $validatorPython -ManagedAuth
     if ($migration.Changed) { Write-Host 'Updated the Cube-GPT connection settings. Your previous configuration was saved encrypted for this Windows account.' }
@@ -387,8 +480,28 @@ try {
     $env:CUBE_GPT_COMPANY_DATA = $companyData
     $runtimeBins = @('dependencies\node\bin', 'dependencies\python', 'dependencies\python\Scripts', 'dependencies\native\git\cmd', 'dependencies\native\powershell', 'dependencies\native\poppler\Library\bin', 'dependencies\native\tectonic') | ForEach-Object { Join-Path $runtime $_ }
     $env:PATH = ($runtimeBins -join ';') + ';' + $env:PATH
-    $appProcess = Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle -PassThru
-    if ($brokerSession) { Invoke-CompanyBrokerAdmin $brokerSession @{ op = 'owner'; pid = $appProcess.Id } }
+    if ($DirectLaunchBootstrap) {
+        $managedKeyManager = $null -ne $brokerSession
+        $sessionPath = $null
+        if ($managedKeyManager) {
+            Invoke-CompanyBrokerAdmin $brokerSession @{ op = 'owner'; pid = $OwnerProcessId }
+            $sessionPath = Join-Path $companyData 'broker-session.json'
+        }
+        $bootstrapResult = [ordered]@{
+            marker = 'CUBE_GPT_DIRECT_BOOTSTRAP'
+            bundle = $bundle
+            companyData = $companyData
+            profile = $electronProfile
+            runtime = $runtime
+            sessionPath = $sessionPath
+            managedKeyManager = $managedKeyManager
+            providerId = [string]$providerInfo.ProviderId
+        } | ConvertTo-Json -Compress
+        [Console]::Out.WriteLine($bootstrapResult)
+    } else {
+        $appProcess = Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle -PassThru
+        if ($brokerSession) { Invoke-CompanyBrokerAdmin $brokerSession @{ op = 'owner'; pid = $appProcess.Id } }
+    }
     exit 0
 } catch {
     Write-Host ('Could not start Cube-GPT: ' + $_.Exception.Message) -ForegroundColor Red

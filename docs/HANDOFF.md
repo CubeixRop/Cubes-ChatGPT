@@ -1,52 +1,33 @@
-# Cube-GPT working handoff
+# Cube-GPT 1.1.8 handoff
 
-Updated 2026-12-12. Revalidate Git, running processes, and GitHub release state before relying on this file.
+Updated December 14, 2026. The source branch is `release/1.1.8-model-picker-direct-app`, starting at `16705b33ce04f919cdd33a4263c732c15efe664a`. For the final source pin use the commit at `v1.1.8` in CubeixRop/Cubes-ChatGPT once it exists. Confirm both repositories' live release status through GitHub. A tag or a local build alone does not prove publication.
 
-## Version and repository
+## Changes
 
-Publish 1.1.7 first. Version 1.1.7.5 is the next planned update; no 1.1.7.5 package or release draft exists yet. Compaction is every 95 completed successful user turns per chat. Preserve the published 1.1.5 and 1.1.6 releases and their assets.
+- The native picker offers 6.3 Astra and 6.1 Sol for the managed Xingchi connection without requiring a key at startup. Astra has a sixth power setting, Persistent. The app stores the selected effort, and lower levels turn it off. Custom catalogs, provider bindings, optional Full Access, and the 95-turn cadence remain supported.
+- Direct ChatGPT.exe startup initializes the isolated profile and key manager. The manager uses the host font and theme. The signed package contains the integrated CLI, broker, native runtime 0.177.4, and both patched archives. See [the setup guide](../README.md#set-up-astra-and-your-api-key).
+- For unknown encrypted context the user can review the code, identify the original key and explicitly confirm or withdraw that declaration. Queued requests recheck ownership and key revision. An observed binding takes priority. No context is silently discarded. Gateway errors distinguish 502, 503 and 504 and leave uncertain retries to the user.
 
-Canonical repository: CubeixRop/Cubes-ChatGPT. The installed updater retains the compatibility-feed identity CubeixRop/chatgpt-company-releases. Canonical main contains AGENTS.md warm-start and read-only mapper instructions at commit 58923dbf9a9bb52a172b6e8a1c28b3fe695a9032. The implementation branch is release/1.1.7-multikey at source commit e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd.
+## Verified package
 
-Two v1.1.7 GitHub releases exist as drafts, not published releases. Canonical draft:
-https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/untagged-62f76e3456840f95f366
-Compatibility-feed draft:
-https://github.com/CubeixRop/chatgpt-company-releases/releases/tag/untagged-737f909bf069cbe8a2ab
+The full builder pins public 1.1.6 ZIP `8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7`. The published 1.1.7 ZIP used for migration was `aefc42d33adc2a0353eab5c02c7065bfc08d17b57eb91055333849abfee39cff`. Keep all prior releases. The update identity remains CubeixRop/chatgpt-company-releases.
 
-Both drafts contain the matching candidate10 full ZIP, one-app EXE, complete 1.1.6 repair ZIP, and signed update metadata. GitHub asset digests match the local prepared artifacts. The release descriptions now include a short step-by-step API-key setup tutorial and link to the real UI picture guide. The guide is not a release asset. No release has been published; do not infer publication from draft assets or untagged URLs.
+| File | SHA-256 |
+| --- | --- |
+| ChatGPT-Company-1.1.8-win-x64.zip | `01a97e4da4c945aae514033515319c67e2766659f3fe0bbfa307d690fb2ce096` |
+| Cube-GPT-1.1.8-win-x64.exe | `09dfc66e0b3a89bb35e64d74e4cca7ade9efd543c96562b8a1af261afb25f9fc` |
+| Cube-GPT-1.1.8-repair.zip | `eaf3ba316b678b804b911a99da3a7031deae204664353de964a61554820ad44e` |
+| company-update.json | `275b688ad2998310c8db71d6e111161b70b32cd00b23b922231866498829583a` |
+| PACKAGE-MANIFEST.json | `4cce21aaf131d3e853087b8dc6262788e7b824716964d55752a4adf9bd888ba2` |
 
-## Candidate10 evidence
+The final local verification directory is named `publish`, outside Git. Keep private fixtures, logs and build outputs outside the repository.
 
-Candidate10 was built and signed from source commit e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd. Artifacts are in C:/Users/cubei/Downloads/Cube-GPT-1.1.7-build/prepared-10. ZIP SHA-256: aefc42d33adc2a0353eab5c02c7065bfc08d17b57eb91055333849abfee39cff. EXE SHA-256: 427e3da3310cef0f9ce8591efd17404269f4f4cfb5b1c7cb077c7a7035edeccc. Repair ZIP SHA-256: 689fb9519462681d0184dce0a92210db16f2a4e83e48cfc9755993f3ec21fbfc. Signed company-update.json SHA-256: 5833fbafb8642b0760213295f1b35783059044d81ef6faf2c66cea93bcfc03fc.
+- `audit-result.json` covers 20,385 installed files, the EXE payload, 19 repair payload entries, the update and repair signatures, and bounded credential and profile checks. Vendor string matches were traced to unchanged baseline files and two exact signed runtime binaries. The installer and patched desktop executable do not have valid Authenticode signatures.
+- `bundle-result.json` records extraction, verification and reuse via the EXE's actual BundleStore. Direct launch from that extracted bundle showed 6.3 Astra Persistent and a working neutral key editor. The five README captures use a synthetic empty profile. The installer entry point and shortcut creation were not run against a separate Windows account.
+- `repair-apply.log` records a successful 1.1.6 repair with rollback backup. The installed manifest matched. `restart/restart-transition-observations.json` and the actual replacement process verified a 1.1.7 to 1.1.8 restart. A local download fixture supplied the signed release. The animated ring used the app font and completed when ready. The same chat reopened. Session, index and counter hashes matched. Only the app integration paths and temporary pipe changed in the settings.
+- `history6` and `history7` contain passing native history continuations for both source versions. `native/native-compaction-result.json` confirms Astra selection and its distinct key, Persistent activation and deactivation, context retention, explicit gateway retry and no automatic replay. Identical broker, CLI and engine hashes passed native compaction checks at 95 and 190 turns and a separate chat. These checks used local provider fixtures.
+- Broker suite 80, startup suite 11 including the native runtime, packaging suite 71 and publisher suite 96 passed. The browser harness checked the model menu and dark-mode actions. Regression investigation reproduced the queued ownership race and the button contrast issue. A separate independent replay and adjudication campaign was not completed.
 
-Candidate10 package audit, EXE BundleStore extraction/reverification, signed 1.1.6 updater selection, and exact 1.1.6 repair apply passed. The repair verified and applied the complete 20,385-file inventory. Broker tests (69), startup tests (11), and native 95/190-turn compaction tests passed. Native chat-history upgrade was checked with synthetic data.
+## Provider and publication checks
 
-Candidate10 actual app update/restart proof is at build/actual-auto-restart-check/final10-r3-restart-proof.json. A private, locally signed synthetic 1.1.7.5 fixture passed exact 20,385-entry manifest verification and signer/public-key validation. The packaged app showed the animated circle using its app font, reached ready with a full circle, closed the old window, and launched the cached replacement app. The same synthetic conversation remained rendered; history, session-index, and turn-counter hashes were unchanged. The fixture substituted local update discovery/download and a private signing key; it does not prove live GitHub update propagation. The separate full EXE Program.Main and desktop-shortcut KnownFolder flow remains unverified.
-
-## Source changes and regression evidence
-
-The final source preserves custom model catalogs through a private DPAPI startup file and fixed local route, and keeps the native stream idle timeout instead of imposing a shorter intermediary limit. Catalog failures do not poison provider health or trigger credential rotation. The corrected candidate10 artifacts include these changes.
-
-The readonly hunt record identifies three unresolved hypotheses, and two behavior regressions were reproduced and fixed by the primary agent. The candidate10 bounded readonly package review found no new actionable defect. Distinct reproduction, replay, and adjudication stages remain incomplete; do not claim a clean final campaign or independent experimental confirmation.
-
-## Mandatory publication blockers
-
-1. Live Xingchi Primary capacity rejection followed by successful Fallback has not been observed. The recorded eight-request concurrency test completed on Primary, and the user cannot lower provider limits. Local fixtures verify routing, not live Xingchi behavior.
-2. Both designated Xingchi test credentials returned HTTP 403 because image generation is not enabled for their group. Native local image tests passed, but live image permission remains unavailable.
-3. Full EXE Program.Main and desktop-shortcut first launch has not been tested in an isolated Windows KnownFolder profile. BundleStore extraction and the actual app restart are narrower checks.
-4. Complete the final-source regression-hunt workflow, including its distinct verification stages, or report the precise unresolved status. Do not relabel the read-only package review as experimental replay.
-5. Keep both 1.1.7 GitHub releases as drafts until all mandatory checks pass. Then publish both canonical and compatibility-feed releases and verify their public download links and bytes. Keep 1.1.5 and 1.1.6 unchanged.
-
-The API-key tutorial is in both draft descriptions: open the EXE, open a chat, click the model name, choose Manage API keys, add a named credential for the shown provider endpoint (new profiles default to Xingchi), enable/assign it as Primary or Fallback, select a model, and send a message. Each colleague supplies their own provider credential; a GitHub token is not an AI credential. Carry this short tutorial into the planned 1.1.7.5 release description and link to the repository picture guide; do not upload the guide itself as a release asset.
-
-## Continued work on 2026-12-12
-
-Revalidated the current candidate10 drafts by release ID. Both canonical and compatibility-feed drafts remain at tag v1.1.7 and target the expected source identities; each holds the same four candidate10 assets with matching GitHub SHA-256 digests. The API-key steps are present in both descriptions. Published 1.1.5 and 1.1.6 are still present and unchanged. No public v1.1.7 tag exists.
-
-Updated the tracked repository map using the branch's actual inventory: 127 release-branch files and 70 files on current canonical main. Read-only mappers covered all 127 files. Refreshed the graph after edits. The seven-page UI guide is now linked by the docs landing page; it remains outside release assets.
-
-Fixed the chunk-upload fallback for planned four-part versions such as 1.1.7.5. Added offline signed-manifest upload acceptance and five-part rejection cases; the chunk uploader suite passes all 19 tests. This is a source/docs change for a future update and is not included in candidate10's 1.1.7 artifacts, which remain pinned to e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd. Include the API-key tutorial in the future 1.1.7.5 release description.
-
-After both 1.1.7 feeds are published and their downloads verify, update the user's local Cube-GPT from that public release. Before updating, capture only a local metadata/hash inventory of the existing company profile; do not copy or expose chat text. Verify after restart that the same profile opens and its chat/history files remain present. Preserve a local rollback copy if available disk space allows.
-
-Build artifacts and synthetic profiles are external to Git and must not be committed. Keep credentials, tokens, private signing keys, DPAPI blobs, personal chats, and raw provider diagnostics out of Git, screenshots, reports, and release artifacts. Read-only subagents may map and review the repository; only the primary agent performs mutations. Use the graph for source navigation and rebuild it after code changes.
+Live Astra entitlement depends on the account. The earlier Xingchi test did not encounter a real concurrency rejection, and both designated image checks reported missing permission. Do not represent synthetic coverage as live success. Public delivery requires matching hashes for all four downloads on both feeds. Verify the public pages, actual bytes and latest-release links after publishing. Keep the picture tutorial in Git and use a short setup guide in the release notes.

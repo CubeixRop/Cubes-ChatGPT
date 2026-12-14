@@ -2,7 +2,11 @@
 
 `patch_app.py` extends the pinned native app archive. It appends a narrow native
 IPC handler to `.vite/build/early-bootstrap.js` and an isolated-world DOM
-extension to `.vite/build/preload.js`. The renderer archive is unchanged.
+extension to `.vite/build/preload.js`. For 1.1.8, `patch_astra.py` also checks the
+pristine renderer hash, patches the two reviewed picker and slider modules,
+and verifies every other entry. Persistent is available only for 6.3 Astra
+when the native catalog advertises the setting. The executable records the
+new integrity hashes for both archives.
 
 The extension attaches an API keys section to the actual model popover. It reads
 the model identifier from the clicked composer's `data-model-selection-label`,
@@ -26,7 +30,7 @@ separate packaged-app check.
 Build into a new isolated output path:
 
 ```powershell
-python ui/patch_app.py --source '<original-app.asar>' --output '<new-app.asar>' --report '<new-audit.json>' --source-exe '<original-ChatGPT.exe>' --output-exe '<new-ChatGPT.exe>'
+python ui/patch_app.py --source '<original-app.asar>' --output '<new-app.asar>' --report '<new-audit.json>' --source-exe '<original-ChatGPT.exe>' --output-exe '<new-ChatGPT.exe>' --source-webview '<original-webview.asar>' --output-webview '<new-webview.asar>'
 ```
 
 Run offline integrity and native bridge checks:

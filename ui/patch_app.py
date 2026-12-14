@@ -1,6 +1,6 @@
 """Deterministically extend the pinned packaged app; never patch a running install.
 
-Only native main/preload files change. The large webview archive remains byte-identical.
+The separate patch_astra module handles the webview composer and effort slider.
 Per-file pins make upstream UI/runtime drift a review gate, not a best-effort patch.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ PINS = {
     MAIN: 'd60a8ed516d3ce3f159d71ea638ceae25002a42a8e628755497e922ff3bca441',
     PRELOAD: 'e383f8a34b20353436a68cd3cf66f2c1e61b69d78a6fe29a6eb9ddc8c328baa2',
 }
-MARKER = b'Cube-GPT 1.1.7:'
+MARKER = b'Cube-GPT 1.1.8:'
 EXE_PIN = '33dc692b8ded1802738e2fa3c439052c5d319f04492cf142d1e09a39136738ac'
 
 
@@ -120,7 +120,8 @@ def rewrite(source: Asar, destination: Path, replacements: dict[str, bytes], rem
             temporary.unlink()
 
 
-def patch_executable(source_exe: Path, output_exe: Path, source_asar: Asar, output_asar: Asar) -> dict:
+def patch_executable(source_exe: Path, output_exe: Path, source_asar: Asar, output_asar: Asar,
+                     webview: tuple[Asar, Asar] | None = None) -> dict:
     """Update the existing fixed-size ASAR hash resource, retaining enforcement.
 
     The vendor EXE has one JSON ASAR-integrity resource. Substituting the same
@@ -145,14 +146,26 @@ def patch_executable(source_exe: Path, output_exe: Path, source_asar: Asar, outp
     updated = original.replace(needle, needle.replace(before.encode(), after.encode()))
     if len(updated) != len(original) or updated.count(after.encode()) != 1:
         raise ValueError('Executable integrity-resource substitution failed')
+    web_hashes = None
+    if webview is not None:
+        old_hash, new_hash = map(header_hash, webview)
+        web_needle = ('{"file":"resources\\\\webview.asar","alg":"SHA256","value":"' + old_hash + '"}').encode()
+        if updated.count(web_needle) != 1 or new_hash == old_hash:
+            raise ValueError('Unexpected webview ASAR integrity resource')
+        updated = updated.replace(web_needle, web_needle.replace(old_hash.encode(), new_hash.encode()))
+        if len(updated) != len(original) or updated.count(new_hash.encode()) != 1 or old_hash.encode() in updated:
+            raise ValueError('Webview integrity-resource substitution failed')
+        web_hashes = {'before': old_hash, 'after': new_hash}
     output_exe.parent.mkdir(parents=True, exist_ok=True)
     with output_exe.open('xb') as stream:
         stream.write(updated)
     return {'before': digest(original), 'after': digest(updated), 'resourceBefore': before, 'resourceAfter': after,
-            'bytes': len(updated), 'vendorAuthenticodeValidAfterPatch': False, 'asarIntegrityEnforcement': 'preserved'}
+            'webviewHeader': web_hashes, 'bytes': len(updated), 'vendorAuthenticodeValidAfterPatch': False,
+            'asarIntegrityEnforcement': 'preserved'}
 
 
-def patch(source: Path, destination: Path, report: Path, source_exe: Path | None = None, output_exe: Path | None = None) -> dict:
+def patch(source: Path, destination: Path, report: Path, source_exe: Path | None = None, output_exe: Path | None = None,
+          webview: tuple[Asar, Asar] | None = None) -> dict:
     source, destination, report = map(Path, (source, destination, report))
     if source.resolve() == destination.resolve():
         raise ValueError('In-place patching is prohibited')
@@ -195,7 +208,7 @@ def patch(source: Path, destination: Path, report: Path, source_exe: Path | None
         elif archive.read(name) != verified.read(name):
             raise ValueError(f'Unexpected vendor mutation: {name}')
     result = {
-        'schema': 1, 'version': '1.1.7', 'sourceSha256': digest(source.read_bytes()),
+        'schema': 1, 'version': '1.1.8', 'sourceSha256': digest(source.read_bytes()),
         'outputSha256': digest(destination.read_bytes()), 'outputBytes': destination.stat().st_size,
         'sourceHeaderSha256': digest(source.read_bytes()[8:archive.start]),
         'outputHeaderSha256': digest(destination.read_bytes()[8:verified.start]),
@@ -203,12 +216,12 @@ def patch(source: Path, destination: Path, report: Path, source_exe: Path | None
         'removed': sorted(removed), 'preservedEntries': len(archive.files) - len(replacements) - len(removed),
         'uiLocation': 'Native model popover [class*=ModelPickerDropdownContent-], isolated preload DOM',
         'modelIdentity': '[data-model-selection-label] within clicked model trigger',
-        'rendererArchiveChanged': False,
+        'rendererArchiveChanged': webview is not None,
     }
     if bool(source_exe) != bool(output_exe):
         raise ValueError('Both source and output executable paths are required')
     if source_exe:
-        result['executable'] = patch_executable(source_exe, output_exe, archive, verified)
+        result['executable'] = patch_executable(source_exe, output_exe, archive, verified, webview)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     return result
@@ -221,8 +234,17 @@ def main() -> None:
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--source-exe', type=Path)
     parser.add_argument('--output-exe', type=Path)
+    parser.add_argument('--source-webview', type=Path, help='Pristine 1.1.6 webview.asar. Required for 1.1.8 releases.')
+    parser.add_argument('--output-webview', type=Path)
     args = parser.parse_args()
-    result = patch(args.source, args.output, args.report, args.source_exe, args.output_exe)
+    webview = None
+    if args.source_webview or args.output_webview:
+        if not all([args.source_webview, args.output_webview, args.source_exe, args.output_exe]):
+            parser.error('Provide the original and target webview archives and executables together')
+        from patch_astra import patch as patch_renderer
+        patch_renderer(args.source_webview, args.output_webview, args.report.with_suffix('.renderer.json'))
+        webview = Asar(args.source_webview), Asar(args.output_webview)
+    result = patch(args.source, args.output, args.report, args.source_exe, args.output_exe, webview)
     print(json.dumps({'sha256': result['outputSha256'], 'bytes': result['outputBytes'], 'report': str(args.report)}))
 
 

@@ -14,7 +14,7 @@ const payload = source.replace(guard, '  /* App-origin guard checked separately;
   .replace('__CUBE_GPT_KEYS_CSS__', JSON.stringify(fs.readFileSync(path.join(__dirname, 'keys.css'), 'utf8')));
 const clone = value => JSON.parse(JSON.stringify(value));
 let state = {
-  keys: [{ id: 'p', name: 'Main', masked: '••••MAIN', models: ['test-model'], status: 'Ready' }, { id: 'f', name: 'Backup', masked: '••••BACK', models: ['test-model'], status: 'Ready' }],
+  keys: [{ id: 'p', revision: 'primary-rev1', name: 'Main', masked: '••••MAIN', models: ['test-model'], status: 'Ready' }, { id: 'f', revision: 'fallback-rev1', name: 'Backup', masked: '••••BACK', models: ['test-model'], status: 'Ready' }],
   pool: { model: 'test-model', primaryId: 'p', fallbackIds: ['f'], automaticFallback: true, assignments: [{ id: 'p', enabled: true }, { id: 'f', enabled: true }] }, endpoint: 'https://api.xingchiapi.com/v1', requests: [], status: ''
 };
 const operations = [];
@@ -27,6 +27,12 @@ function broker(_channel, body) {
   const key = state.keys.find(item => item.id === body.id);
   switch (body.op) {
     case 'state': break;
+    case 'discover': return { models: body.id === 'p' ? ['test-model'] : [] };
+    case 'claim-context':
+      assert.equal(body.confirm, true); assert.equal(body.keyId, 'p'); assert.equal(body.expectedRevision, 'primary-rev2');
+      state.pendingOpaqueContexts.find(item => item.id === body.contextId).userDeclared = true; break;
+    case 'release-context':
+      assert.equal(body.confirm, true); state.pendingOpaqueContexts = []; break;
     case 'fallback': state.pool.automaticFallback = body.enabled; break;
     case 'enable': state.pool.assignments.find(item => item.id === body.id).enabled = body.enabled; break;
     case 'primary': {
@@ -103,9 +109,45 @@ function broker(_channel, body) {
     await page.getByRole('button', { name: 'Manage API keys…' }).click();
     const panel = page.locator('#cube-gpt-keys'); await panel.waitFor({ state: 'visible' });
     assert.equal(await panel.evaluate(element => getComputedStyle(element).fontFamily), font.body, 'API key manager inherits the ChatGPT font');
+    const panelTheme = await page.evaluate(() => ({
+      panelSurface: getComputedStyle(document.querySelector('#cube-gpt-keys')).backgroundColor,
+      updateSurface: getComputedStyle(document.querySelector('#cube-gpt-update-indicator')).backgroundColor,
+      panelText: getComputedStyle(document.querySelector('#cube-gpt-keys')).color,
+      updateText: getComputedStyle(document.querySelector('#cube-gpt-update-indicator')).color
+    }));
+    assert.equal(panelTheme.panelSurface, 'rgb(33, 33, 33)', 'API key manager matches the native ChatGPT settings-dialog surface');
+    assert.notEqual(panelTheme.panelSurface, 'rgb(32, 34, 32)', 'API key manager does not use the old green-tinted surface');
+    assert.equal(panelTheme.panelText, panelTheme.updateText, 'API key manager uses the same neutral text color as the ChatGPT update panel');
+    const addAction = panel.getByRole('button', { name: 'Add API key', exact: true });
+    assert.equal(await addAction.evaluate(el => getComputedStyle(el).color), panelTheme.panelText,
+      'Add API key stays readable on a dark host without the legacy --text-primary token');
     assert.equal(await panel.getByRole('heading').innerText(), 'API keys for test-model');
+    await panel.getByRole('button', { name: 'Check models' }).first().click();
+    await panel.getByText(/lists this model/).waitFor();
+    await panel.getByRole('button', { name: 'Check models' }).last().click();
+    await panel.getByText(/does not list this model/).waitFor();
+    assert.equal(await panel.getByText(/lists this model/).count(), 0);
     assert.equal(await page.locator('#native-menu').count(), 0, 'Native model menu closes before manager opens');
     assert.match(await panel.innerText(), /Provider endpoint: https:\/\/api\.xingchiapi\.com\/v1/);
+    state.pendingOpaqueContexts = [{ id: 'review1', model: 'test-model', reviewCode: 'ABCD1234', itemCount: 2, userDeclared: false }];
+    const context = panel.locator('.cube-key-context-review'); await context.waitFor();
+    assert.match(await context.innerText(), /ABCD1234/);
+    await context.getByRole('combobox').selectOption('p');
+    await context.getByRole('checkbox').check();
+    const pollBefore = operations.filter(op => op === 'state').length;
+    await page.waitForFunction(() => document.querySelector('.cube-key-context-review select')?.value === 'p');
+    await page.waitForTimeout(2400);
+    assert.ok(operations.filter(op => op === 'state').length > pollBefore);
+    assert.equal(await context.getByRole('combobox').inputValue(), 'p', 'Polling retains the chosen original credential');
+    assert.equal(await context.getByRole('checkbox').isChecked(), true, 'Polling retains confirmation for the same key revision');
+    state.keys[0].revision = 'primary-rev2';
+    await page.waitForFunction(() => !document.querySelector('.cube-key-context-review input[type=checkbox]')?.checked);
+    await context.getByRole('checkbox').check();
+    await context.getByRole('button', { name: 'Bind context to selected key' }).click();
+    await context.getByRole('button', { name: 'Remove user-declared binding' }).waitFor();
+    assert.match(await context.innerText(), /provider has not verified ownership/);
+    await context.getByRole('button', { name: 'Remove user-declared binding' }).click();
+    await context.waitFor({ state: 'detached' });
     await panel.getByLabel('Automatic fallback').uncheck();
     await page.waitForFunction(() => document.querySelector('#cube-gpt-keys input[type=checkbox]')?.checked === false);
     assert.equal(state.pool.automaticFallback, false);
@@ -114,6 +156,7 @@ function broker(_channel, body) {
     assert.equal(state.pool.primaryId, 'p', 'Disabling does not promote Fallback');
     await panel.getByRole('button', { name: 'Add API key', exact: true }).click();
     let editor = page.locator('.cube-keys-editor');
+    assert.equal(await editor.getByRole('button', { name: 'Add key', exact: true }).evaluate(el => getComputedStyle(el).color), panelTheme.panelText);
     assert.match(await editor.innerText(), /Use an API key issued for this endpoint/);
     await editor.getByLabel('Name', { exact: true }).fill('<img src=x onerror=alert(1)>');
     await editor.getByLabel('API key', { exact: true }).fill('fake-new-key');

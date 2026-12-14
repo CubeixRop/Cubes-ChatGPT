@@ -1,4 +1,4 @@
-/* Cube-GPT 1.1.7: model-menu extension in Electron's isolated preload world. */
+/* Cube-GPT 1.1.8: model-menu extension in Electron's isolated preload world. */
 (() => {
   'use strict';
   if (window.top !== window || !/^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(window.location.href)) return;
@@ -6,6 +6,8 @@
   let activeModel = null, trigger = null, dialog = null, tableHost = null, state = null;
   let modelLabel = null, statusLine = null, panelError = null, pollTimer = null, refreshBusy = false, mutationBusy = false;
   let menuHost = null, renderQueued = false, menuFingerprint = '', lastNotice = '', editorSequence = 0;
+  const contextDrafts = new Map();
+  let modelCheck = null;
   const node = (tag, text, className) => {
     const element = document.createElement(tag);
     if (text !== undefined) element.textContent = text;
@@ -237,11 +239,14 @@
   }
   async function discover(key) {
     error('');
+    const model = activeModel;
     try {
       const result = await api('discover', { id: key.id });
+      if (!dialog?.open || activeModel !== model) return;
       const models = result.models || result.data || [];
-      const count = models.length;
-      statusLine.textContent = `${key.name}: ${count} models listed. Listing access does not establish permission to run every model or tool.`;
+      const found = models.some(item => (typeof item === 'string' ? item : item?.id) === model);
+      modelCheck = { id: key.id, revision: key.revision, model, found, until: Date.now() + 15000 };
+      renderState();
     } catch (e) { error(e.message); }
   }
   function renderState() {
@@ -254,6 +259,15 @@
     tools.append(toggle('Automatic fallback', !!state.pool.automaticFallback, enabled => mutate('fallback', { enabled })), button('Add API key', () => showEditor(), 'cube-key-primary'));
     tableHost.append(tools);
     if (state.endpoint) tableHost.append(node('p', `Provider endpoint: ${state.endpoint}. Keys must be issued for this endpoint.`, 'cube-key-muted'));
+    if (modelCheck?.model === activeModel && Date.now() < modelCheck.until) {
+      const checked = state.keys?.find(k => k.id === modelCheck.id && k.revision === modelCheck.revision);
+      if (checked) {
+        const message = modelCheck.found ? 'lists this model. Send a message to confirm access.' : 'does not list this model. Check access with your provider or choose another model.';
+        const result = node('p', checked.name + ' ' + message, 'cube-key-muted');
+        result.setAttribute('role', 'status');
+        tableHost.append(result);
+      }
+    }
     const scroll = node('div', undefined, 'cube-key-table-scroll'), table = node('table');
     const head = node('thead'), headers = node('tr');
     for (const name of ['Name', 'Masked API key', 'Enabled', 'Priority', 'Status', 'Actions']) headers.append(node('th', name));
@@ -291,6 +305,41 @@
       addAction('Delete saved key', () => confirmDelete(key));
       row.append(actions); body.append(row);
     }
+    const pendingContexts = (state.pendingOpaqueContexts || []).filter(item => item.model === activeModel);
+    const contextIds = new Set(pendingContexts.map(item => item.id));
+    for (const id of contextDrafts.keys()) if (!contextIds.has(id)) contextDrafts.delete(id);
+    for (const item of pendingContexts) {
+      const draft = contextDrafts.get(item.id) || { keyId: '', revision: '', confirmed: false };
+      if (draft.keyId && (!assigned(draft.keyId) || !keys.some(key => key.id === draft.keyId))) { draft.keyId = ''; draft.confirmed = false; }
+      const selectedKey = keys.find(key => key.id === draft.keyId);
+      if (selectedKey && draft.revision !== selectedKey.revision) { draft.revision = selectedKey.revision; draft.confirmed = false; }
+      contextDrafts.set(item.id, draft);
+      const card = node('section', undefined, 'cube-key-context-review');
+      card.append(node('strong', `Conversation context ${item.reviewCode || item.id.slice(0, 8)}`), node('p', item.userDeclared ? 'This binding was declared by you. The provider has not verified ownership. Removing this declaration stops further use until you review it again; provider-observed ownership is retained.' : 'Match this review code with the conversation error. Choose the credential used by that conversation. This is your declaration of ownership, not verification by the provider. If you are unsure, start a new chat with readable context.', 'cube-key-muted'));
+      if (item.userDeclared) {
+        card.append(button('Remove user-declared binding', async () => {
+          try { state = await api('release-context', { contextId: item.id, confirm: true }); contextDrafts.delete(item.id); renderState(); notice('User-declared binding removed. Provider-observed ownership was retained.'); } catch (e) { error(e.message); }
+        }));
+        tableHost.append(card); continue;
+      }
+      const select = node('select'); select.setAttribute('aria-label', 'Credential used by the original conversation');
+      const placeholder = node('option', 'Choose the original key…'); placeholder.value = ''; placeholder.selected = true; select.append(placeholder);
+      for (const key of keys) {
+        const option = node('option', key.name); option.value = key.id;
+        if (!assigned(key.id)) option.disabled = true;
+        select.append(option);
+      }
+      select.value = draft.keyId;
+      select.addEventListener('change', () => { draft.keyId = select.value; draft.revision = keys.find(key => key.id === select.value)?.revision || ''; draft.confirmed = false; confirmed.querySelector('input').checked = false; });
+      const bind = button('Bind context to selected key', async () => {
+        if (!select.value || !assigned(select.value)) { error('Assign the original credential to this model before binding context.'); return; }
+        if (!confirmed.querySelector('input').checked) { error('Confirm that the selected key was used in the original conversation.'); return; }
+        try { state = await api('claim-context', { contextId: item.id, keyId: select.value, expectedRevision: draft.revision, confirm: true }); contextDrafts.delete(item.id); renderState(); notice('Your context binding was saved. Retry the original message only if you recognize it.'); }
+        catch (e) { error(e.message); }
+      }, 'cube-key-primary');
+      const confirmed = toggle('I recognize the selected key as the original conversation credential', draft.confirmed, value => { draft.confirmed = value; });
+      card.append(select, confirmed, bind); tableHost.append(card);
+    }
     if (!keys.length) {
       const row = node('tr'), cell = node('td', 'No saved API keys. Add a key to begin.'); cell.colSpan = 6; row.append(cell); body.append(row);
     }
@@ -327,7 +376,7 @@
       tableHost = node('div'); statusLine = node('div', '', 'cube-key-summary'); statusLine.setAttribute('role', 'status');
       dialog.append(panelError, tableHost, statusLine, node('p', 'Keys can share provider account or project limits. Adding keys does not guarantee more capacity. Credentials stay protected for this Windows user.', 'cube-key-muted'));
       document.body.append(dialog);
-      dialog.addEventListener('close', () => { error(''); if (trigger?.isConnected) trigger.focus(); });
+      dialog.addEventListener('close', () => { modelCheck = null; error(''); if (trigger?.isConnected) trigger.focus(); });
     }
     modelLabel.textContent = `API keys for ${activeModel}`;
     if (!dialog.open) dialog.showModal();

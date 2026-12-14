@@ -11,11 +11,59 @@ function Assert([bool]$Condition, [string]$Message) {
 $tokens = $null; $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Launcher).Path, [ref]$tokens, [ref]$errors)
 Assert ($errors.Count -eq 0) 'Production launcher must parse'
-foreach ($name in @('Get-NormalizedPath', 'Get-CompanyProcessProfile', 'Test-CompanyChildProcess', 'Get-CompanyRunningMainProcess', 'Open-CompanyRunningApp', 'Assert-CompanyClosed')) {
+foreach ($name in @('Get-NormalizedPath', 'Get-BundleManifest', 'Get-CompanyProcessProfile', 'Test-CompanyChildProcess', 'Get-CompanyRunningMainProcess', 'Open-CompanyRunningApp', 'Assert-CompanyClosed')) {
     $function = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
     Assert ($null -ne $function) ('Production function missing: ' + $name)
     . ([scriptblock]::Create($function.Extent.Text))
 }
+$bundleFixture = Join-Path ([IO.Path]::GetTempPath()) ('Cube-GPT-manifest-test-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory((Join-Path $bundleFixture 'app')) | Out-Null
+try {
+    $payloadPath = Join-Path (Join-Path $bundleFixture 'app') 'ChatGPT.exe'
+    $payloadBytes = [Text.Encoding]::UTF8.GetBytes('fixture')
+    [IO.File]::WriteAllBytes($payloadPath, $payloadBytes)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $payloadHash = [BitConverter]::ToString($sha.ComputeHash($payloadBytes)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+    $row = [ordered]@{ path='app/ChatGPT.exe'; bytes=$payloadBytes.Length; sha256=$payloadHash }
+    $manifest = [ordered]@{ schema=1; package='ChatGPT-Company'; version='1.1.8'; files=@($row) }
+    $manifestPath = Join-Path $bundleFixture 'PACKAGE-MANIFEST.json'
+    [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6 -Compress), (New-Object Text.UTF8Encoding($false)))
+    $validManifest = Get-BundleManifest $bundleFixture
+    Assert ($validManifest.version -ceq '1.1.8') 'A complete package with matching file hashes must be accepted'
+
+    $alteredBytes = [Text.Encoding]::UTF8.GetBytes('Fixture')
+    [IO.File]::WriteAllBytes($payloadPath, $alteredBytes)
+    $blocked = $false
+    try { Get-BundleManifest $bundleFixture | Out-Null } catch { $blocked = $_.Exception.Message -like '*SHA-256 check*' }
+    Assert $blocked 'A same-size package modification must fail its manifest hash check'
+    [IO.File]::WriteAllBytes($payloadPath, $payloadBytes)
+
+    [IO.File]::WriteAllText((Join-Path $bundleFixture 'unlisted.txt'), 'unlisted', (New-Object Text.UTF8Encoding($false)))
+    $blocked = $false
+    try { Get-BundleManifest $bundleFixture | Out-Null } catch { $blocked = $_.Exception.Message -like '*unlisted application file*' }
+    Assert $blocked 'An unlisted package file must be rejected'
+    [IO.File]::Delete((Join-Path $bundleFixture 'unlisted.txt'))
+
+    $manifest.files = @($row, $row)
+    [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6 -Compress), (New-Object Text.UTF8Encoding($false)))
+    $blocked = $false
+    try { Get-BundleManifest $bundleFixture | Out-Null } catch { $blocked = $_.Exception.Message -like '*duplicate file paths*' }
+    Assert $blocked 'Duplicate manifest paths must be rejected'
+
+    $boolRow = [ordered]@{ path='app/ChatGPT.exe'; bytes=$true; sha256=$payloadHash }
+    $manifest.files = @($boolRow)
+    [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6 -Compress), (New-Object Text.UTF8Encoding($false)))
+    $blocked = $false
+    try { Get-BundleManifest $bundleFixture | Out-Null } catch { $blocked = $_.Exception.Message -like '*invalid file record*' }
+    Assert $blocked 'Boolean file sizes must be rejected'
+
+    $manifest.files = @($row)
+    [IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 6 -Compress), (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::Delete($payloadPath)
+    $blocked = $false
+    try { Get-BundleManifest $bundleFixture | Out-Null } catch { $blocked = $_.Exception.Message -like '*missing one or more inventoried files*' }
+    Assert $blocked 'A missing inventoried package file must be rejected'
+} finally { Remove-Item -LiteralPath $bundleFixture -Recurse -Force -ErrorAction SilentlyContinue }
 $script:Processes = @()
 $script:Forwards = @()
 function Get-Process { param($Name, $ErrorAction) if ($script:Processes.Count) { return [pscustomobject]@{ Name = 'ChatGPT' } } }
@@ -27,7 +75,7 @@ function Start-Process {
 $profile = 'C:\Users\Test User\AppData\Local\ChatGPT-Company-Xingchi\Profile'
 $app = 'C:\CubeGPT\ChatGPT-Company\app\ChatGPT.exe'
 $oldApp = 'C:\Old CubeGPT\app\ChatGPT.exe'
-function MockProcess([string]$Exe, [string]$Arguments) { return [pscustomobject]@{ ExecutablePath = $Exe; CommandLine = ('"' + $Exe + '" ' + $Arguments) } }
+function MockProcess([string]$Exe, [string]$Arguments, [int]$ProcessId = 456) { return [pscustomobject]@{ ProcessId = $ProcessId; ExecutablePath = $Exe; CommandLine = ('"' + $Exe + '" ' + $Arguments) } }
 Assert ((Get-CompanyProcessProfile ('"' + $app + '" --user-data-dir="' + $profile + '"')) -ceq $profile) 'Quoted profile with spaces must parse'
 Assert ((Get-CompanyProcessProfile ('"' + $app + '" --user-data-dir "' + $profile + '"')) -ceq $profile) 'Separated quoted profile must parse'
 Assert ((Get-CompanyProcessProfile '--user-data-dir=C:\Short\Profile') -ceq 'C:\Short\Profile') 'Unquoted short profile must parse'
@@ -67,6 +115,18 @@ Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'An unidentified pr
 $blocked = $false
 try { Assert-CompanyClosed -AppPath $app -ProfilePath $profile } catch { $blocked = $true }
 Assert $blocked 'Same executable with an unreadable profile must retain the conservative guard'
+
+$OwnerProcessId = 456
+$script:DirectLaunchBootstrap = $true
+$script:Processes = @(MockProcess $app '')
+Assert-CompanyClosed -AppPath $app -ProfilePath $profile
+Assert $true 'Direct bootstrap may retain its validated current app process while preparing the broker'
+$script:Processes = @(MockProcess $oldApp '')
+$blocked = $false
+try { Assert-CompanyClosed -AppPath $app -ProfilePath $profile } catch { $blocked = $true }
+Assert $blocked 'Direct bootstrap may not exempt a different app path with the owner process id'
+$script:DirectLaunchBootstrap = $false
+$OwnerProcessId = 0
 
 $script:Processes = @(MockProcess 'C:\Other\OtherApp.exe' ('--user-data-dir="' + $profile + '"'))
 Assert (-not (Open-CompanyRunningApp -ProfilePath $profile)) 'A non-ChatGPT executable must not receive a forwarding launch'

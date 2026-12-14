@@ -47,7 +47,7 @@ try {
 
     # An upgrade must not redirect an explicitly configured provider to the new
     # default. Force a real supported migration while retaining both URLs.
-    $upstream = $template.Replace('api.xingchiapi.com', 'api.openai.com').Replace('name = "Xingchi"', 'name = "Existing provider"').Replace('model_reasoning_effort = "max"', 'model_reasoning_effort = "ultra"')
+    $upstream = $template.Replace('api.xingchiapi.com', 'api.openai.com').Replace('name = "Xingchi"', 'name = "Existing provider"').Replace('request_max_retries = 4', 'request_max_retries = 1')
     $path = New-TestProfile 'existing-openai' $upstream
     $result = Invoke-TestRepair $path $true
     $upgradedInfo = Get-CompanyProfileProvider -ConfigPath $path -PythonPath $PythonPath
@@ -134,7 +134,11 @@ appearanceTheme = "light"
     Assert-Repair ($result.Changed -and $result.Applies) 'legacy profile migrated'
     $legacyInfo = Get-CompanyProfileProvider -ConfigPath $path -PythonPath $PythonPath
     Assert-Repair ($legacyInfo.BaseUrl -ceq 'https://api.xingchiapi.com/v1') 'upgrade preserves existing Xingchi endpoint'
-    Assert-Repair ($changed.Contains('model_reasoning_effort = "max"') -and $changed.Contains('appearanceTheme = "light"')) 'personal preferences retained'
+    Assert-Repair ($changed.Contains('model_reasoning_effort = "ultra"') -and $changed.Contains('appearanceTheme = "light"')) 'personal preferences retained'
+    $astraPath = New-TestProfile 'astra-persistent' ($legacy.Replace('gpt-6.1-sol','gpt-6.3-astra').Replace('"ultra"','"persistent"'))
+    $astraResult = Invoke-TestRepair $astraPath $true
+    $astraText = [IO.File]::ReadAllText($astraPath)
+    Assert-Repair ($astraResult.Changed -and $astraText.Contains('model = "gpt-6.3-astra"') -and $astraText.Contains('model_reasoning_effort = "persistent"')) 'profile migration retains Astra Persistent'
     Assert-Repair ($changed.Contains('[model_providers.Wrong]') -and $changed.Contains('stream_max_retries = 999')) 'header-looking multiline text retained'
     foreach ($expected in @('request_max_retries = 4', 'stream_max_retries = 8', 'stream_idle_timeout_ms = 600000', 'requires_openai_auth = false', 'env_key = "OPENAI_API_KEY"')) {
         Assert-Repair ($changed.Contains($expected)) ('managed field ' + $expected.Split('=')[0].Trim())

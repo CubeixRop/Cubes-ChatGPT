@@ -6,13 +6,13 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--bundle',type=Path,required=True,help='Prepared ChatGPT-Company folder with matching company-cli.exe and app/resources/codex.exe')
 parser.add_argument('--output',type=Path,required=True,help='New isolated evidence directory; must not already exist')
 args=parser.parse_args()
-ROOT=Path(__file__).resolve().parents[1]
+BROKER=args.bundle.resolve()/'company-broker.exe'
 HERE=args.output.resolve()
 HERE.mkdir(parents=True,exist_ok=False)
 RUNTIME=args.bundle.resolve()/'app/resources/codex.exe'
 CLI=args.bundle.resolve()/'company-cli.exe'
 if not RUNTIME.is_file() or not CLI.is_file():raise SystemExit('Bundle is missing the native runtime or CLI bridge')
-if not (ROOT/'broker/build/company-broker.exe').is_file():raise SystemExit('Build broker/build/company-broker.exe before this check')
+if not BROKER.is_file():raise SystemExit('Bundle is missing company-broker.exe')
 PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII=')
 CALL={'type':'function_call','id':'fc_image_fixture','call_id':'call_image_fixture','name':'imagegen','namespace':'image_gen','arguments':json.dumps({'prompt':'One blue cube on a white desk.','transparent_background':False})}
 observed=[]
@@ -42,7 +42,7 @@ run=HERE/'compatible-fixture';run.mkdir(exist_ok=True)
 profile=run/'profile';profile.mkdir(exist_ok=True)
 home=run/'codex-home';home.mkdir(exist_ok=True)
 session=run/'session.json';session.unlink(missing_ok=True)
-broker=subprocess.Popen([str(ROOT/'broker/build/company-broker.exe'),'--profile',str(profile),'--provider',f'http://127.0.0.1:{server.server_port}/v1','--model','gpt-6.1-sol','--session',str(session),'--owner-pid',str(os.getpid()),'--test-upstream-http'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+broker=subprocess.Popen([str(BROKER),'--profile',str(profile),'--provider',f'http://127.0.0.1:{server.server_port}/v1','--model','gpt-6.1-sol','--session',str(session),'--owner-pid',str(os.getpid()),'--test-upstream-http'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 runtime=None
 try:
  for _ in range(200):
@@ -74,7 +74,7 @@ try:
   while True:
    r=q.get(timeout=30)
    if r.get('id')==i:return r
- rpc(1,'initialize',{'clientInfo':{'name':'cube-compatible-image-fixture','version':'1.1.7'},'capabilities':{'experimentalApi':True}})
+ rpc(1,'initialize',{'clientInfo':{'name':'cube-compatible-image-fixture','version':'1.1.8'},'capabilities':{'experimentalApi':True}})
  send({'method':'initialized','params':{}})
  t=rpc(2,'thread/start',{'cwd':str(run),'approvalPolicy':'never','sandbox':'read-only','model':'gpt-6.1-sol'})
  tid=t['result']['thread']['id']

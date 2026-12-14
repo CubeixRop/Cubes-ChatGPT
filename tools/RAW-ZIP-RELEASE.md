@@ -10,7 +10,7 @@ Freeze the new bundle first. Update the root updater/version files and regenerat
 
 ```powershell
 python .\raw_zip_release.py prepare `
-  --baseline 'C:\Users\cubei\Downloads\ChatGPT-Company-1.1.0-win-x64.zip' `
+  --baseline 'C:\Build\ChatGPT-Company-1.1.0-win-x64.zip' `
   --root-files 'C:\Build\1.1.1\ChatGPT-Company' `
   --version 1.1.1 `
   --output-dir 'C:\Build\1.1.1-raw-release'

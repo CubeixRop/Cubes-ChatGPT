@@ -22,15 +22,39 @@ from raw_zip_release import (ROOT, check_file, copy_span, require, safe_entry_na
 BASE_VERSION = "1.1.6"
 BASE_BYTES = 1157238946
 BASE_SHA256 = "8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7"
-TARGET_VERSION = "1.1.7"
+TARGET_VERSION = "1.1.8"
+RUNTIME_01774 = {
+    "app/resources/codex.exe": "a7e945068d6eee4c2f6ffbaf0e7532fb1f2fbee787f87c967c0303d81a19b03b",
+    "app/resources/codex-code-mode-host.exe": "62e3c8308cdfdb0bfe300108b10ca33fbd8ca1dc9bd6bf8c9d408501f1a85be6",
+    "app/resources/codex-command-runner.exe": "b5933ab6a17e6226f36ad45631aa387ae6951d0935a2ab1eeb94f05d23b08a8b",
+    "app/resources/codex-windows-sandbox-setup.exe": "f136a2e50461c972a9fd5547aa9a29e5387db9657a4f7088acec691ff3c6a123",
+    "app/resources/codex-windows-sandbox-service.exe": "cf4ccbf91524bbaac02470655cee08a6fadb04af9059813fe680feb709fca37e",
+}
 REVIEWED_CHANGES = frozenset({
     "Start-Company.ps1", "Company-ProfileRepair.ps1", "Company-Update.ps1", "Company-UpdateWorker.ps1",
     "company-config.toml", "company-cli.exe", "compaction-settings.json",
     "update-settings.json", "README.txt", "company-broker.exe",
-    "app/resources/app.asar", "app/ChatGPT.exe",
+    "app/resources/app.asar", "app/resources/webview.asar", "app/ChatGPT.exe",
+    "app/resources/codex.exe", "app/resources/codex-code-mode-host.exe",
+    "app/resources/codex-command-runner.exe", "app/resources/codex-windows-sandbox-setup.exe",
+    "app/resources/codex-windows-sandbox-service.exe",
 })
 REVIEWED_REMOVALS = frozenset({"Start-ChatGPT-Company-Tutorial.png"})
 SECRET_PATTERN = re.compile(rb"(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-proj-[A-Za-z0-9_-]{40,}|sk-[A-Fa-f0-9]{64})")
+
+
+# In two signed 0.177.4 binaries Rust stores the project key prefix adjacent
+# to lowercase error labels (including invalid and refresh_token). Check both
+# the exact upstream file and the single matched string before allowing it.
+def check_overlay_bytes(name, data):
+    digest = hashlib.sha256(data).hexdigest()
+    matches = SECRET_PATTERN.finditer(data)
+    for index, match in enumerate(matches):
+        known_literal = (index == 0 and name in ("app/resources/codex.exe", "app/resources/codex-windows-sandbox-service.exe")
+                         and digest == RUNTIME_01774[name] and hashlib.sha256(match[0]).hexdigest() ==
+                         "50e2c161098486ef7c9c4627785f99b6df0c8c432d9470b558c030cad2dcc171")
+        require(known_literal, "Credential pattern in overlay: " + name)
+    return digest
 
 
 def inventory(archive):
@@ -90,8 +114,10 @@ def build(baseline, overlay, output, *, baseline_sha=BASE_SHA256,
         entries = {n: r for n, r in old_entries.items() if n not in removed}
         for name, path in files.items():
             data = path.read_bytes()
-            require(not SECRET_PATTERN.search(data), "Credential pattern in overlay: " + name)
-            entries[name] = {"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            entries[name] = {"path": name, "bytes": len(data), "sha256": check_overlay_bytes(name, data)}
+        if baseline_sha == BASE_SHA256 and target_version == "1.1.8":
+            for name, expected in RUNTIME_01774.items():
+                require(entries[name]["sha256"] == expected, "Unexpected 0.177.4 runtime file: " + name)
         settings = json.loads(files["update-settings.json"].read_text("utf-8-sig")) if "update-settings.json" in files else json.loads(z.read(ROOT + "/update-settings.json"))
         require(settings == {"schema": 1, "repository": "CubeixRop/chatgpt-company-releases",
                              "version": target_version, "checkIntervalHours": 6}, "Updater settings mismatch")

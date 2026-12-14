@@ -78,7 +78,7 @@ namespace CubeGpt {
           string source=Assembly.GetExecutingAssembly().Location;
           string installed=InstallLauncher(source);
           string bundle=BundleStore.Ensure(source,appRoot,Report);
-          CreateShortcut(installed);
+          CreateShortcut(installed,bundle);
           Report(100,"Starting the app and checking for signed updates…");
           StartEngine(bundle,false,repairXingchi);
         });
@@ -103,7 +103,7 @@ namespace CubeGpt {
           string bundle=BundleStore.Ensure(source,appRoot,Report);
           string config=ProfileCredentials.EnsureSettingsConfig(bundle,ProfileCredentials.ConfigPath(companyData));
           full=ProfileCredentials.GetAccessMode(bundle,config);
-          CreateShortcut(installed);
+          CreateShortcut(installed,bundle);
         });
         fullAccess.Checked=full;fullAccess.Enabled=true;start.Enabled=true;progress.Visible=false;
         description.Text="Choose how much local access Cube-GPT may use.\nFull access is required for unrestricted tools and commands.";
@@ -126,7 +126,7 @@ namespace CubeGpt {
           if(CompanyProcess.IsRunning(companyData))throw new SettingsFailure("Close Cube-GPT completely before changing access settings. Your profile has not changed.");
           string config=ProfileCredentials.EnsureSettingsConfig(bundle,ProfileCredentials.ConfigPath(companyData));
           ProfileCredentials.ApplyAccessMode(bundle,config,fullAccess.Checked?"full":"standard");
-          CreateShortcut(installed);
+          CreateShortcut(installed,bundle);
         });
         progress.Visible=false;fullAccess.Enabled=true;start.Enabled=true;status.Text=fullAccess.Checked?"Full access is enabled for this profile.":"Standard access is enabled for this profile.";
       } catch(Exception error) {
@@ -147,11 +147,12 @@ namespace CubeGpt {
       return target;
     }
     static void AssertPlainParents(string path){for(string p=Path.GetFullPath(path);!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p)){if((Directory.Exists(p)||File.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Reparse ancestor");}}
-    void CreateShortcut(string exe) {
-      SaveShortcut(exe,"Cube-GPT.lnk","","Open Cube-GPT");
-      SaveShortcut(exe,"Cube-GPT Access Settings.lnk","--settings","Change Cube-GPT access settings");
+    void CreateShortcut(string exe,string bundle) {
+      string app=Path.Combine(bundle,"app","ChatGPT.exe");
+      SaveShortcut(app,"Cube-GPT.lnk","","Open Cube-GPT",Path.GetDirectoryName(app));
+      SaveShortcut(exe,"Cube-GPT Access Settings.lnk","--settings","Change Cube-GPT access settings",appRoot);
     }
-    void SaveShortcut(string exe,string filename,string arguments,string descriptionText) {
+    void SaveShortcut(string exe,string filename,string arguments,string descriptionText,string workingDirectory) {
       object shell=null,link=null;
       try {
         Type shellType=Type.GetTypeFromProgID("WScript.Shell");shell=Activator.CreateInstance(shellType);
@@ -159,7 +160,7 @@ namespace CubeGpt {
         AssertPlainParents(Path.GetDirectoryName(path));
         if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return;
         link=shellType.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{path});
-        foreach(var pair in new[]{new[]{"TargetPath",exe},new[]{"Arguments",arguments},new[]{"WorkingDirectory",appRoot},new[]{"Description",descriptionText},new[]{"IconLocation",exe+",0"}})link.GetType().InvokeMember(pair[0],BindingFlags.SetProperty,null,link,new object[]{pair[1]});
+        foreach(var pair in new[]{new[]{"TargetPath",exe},new[]{"Arguments",arguments},new[]{"WorkingDirectory",workingDirectory},new[]{"Description",descriptionText},new[]{"IconLocation",exe+",0"}})link.GetType().InvokeMember(pair[0],BindingFlags.SetProperty,null,link,new object[]{pair[1]});
         link.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
       } catch { /* A company policy can disable desktop shortcuts; the EXE still opens. */ }
       finally{if(link!=null)Marshal.FinalReleaseComObject(link);if(shell!=null)Marshal.FinalReleaseComObject(shell);}

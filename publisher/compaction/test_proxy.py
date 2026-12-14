@@ -3,7 +3,6 @@ import json, os, queue, struct, subprocess, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RELEASE = Path(r'C:\Users\cubei\AppData\Local\Temp\ChatGPT-Company-1.1.0-build\ChatGPT-Company')
 PROXY = Path(os.environ.get('COMPANY_PROXY_UNDER_TEST',str(HERE / 'company-cli.exe')))
 FAKE = HERE / 'fake-codex.exe'
 CSC = Path(os.environ['WINDIR']) / r'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -373,6 +372,50 @@ with tempfile.TemporaryDirectory(prefix='company-compact-tests-') as td:
     assert ordinary['params']['text']==original
     s.close()
     reports.append('PASS: invalid-key remote-task errors are actionable and redact credential text; ordinary assistant content remains unchanged')
+
+    s=Session(Path(td)/'gateway-error-sanitization')
+    legacy='unexpected status 502 Bad Gateway: The provider rejected the request (provider_rejected). It was not automatically replayed, url: http://127.0.0.1:50807/v1/responses'
+    for index, code in enumerate(('provider_gateway_error','provider_unavailable','provider_timeout','provider_server_error')):
+        raw='native error: '+json.dumps({'error':{'code':code,'message':'safe broker error'}})+', url: http://127.0.0.1:50807/v1/responses'
+        thread='GATEWAY-'+str(index)
+        s.event('error',{'threadId':thread,'error':{'code':502,'message':raw}})
+        event=next(m for m in s.seen if m.get('method')=='error' and m.get('params',{}).get('threadId')==thread)
+        shown=event['params']['error']['message']
+        assert 'Execution status is unknown' in shown and 'completed tool actions' in shown,shown
+        assert '127.0.0.1' not in shown and 'safe broker error' not in shown,shown
+    s.event('error',{'threadId':'GATEWAY-LEGACY','error':{'code':502,'message':legacy}})
+    event=next(m for m in s.seen if m.get('method')=='error' and m.get('params',{}).get('threadId')=='GATEWAY-LEGACY')
+    assert 'gateway failed (502)' in event['params']['error']['message'] and '127.0.0.1' not in json.dumps(event)
+    for index, (status, prose) in enumerate(((502,'The provider gateway failed (502).'),
+            (503,'The provider is temporarily unavailable (503).'), (504,'The provider gateway timed out (504).'),
+            (500,'The provider returned a server error.'))):
+        thread='NATIVE-PROSE-'+str(index)
+        raw=f'unexpected status {status}: {prose} Execution status is unknown, url: http://127.0.0.1:50807/v1/responses'
+        s.event('error',{'threadId':thread,'error':{'code':status,'message':raw}})
+        event=next(m for m in s.seen if m.get('method')=='error' and m.get('params',{}).get('threadId')==thread)
+        shown=event['params']['error']['message']
+        assert prose in shown and 'completed tool actions' in shown and '127.0.0.1' not in shown,shown
+    s.held_turn('GATEWAY-TURN','gateway-turn')
+    s.finish('GATEWAY-TURN','gateway-turn','failed',{'code':'provider_gateway_error','message':legacy})
+    s.call('test/barrier',{})
+    turn=next(m for m in s.seen if m.get('method')=='turn/completed' and m['params']['threadId']=='GATEWAY-TURN')
+    assert turn['params']['turn']['error']['code']=='provider_gateway_error'
+    assert 'Execution status is unknown' in turn['params']['turn']['error']['message']
+    assert not s.compacts('GATEWAY-TURN') and s.counter('GATEWAY-TURN')['CompletedTurns']==0
+    s.event('error',{'threadId':'LIMIT-PRESERVED','error':{'code':'session_turn_limit_exceeded','message':legacy}})
+    event=next(m for m in s.seen if m.get('method')=='error' and m.get('params',{}).get('threadId')=='LIMIT-PRESERVED')
+    assert event['params']['error']['code']=='session_turn_limit_exceeded'
+    assert event['params']['error']['message']==legacy, 'A structured turn-limit marker must suppress gateway relabeling throughout its error.'
+    s.event('error',{'threadId':'CONTEXT-REVIEW','error':{'code':'opaque_context_credential_unknown',
+        'message':'No context sent. Open Manage API keys and review context ABCD1234. Untrusted extra text.'}})
+    event=next(m for m in s.seen if m.get('method')=='error' and m.get('params',{}).get('threadId')=='CONTEXT-REVIEW')
+    assert 'review context ABCD1234' in event['params']['error']['message'] and 'Untrusted extra text' not in json.dumps(event)
+    ordinary=legacy+'; docs: '+json.dumps({'code':'provider_gateway_error'})
+    s.event('assistant/message',{'threadId':'ORDINARY-GATEWAY','text':ordinary})
+    event=next(m for m in s.seen if m.get('method')=='assistant/message' and m.get('params',{}).get('threadId')=='ORDINARY-GATEWAY')
+    assert event['params']['text']==ordinary
+    s.close()
+    reports.append('PASS: gateway errors explain uncertain execution without local URLs or replay; failed turns do not count or compact; ordinary content and turn-limit codes remain intact')
 
 print('\n'.join(reports))
 (HERE/'test-results.txt').write_text('\n'.join(reports)+'\n',encoding='utf-8')

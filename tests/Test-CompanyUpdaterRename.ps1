@@ -134,7 +134,7 @@ try {
     $v13 = Fixture-Release '1.3.0'
     $settings = Read-CompanySettings $original.Root
 
-    $realRelease = Read-CompanyJson 'C:\Users\cubei\Downloads\ChatGPT-Company-Release-Tools\prepared\1.1.2\company-update.json'
+    $realRelease = Read-CompanyJson (Join-Path $PSScriptRoot 'fixtures/v1.1.2-company-update.json')
     $realPublicKey = [IO.File]::ReadAllText((Join-Path (Split-Path $Updater) 'release-public-key.xml'))
     $realVerified = Get-CompanySignedPayload $realRelease $realPublicKey $script:repo
     Check ($realVerified.version -ceq '1.1.2') 'existing company-key signature still validates after repository rename'

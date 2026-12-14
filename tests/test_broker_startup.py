@@ -1,5 +1,6 @@
 """Isolated launch-boundary checks. No provider or billable requests are sent."""
 import json
+import hashlib
 import ctypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
@@ -340,7 +341,10 @@ try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected st
                 target = bundle / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("{}")
-            manifest = {"files": [{"path": str(path.relative_to(bundle)).replace("\\", "/"), "bytes": path.stat().st_size} for path in bundle.rglob("*") if path.is_file()]}
+            manifest = {"schema": 1, "package": "ChatGPT-Company", "version": "1.1.8", "files": [
+                {"path": str(path.relative_to(bundle)).replace("\\", "/"), "bytes": path.stat().st_size,
+                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                for path in bundle.rglob("*") if path.is_file()]}
             (bundle / "PACKAGE-MANIFEST.json").write_text(json.dumps(manifest))
             env = dict(os.environ, CUBE_FIXTURE_PYTHON=os.sys.executable,
                        CUBE_LAUNCH_PROBE_LOG=str(log), CUBE_LAUNCH_PROBE_STOP=str(stop),
@@ -387,6 +391,14 @@ try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected st
                 self.assertEqual(view["keys"], [])
                 self.assertIsNone(view["pool"]["primaryId"])
                 self.assertEqual(view["pool"]["fallbackIds"], [])
+                if not omit_model:
+                    with urllib.request.urlopen(urllib.request.Request(session['baseUrl'] + '/model-catalog',
+                            headers={'Authorization': 'Bearer ' + session['token']}), timeout=5) as response:
+                        listed = json.load(response)['models']
+                    self.assertEqual([row['slug'] for row in listed], ['gpt-6.1-sol', 'gpt-6.3-astra'])
+                    self.assertEqual(listed[1]['display_name'], 'GPT-6.3-Astra')
+                    self.assertTrue(all(row['visibility'] == 'list' for row in listed))
+                    self.assertEqual(admin({'op': 'state', 'model': 'gpt-6.3-astra'})['keys'], [])
                 self.assertTrue((profile / "api-keys.dpapi").exists())
                 self.assertFalse((profile / "openai-api-key.dpapi").exists())
                 first = admin({"op": "add", "model": "gpt-6.1-sol", "name": "First manager key", "key": "fixture-first-manager-key"})

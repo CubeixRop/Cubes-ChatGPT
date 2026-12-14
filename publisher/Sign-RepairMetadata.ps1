@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$PayloadPath,
     [Parameter(Mandatory=$true)][string]$OutputPath,
     [string]$SigningKeyPath,
-    [string]$TargetVersion = '1.1.7'
+    [string]$TargetVersion = '1.1.8'
 )
 $ErrorActionPreference = 'Stop'
 # Desktop parents may pass PowerShell 7 module paths to Windows PowerShell.

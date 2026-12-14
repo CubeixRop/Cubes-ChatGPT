@@ -101,10 +101,56 @@ public static class CompanyCli {
         if (values != null && !(value is string)) foreach (object child in values) if (ContainsInvalidCredential(child)) return true;
         return false;
     }
-    private static object SanitizeErrorValue(object value, bool credentialFailure) {
+    private static bool ContainsUnverifiedOpaqueContext(object value) {
+        Dictionary<string, object> map = Obj(value);
+        if (map != null) {
+            if (Str(Get(map, "code")) == "opaque_context_credential_unknown") return true;
+            foreach (object child in map.Values) if (ContainsUnverifiedOpaqueContext(child)) return true;
+            return false;
+        }
+        IEnumerable values = value as IEnumerable;
+        if (values != null && !(value is string)) foreach (object child in values) if (ContainsUnverifiedOpaqueContext(child)) return true;
+        return false;
+    }
+    private static string ProviderFailureHelp(object value) {
+        string text = value as string, code = null;
+        Dictionary<string, object> map = Obj(value);
+        if (map != null) code = Str(Get(map, "code"));
+        if (text != null) {
+            Match classified = Regex.Match(text, "\"code\"\\s*:\\s*\"(provider_gateway_error|provider_unavailable|provider_timeout|provider_server_error)\"", RegexOptions.CultureInvariant);
+            if (classified.Success) code = classified.Groups[1].Value;
+            // Compatibility with 1.1.7's broker prose. Restrict this to native
+            // loopback HTTP errors; ordinary assistant content is never handled.
+            if (code == null && Regex.IsMatch(text, @"url:\s*http://127\.0\.0\.1:[0-9]+/v1/responses(?:\b|/)", RegexOptions.CultureInvariant)) {
+                Match legacy = Regex.Match(text, @"unexpected status (502|503|504)\b", RegexOptions.CultureInvariant);
+                bool recognized = text.Contains("provider_rejected") || text.Contains("The provider gateway failed (502).") || text.Contains("The provider is temporarily unavailable (503).") || text.Contains("The provider gateway timed out (504).");
+                if (legacy.Success && recognized) code = legacy.Groups[1].Value == "502" ? "provider_gateway_error" : legacy.Groups[1].Value == "503" ? "provider_unavailable" : "provider_timeout";
+                else if (Regex.IsMatch(text, @"unexpected status 5[0-9]{2}\b", RegexOptions.CultureInvariant) && text.Contains("The provider returned a server error.")) code = "provider_server_error";
+            }
+        }
+        string explanation = code == "provider_gateway_error" ? "The provider gateway failed (502)." : code == "provider_unavailable" ? "The provider is temporarily unavailable (503)." : code == "provider_timeout" ? "The provider gateway timed out (504)." : code == "provider_server_error" ? "The provider returned a server error." : null;
+        if (explanation != null) return explanation + " Execution status is unknown. Check any completed tool actions before retrying the failed message. Cube-GPT did not replay this request or switch API keys automatically. If it keeps happening, check the provider's service status.";
+        if (map != null) { foreach (object child in map.Values) { string help = ProviderFailureHelp(child); if (help != null) return help; } }
+        IEnumerable values = value as IEnumerable;
+        if (values != null && !(value is string) && map == null) foreach (object child in values) { string help = ProviderFailureHelp(child); if (help != null) return help; }
+        return null;
+    }
+    private static string ContextReviewCode(object value) {
+        string text = value as string;
+        if (text != null) {
+            Match review = Regex.Match(text, @"\breview context ([A-F0-9]{8})\b", RegexOptions.CultureInvariant);
+            return review.Success ? review.Groups[1].Value : null;
+        }
+        Dictionary<string, object> map = Obj(value);
+        if (map != null) foreach (object child in map.Values) { string code = ContextReviewCode(child); if (code != null) return code; }
+        return null;
+    }
+    private static object SanitizeErrorValue(object value, bool credentialFailure, bool preserveTurnLimit = false) {
         string text = value as string;
         if (text != null) {
             if (credentialFailure && InvalidCredentialText(text)) return InvalidCredentialHelp;
+            string providerHelp = preserveTurnLimit || IsSessionTurnLimit(text) ? null : ProviderFailureHelp(text);
+            if (providerHelp != null) return providerHelp;
             // Some native compact-task errors embed the rejected credential in
             // provider prose. Never relay a recognizable API-key value to UI/logs.
             return Regex.Replace(text, @"(?i)\bsk-[A-Za-z0-9_-]{12,}\b", "[redacted API key]", RegexOptions.CultureInvariant);
@@ -112,18 +158,27 @@ public static class CompanyCli {
         Dictionary<string, object> map = Obj(value);
         if (map != null) {
             bool childCredentialFailure = credentialFailure || ContainsInvalidCredential(map);
+            bool unverifiedOpaqueContext = ContainsUnverifiedOpaqueContext(map);
+            string reviewCode = unverifiedOpaqueContext ? ContextReviewCode(map) : null;
+            bool childTurnLimit = preserveTurnLimit || IsSessionTurnLimit(map);
+            string providerHelp = childTurnLimit ? null : ProviderFailureHelp(map);
             foreach (string key in new List<string>(map.Keys)) {
                 if (key == "code" && Str(map[key]) == "invalid_api_key") continue;
                 if (childCredentialFailure && (key == "message" || key == "detail" || key == "description") && map[key] is string)
                     map[key] = InvalidCredentialHelp;
-                else map[key] = SanitizeErrorValue(map[key], childCredentialFailure);
+                else if (unverifiedOpaqueContext && (key == "message" || key == "detail" || key == "description") && map[key] is string)
+                    map[key] = "This conversation contains encrypted provider context that has not been verified. No context was omitted or sent. Open the model menu, choose Manage API keys, and " + (reviewCode == null ? "review the pending context" : "review context " + reviewCode) + ". Bind it only to the key used in the original conversation, then retry. If you cannot verify the original key, start a new chat with readable context.";
+                else if (providerHelp != null && (key == "message" || key == "detail" || key == "description") && map[key] is string)
+                    map[key] = providerHelp;
+                else map[key] = SanitizeErrorValue(map[key], childCredentialFailure, childTurnLimit);
             }
             return map;
         }
         IList array = value as IList;
         if (array != null) {
             bool childCredentialFailure = credentialFailure || ContainsInvalidCredential(array);
-            for (int i = 0; i < array.Count; i++) array[i] = SanitizeErrorValue(array[i], childCredentialFailure);
+            bool childTurnLimit = preserveTurnLimit || IsSessionTurnLimit(array);
+            for (int i = 0; i < array.Count; i++) array[i] = SanitizeErrorValue(array[i], childCredentialFailure, childTurnLimit);
         }
         return value;
     }

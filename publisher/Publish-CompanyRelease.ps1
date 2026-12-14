@@ -76,7 +76,15 @@ try {
         payload = [Convert]::ToBase64String($payloadBytes)
         signature = [Convert]::ToBase64String($signature)
     }
-    $releaseBody = 'Windows x64 company edition with a configured provider, verified startup updates and context compaction every ' + $completedTurnsPerChat + ' completed turns per chat. No chat history, personal sessions or API credentials are included. Extract the entire ZIP and run START-CHATGPT.cmd. Close the app before changing versions.'
+    $releaseBody = @"
+Cube-GPT for Windows x64 includes the ChatGPT app, local API key manager, bundled CLI, signed automatic updates, and per-chat context compaction every $completedTurnsPerChat completed turns. The package contains no chat history, personal sessions, API credentials, or GitHub publisher token.
+
+**Set up your API key:** Open Cube-GPT, click the model name beside the message box, choose **Manage API keys**, then **Add API key**. Name the key, paste your Xingchi API key, save it, and assign it as **Primary** for the model. Select a listed model and send a message. Each colleague supplies their own provider key.
+
+[Picture guide](https://github.com/CubeixRop/Cubes-ChatGPT/blob/v$Version/README.md#set-up-astra-and-your-api-key)
+
+Download the one-app EXE and open it. After first setup, launch **ChatGPT.exe** directly. For the full ZIP, extract the complete folder and open **app/ChatGPT.exe**. The bundled CLI is already included.
+"@
     $metadata = [ordered]@{
         tag_name = $tag
         name = 'Cube-GPT ' + $Version

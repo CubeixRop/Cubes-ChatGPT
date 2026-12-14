@@ -1,6 +1,6 @@
 """Native app-server compaction and credential-pinned file portability fixture.
 
-Runs the bundled 1.1.7 CLI/runtime and broker against localhost only. It keeps
+Runs the bundled 1.1.7/1.1.8 CLI/runtime and broker against localhost only. It keeps
 synthetic prompts, the fixture key, broker state, and app-server history in a
 temporary directory and exports only boolean request metadata.
 """
@@ -16,9 +16,11 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 MODEL = 'gpt-6.1-sol'
+ASTRA = 'gpt-6.3-astra'
 PRIMARY_KEY = 'fixture-native-compaction-primary'
 FALLBACK_KEY = 'fixture-native-compaction-fallback'
 PRECOMPACT = 'SYNTHETIC_NATIVE_COMPACTION_CONTEXT'
@@ -91,6 +93,8 @@ class Fixture(BaseHTTPRequestHandler):
         else:
             key_slot = 'unknown'
         row = {'path': self.path, 'model': body.get('model'),
+               'persistentInstructions': '<persistent_mode>' in str(body.get('input')),
+               'persistentMetadata': 'persistent' in str((body.get('client_metadata') or {}).get('x-codex-turn-metadata', '')),
                'credentialCorrect': key_slot in ('primary', 'fallback'), 'keySlot': key_slot,
                'precompactionContext': PRECOMPACT in body_text,
                'continuationPrompt': CONTINUATION in body_text,
@@ -98,6 +102,19 @@ class Fixture(BaseHTTPRequestHandler):
                'opaqueProbe': body.get('metadata', {}).get('fixture') == 'opaque-portability-probe',
                'previousResponseIdPresent': bool(body.get('previous_response_id'))}
         observed.append(row)
+        if self.path == '/v1/responses' and self.server.next_gateway_failure:
+            self.server.next_gateway_failure = False
+            row['gatewayFailure'] = True
+            data = json.dumps({'error': {'code': 'synthetic_gateway_error',
+                'message': 'SYNTHETIC_PRIVATE_GATEWAY_DIAGNOSTIC ' + PRIMARY_KEY}}).encode()
+            self.send_response(502)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.wfile.write(data)
+            self.close_connection = True
+            return
         if self.path == '/v1/responses' and row['opaqueProbe'] and key_slot == 'primary':
             data = b'{"error":{"code":"fixture_compaction_capacity","message":"Synthetic capacity fixture"}}'
             self.send_response(429)
@@ -150,7 +167,15 @@ class Fixture(BaseHTTPRequestHandler):
                          'precompactionContext': False, 'continuationPrompt': False,
                          'opaqueContext': False, 'opaqueProbe': False,
                          'previousResponseIdPresent': False})
-        if self.path == '/v1/files/' + FILE_ID + '/content':
+        if urllib.parse.urlsplit(self.path).path == '/v1/models':
+            data = json.dumps({'data': [
+                {'id': 'gpt-6.1-sol', 'object': 'model', 'created': 1765580400, 'owned_by': 'fixture'},
+                {'id': ASTRA, 'object': 'model', 'created': 1765580400, 'owned_by': 'fixture'},
+                {'id': 'fixture-native-model', 'object': 'model', 'created': 1765580400, 'owned_by': 'fixture'},
+            ]}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+        elif self.path == '/v1/files/' + FILE_ID + '/content':
             data = FILE_BYTES
             self.send_response(200)
             self.send_header('Content-Type', 'application/octet-stream')
@@ -229,9 +254,11 @@ class NativeSession:
                                str(message['error'].get('code')))
         return message['result']
 
-    def turn(self, thread_id, text):
-        self.rpc('turn/start', {'threadId': thread_id,
-                                'input': [{'type': 'text', 'text': text, 'text_elements': []}]})
+    def turn(self, thread_id, text, *, effort=None):
+        params = {'threadId': thread_id, 'input': [{'type': 'text', 'text': text, 'text_elements': []}]}
+        if effort is not None:
+            params['effort'] = effort
+        self.rpc('turn/start', params)
         message = self.wait(lambda item: item.get('method') == 'turn/completed' and
                             item['params'].get('threadId') == thread_id)
         if message['params']['turn'].get('status') != 'completed':
@@ -275,7 +302,7 @@ class NativeSession:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True,
-                        help='Prepared 1.1.7 ChatGPT-Company folder containing CLI, broker, and app/resources/codex.exe')
+                        help='Prepared 1.1.7 or 1.1.8 ChatGPT-Company folder containing CLI, broker, and app/resources/codex.exe')
     parser.add_argument('--broker', type=Path,
                         help='Optional candidate company-broker.exe; defaults to the bundle broker')
     parser.add_argument('--cli', type=Path,
@@ -297,8 +324,8 @@ def main():
     try:
         manifest = json.loads((bundle / 'PACKAGE-MANIFEST.json').read_text(encoding='utf-8-sig'))
         rows = {item['path']: item for item in manifest['files']}
-        if manifest['version'] != '1.1.7':
-            raise ValueError('expected version 1.1.7')
+        if manifest['version'] not in ('1.1.7', '1.1.8'):
+            raise ValueError('expected version 1.1.7 or 1.1.8')
         for name in ('company-cli.exe', 'app/resources/codex.exe'):
             path = bundle / name
             if path.stat().st_size != rows[name]['bytes']:
@@ -309,6 +336,7 @@ def main():
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
     server.sse_format = args.sse_format
+    server.next_gateway_failure = False
     threading.Thread(target=server.serve_forever, daemon=True).start()
     temp = Path(tempfile.mkdtemp(prefix='native-compaction-', dir=output))
     broker = None
@@ -339,10 +367,11 @@ wire_api="responses"
 env_key="OPENAI_API_KEY"
 requires_openai_auth=false
 supports_websockets=false
+model_catalog_url="ENDPOINT/models"
 request_max_retries=0
 stream_max_retries=0
 [features]
-api_key_model_discovery=false
+api_key_model_discovery=true
 [analytics]
 enabled=false
 '''.replace('ENDPOINT', endpoint), encoding='utf8')
@@ -374,6 +403,39 @@ enabled=false
         admin('primary', id=primary, model=MODEL)
 
         session1 = NativeSession(bundle, home, session_file, working, counter_dir, 'compact-first-session', cli_path)
+        admin('remove', id=primary, model=MODEL)
+        admin('remove', id=fallback, model=MODEL)
+        catalog_probe = urllib.request.Request(broker_session['baseUrl'] + '/model-catalog',
+            headers={'Authorization': 'Bearer ' + broker_session['token']})
+        with urllib.request.urlopen(catalog_probe, timeout=15) as response:
+            broker_catalog = json.load(response)
+        broker_catalog_items = broker_catalog.get('models', broker_catalog.get('data', []))
+        broker_catalog_ids = [item.get('slug') or item.get('id') for item in broker_catalog_items]
+        native_catalog = session1.rpc('model/list', {})
+        native_catalog_items = native_catalog.get('models', native_catalog.get('data', []))
+        native_catalog_ids = [item.get('slug') or item.get('id') for item in native_catalog_items]
+        efforts = {model: [level['reasoningEffort'] for level in item.get('supportedReasoningEfforts', [])]
+                   for model, item in zip(native_catalog_ids, native_catalog_items)}
+        if 'persistent' not in efforts.get(ASTRA, []) or 'persistent' in efforts.get(MODEL, []):
+            raise RuntimeError('Expected native Persistent support only on Astra in this fixture')
+        if native_catalog_ids != [MODEL, ASTRA, 'fixture-native-model']:
+            raise RuntimeError('Actual bundled model/list did not expose the local OpenAI-style model catalog; keys=' +
+                               str(sorted(native_catalog.keys())) + '; ids=' + str(native_catalog_ids) +
+                               '; itemShapes=' + str([{'type': type(item).__name__,
+                                   'keys': sorted(item.keys()) if isinstance(item, dict) else [],
+                                   'labels': {key: item[key] for key in ('id', 'slug', 'name', 'displayName', 'display_name') if isinstance(item, dict) and key in item}}
+                                   for item in native_catalog_items[:10]]) +
+                               '; brokerCatalogKeys=' + str(sorted(broker_catalog.keys())) +
+                               '; brokerCatalogIds=' + str(broker_catalog_ids) +
+                               '; brokerCatalogItemShapes=' + str([{'keys': sorted(item.keys()),
+                                   'labels': {key: item[key] for key in ('slug', 'display_name', 'visibility', 'supported_in_api', 'shell_type', 'support_verbosity', 'truncation_policy') if key in item}}
+                                   for item in broker_catalog_items[:10]]) +
+                               '; providerPaths=' + str([row['path'] for row in observed]))
+        if not any(urllib.parse.urlsplit(row['path']).path == '/v1/models' and row['credentialCorrect'] for row in observed):
+            raise RuntimeError('Native model/list did not use a saved library credential without per-model assignments')
+        admin('assign', id=primary, model=MODEL)
+        admin('assign', id=fallback, model=MODEL)
+        admin('primary', id=primary, model=MODEL)
         thread_id = session1.rpc('thread/start', {'cwd': str(working), 'approvalPolicy': 'never',
             'sandbox': 'read-only', 'model': MODEL})['thread']['id']
         session1.turn(thread_id, PRECOMPACT)
@@ -388,6 +450,63 @@ enabled=false
         if resumed.get('thread', {}).get('id') != thread_id:
             raise RuntimeError('Native thread/resume returned a different thread')
         session2.turn(thread_id, CONTINUATION)
+
+        # Exercise the actual native app-server's error notification path, not
+        # the CLI's raw exec passthrough. A one-shot failure exposes accidental
+        # native replay as either an unexpected success or a second POST.
+        gateway_thread = session2.rpc('thread/start', {'cwd': str(working),
+            'approvalPolicy': 'never', 'sandbox': 'read-only', 'model': MODEL})['thread']['id']
+        event_cursor, provider_cursor = len(session2.events), len(observed)
+        server.next_gateway_failure = True
+        session2.rpc('turn/start', {'threadId': gateway_thread,
+            'input': [{'type': 'text', 'text': 'SYNTHETIC_NATIVE_GATEWAY_FAILURE', 'text_elements': []}]})
+        terminal_match = lambda item: item.get('method') == 'turn/completed' and item.get('params', {}).get('threadId') == gateway_thread
+        terminal = next((item for item in session2.events[event_cursor:] if terminal_match(item)), None)
+        if terminal is None:
+            terminal = session2.wait(terminal_match)
+        if terminal['params']['turn'].get('status') != 'failed':
+            raise RuntimeError('Expected native gateway turn did not fail')
+        error_texts = []
+        for item in session2.events[event_cursor:]:
+            params = item.get('params', {})
+            if params.get('threadId') != gateway_thread:
+                continue
+            error = params.get('error') if item.get('method') == 'error' else params.get('turn', {}).get('error') if item.get('method') == 'turn/completed' else None
+            if error:
+                error_texts.append(json.dumps(error))
+        gateway_actionable = bool(error_texts) and all(
+            'gateway failed (502)' in text and 'Execution status is unknown' in text and
+            all(private not in text for private in ('127.0.0.1', PRIMARY_KEY, 'SYNTHETIC_PRIVATE_GATEWAY_DIAGNOSTIC', 'provider_rejected'))
+            for text in error_texts)
+        gateway_posts = [row for row in observed[provider_cursor:] if row['path'] == '/v1/responses']
+        gateway_not_replayed = len(gateway_posts) == 1 and gateway_posts[0]['keySlot'] == 'primary'
+        gateway_state = admin('state', model=MODEL)
+        gateway_key_unchanged = not gateway_state['requests'] and all(key['status'] == 'Ready' for key in gateway_state['keys'])
+        retry_cursor = len(observed)
+        session2.turn(gateway_thread, 'SYNTHETIC_NATIVE_GATEWAY_EXPLICIT_RETRY')
+        retry_posts = [row for row in observed[retry_cursor:] if row['path'] == '/v1/responses']
+        gateway_explicit_retry = len(retry_posts) == 1 and retry_posts[0]['keySlot'] == 'primary'
+        # Select Astra in a separate thread and give it a different Primary.
+        # Prove the actual runtime sent the selected model and credential together.
+        admin('assign', id=fallback, model=ASTRA)
+        admin('primary', id=fallback, model=ASTRA)
+        astra_thread = session2.rpc('thread/start', {'cwd': str(working),
+            'approvalPolicy': 'never', 'sandbox': 'read-only', 'model': ASTRA})['thread']['id']
+        astra_cursor = len(observed)
+        session2.turn(astra_thread, 'SYNTHETIC_NATIVE_ASTRA_SELECTION', effort='persistent')
+        astra_posts = [row for row in observed[astra_cursor:] if row['path'] == '/v1/responses']
+        if (len(astra_posts) != 1 or astra_posts[0]['model'] != ASTRA or astra_posts[0]['keySlot'] != 'fallback'
+                or admin('state', model=MODEL)['pool']['primaryId'] != primary):
+            raise RuntimeError('Astra selection did not preserve independent per-model routing')
+        # The native runtime encodes Persistent in instructions and turn metadata,
+        # independently of the underlying provider's reasoning.effort field.
+        if not astra_posts[0]['persistentInstructions'] or not astra_posts[0]['persistentMetadata']:
+            raise RuntimeError('Persistent mode did not reach the provider request')
+        astra_cursor = len(observed)
+        session2.turn(astra_thread, 'SYNTHETIC_NATIVE_ASTRA_STANDARD', effort='medium')
+        standard = [row for row in observed[astra_cursor:] if row['path'] == '/v1/responses']
+        if len(standard) != 1 or standard[0]['persistentMetadata'] or standard[0]['model'] != ASTRA:
+            raise RuntimeError('Switching off Persistent did not restore standard Astra routing')
         session2.close()
         session2 = None
 
@@ -468,13 +587,30 @@ enabled=false
         remote_file_verified = (file_data == FILE_BYTES and upload_row['credentialCorrect'] and
                                 content_row['credentialCorrect'] and upload_row['keySlot'] == content_row['keySlot'] == 'fallback')
 
-        result = {'check': 'actual bundled native app-server 1.1.7 compact, restart/resume, continue via bundled broker',
+        result = {'check': 'actual bundled native app-server 1.1.7/1.1.8 model/list catalog, compact, restart/resume, continue via bundled broker',
             'liveProvider': False, 'provider': 'loopback fixture',
             'providerSseFormat': args.sse_format,
+            'nativeModelCatalogVerified': True,
+            'nativeModelCatalogResponseKeys': sorted(native_catalog.keys()),
+            'brokerModelCatalogResponseKeys': sorted(broker_catalog.keys()),
+            'brokerModelCatalogIds': broker_catalog_ids,
+            'nativeModelCatalogIds': native_catalog_ids,
+            'nativeAstraRequestModel': astra_posts[0]['model'],
+            'nativeAstraPersistentEnabledAndDisabled': True,
+            'independentAstraPrimaryVerified': True,
             'candidateOverrides': {'cli': args.cli is not None, 'broker': args.broker is not None},
             'bundleHashes': {name: sha256(path) for name, path in zip(
                 ('company-cli.exe', 'company-broker.exe', 'app/resources/codex.exe'), required)},
             'nativeThreadResumed': True,
+            'nativeGatewayErrorActionable': gateway_actionable,
+            'nativeGatewayErrorPresentation': [{'hasGatewayHelp': 'gateway failed (502)' in text,
+                'hasUnknownExecutionHelp': 'Execution status is unknown' in text,
+                'hasLoopbackUrl': '127.0.0.1' in text, 'hasRawDiagnostic': 'SYNTHETIC_PRIVATE_GATEWAY_DIAGNOSTIC' in text,
+                'hasFixtureKey': PRIMARY_KEY in text, 'hasGenericRejection': 'provider_rejected' in text}
+                for text in error_texts],
+            'nativeGatewayFailureNotReplayed': gateway_not_replayed,
+            'nativeGatewayFailureDidNotInvalidateKey': gateway_key_unchanged,
+            'nativeGatewayExplicitRetrySucceeded': gateway_explicit_retry,
             'nativeCompactionUsedResponsesEndpoint': sum(row['path'] == '/v1/responses' and not row['opaqueProbe'] for row in observed) >= 3,
             'nativeCompactEndpointCalls': sum(row['path'] == '/v1/responses/compact' for row in observed),
             'precompactionMarkerReachedNativeProvider': any(row['precompactionContext'] for row in observed),
@@ -500,6 +636,8 @@ enabled=false
             raise RuntimeError('Native compact operation did not reach the expected local fixture paths')
         if not result['allFixtureRequestsUsedIsolatedCredentials']:
             raise RuntimeError('A fixture provider request did not use an isolated fixture credential')
+        if not all((gateway_actionable, gateway_not_replayed, gateway_key_unchanged, gateway_explicit_retry)):
+            raise RuntimeError('Native gateway failure did not preserve actionable, private, no-replay recovery')
         if not opaque_binding_verified or not unknown_context_rejected:
             raise RuntimeError('Opaque context ownership was not safely enforced before cross-credential replay')
         if not remote_file_verified:

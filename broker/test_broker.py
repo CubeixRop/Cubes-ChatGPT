@@ -108,7 +108,13 @@ class BrokerTests(unittest.TestCase):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             if self.session_path.exists():
-                self.session = json.loads(self.session_path.read_text())
+                try:
+                    self.session = json.loads(self.session_path.read_text())
+                except PermissionError:
+                    # The private metadata file may be visible before its
+                    # exclusive creation handle closes. Keep the same process.
+                    time.sleep(.025)
+                    continue
                 if settings_file:
                     settings_file.unlink()
                 return
@@ -520,6 +526,54 @@ class BrokerTests(unittest.TestCase):
                 self.assertEqual(result['error']['code'], expected_code)
                 self.assertEqual([x[0] for x in self.server.calls], ['fixture-primary'] * (index + 1))
 
+    def test_provider_server_failures_are_actionable_private_and_never_replayed(self):
+        self.keys()
+        cases = [(502, 'provider_gateway_error', 'gateway failed'),
+                 (503, 'provider_unavailable', 'temporarily unavailable'),
+                 (504, 'provider_timeout', 'gateway timed out'),
+                 (500, 'provider_server_error', 'server error')]
+        raw_secret = 'fixture-primary'
+        for status, code, phrase in cases:
+            for kind in ('unknown_code', 'missing_code', 'html', 'secret_code', 'capacity_code'):
+                with self.subTest(status=status, kind=kind):
+                    def failed(h, payload):
+                        if kind == 'html':
+                            data = ('<html>' + raw_secret + ' private diagnostic</html>').encode()
+                            h.send_response(status)
+                            h.send_header('Content-Type', 'text/html')
+                            h.send_header('Content-Length', str(len(data)))
+                            h.end_headers(); h.wfile.write(data)
+                        else:
+                            upstream_code = {'unknown_code': 'unknown_gateway_failure', 'secret_code': raw_secret,
+                                             'capacity_code': 'fixture_concurrency_full'}.get(kind)
+                            return h.reply(status, {'error': {'code': upstream_code, 'message': raw_secret + ' private diagnostic'}})
+                    self.server.behaviours['fixture-primary'] = failed
+                    before = len(self.server.calls)
+                    response_status, result = self.request(input='tool-operation-already-may-have-run')
+                    self.assertEqual((response_status, result['error']['code']), (status, code))
+                    self.assertIn(phrase, result['error']['message'])
+                    self.assertIn('Execution status is unknown', result['error']['message'])
+                    self.assertIn('completed tool actions', result['error']['message'])
+                    self.assertNotIn(raw_secret, json.dumps(result))
+                    self.assertNotIn('private diagnostic', json.dumps(result))
+                    self.assertEqual([item[0] for item in self.server.calls[before:]], ['fixture-primary'])
+                    state = self.admin('state')
+                    self.assertEqual(state['requests'], [])
+                    self.assertTrue(all(key['status'] == 'Ready' for key in state['keys']))
+                    self.server.behaviours.pop('fixture-primary')
+                    self.assertEqual(self.request()[0], 200)
+                    self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+
+    def test_provider_gateway_status_preserves_actionable_turn_limit_code(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(502, {'error': {
+            'code': 'session_turn_limit_exceeded', 'message': 'fixture-primary private diagnostic'}})
+        status, result = self.request()
+        self.assertEqual((status, result['error']['code']), (502, 'session_turn_limit_exceeded'))
+        self.assertIn('session_turn_limit_exceeded', result['error']['message'])
+        self.assertNotIn('fixture-primary', json.dumps(result))
+        self.assertEqual([call[0] for call in self.server.calls], ['fixture-primary'])
+
     def test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed(self):
         primary_id, fallback_id = self.keys()
         primary_attempts = 0
@@ -644,7 +698,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(result['models'], ['fixture-model', 'fixture-model-2'])
         self.assertFalse(result['modelExecutionVerified'])
         self.assertEqual(self.server.calls[-1][0], 'fixture-fallback')
-        self.assertEqual(self.server.request_headers[-1]['user-agent'], 'Cube-GPT/1.1.7')
+        self.assertEqual(self.server.request_headers[-1]['user-agent'], 'Cube-GPT/1.1.8')
         self.assertEqual(self.server.request_headers[-1]['accept'], 'application/json')
 
     def test_native_catalog_does_not_depend_on_model_execution_or_assignments(self):
@@ -662,11 +716,44 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.admin('state')['pool']['assignments'], [])
         self.assertEqual(self.request()[1]['error']['code'], 'no_enabled_keys')
 
+    def test_openai_model_listing_is_adapted_to_native_model_picker_catalog(self):
+        self.keys()
+        listed = [{'id': 'gpt-6.1-sol'}, {'id': 'fixture-model'}, {'id': 'fixture-model'}, {'id': 'bad\nmodel'}, {'id': 17}]
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'data': listed})
+        status, catalog = self.call('/v1/model-catalog')
+        self.assertEqual(status, 200, catalog)
+        self.assertEqual([item['slug'] for item in catalog['models']], ['gpt-6.1-sol', 'fixture-model'])
+        featured = catalog['models'][0]
+        self.assertEqual(featured['display_name'], 'GPT-6.1-Sol')
+        self.assertEqual(featured['default_reasoning_summary'], 'none')
+        self.assertEqual(featured['supported_in_api'], True)
+        self.assertEqual(featured['visibility'], 'list')
+        self.assertIn('model_messages', featured)
+        self.assertEqual(featured['input_modalities'], ['text', 'image'])
+        self.assertEqual([item['effort'] for item in featured['supported_reasoning_levels']],
+                         ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+        self.assertTrue(featured['model_messages']['instructions_template'])
+        pinned = json.loads((ROOT / 'codex-model-catalog-0.177.4.json').read_text(encoding='utf8'))
+        original = next(item for item in pinned['models'] if item['slug'] == 'gpt-6.1-sol')
+        self.assertEqual({name: value for name, value in featured.items() if name not in ('visibility', 'supported_in_api', 'priority')},
+                         {name: value for name, value in original.items() if name not in ('visibility', 'supported_in_api', 'priority')},
+                         'The adapter preserves the pinned native instructions and capabilities for known models.')
+        unknown = catalog['models'][1]
+        self.assertEqual(unknown['slug'], 'fixture-model')
+        self.assertTrue(unknown['base_instructions'])
+        self.assertEqual(unknown['model_messages'], None)
+        self.assertEqual(unknown['input_modalities'], ['text'])
+        status, models = self.call('/v1/models')
+        self.assertEqual(status, 200, models)
+        self.assertEqual(models['data'], listed, 'The normal OpenAI-compatible discovery route retains the provider response.')
+
     def test_configured_catalog_destination_query_and_auth_are_preserved_privately(self):
         other = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture)
         other.daemon_threads = True
         other.calls, other.request_headers, other.behaviours = [], [], {}
         other.lock = threading.Lock()
+        native_catalog = {'models': [{'slug': 'native-fixture', 'display_name': 'Native Fixture'}]}
+        other.behaviours['fixture-primary'] = lambda h, p: h.reply(200, native_catalog)
         threading.Thread(target=other.serve_forever, daemon=True).start()
         try:
             self.stop()
@@ -676,6 +763,7 @@ class BrokerTests(unittest.TestCase):
             before = self.session_path.read_text()
             status, result = self.call('/v1/model-catalog?client_version=new')
             self.assertEqual(status, 200, result)
+            self.assertEqual(result, native_catalog, 'Already-native custom catalogs pass through unchanged.')
             self.assertEqual(other.calls[0][1], '/custom?access=fixture%2Fvalue%26tail&client_version=old&client_version=new')
             self.assertEqual(other.calls[0][0], 'fixture-primary')
             self.assertNotIn(self.session['token'], json.dumps(other.request_headers))
@@ -931,12 +1019,194 @@ class BrokerTests(unittest.TestCase):
 
     def test_unknown_opaque_context_is_rejected_without_guessing_or_dropping_it(self):
         self.keys()
-        for opaque in [{'type': 'compaction', 'encrypted_content': 'legacy-unknown-context'},
-                       {'type': 'reasoning', 'encrypted_content': 'legacy-unknown-reasoning', 'summary': []}]:
-            status, result = self.request(input=[opaque, {'role': 'user', 'content': 'keep this message'}])
-            self.assertEqual(status, 409, result)
-            self.assertEqual(result['error']['code'], 'opaque_context_credential_unknown')
+        opaque = {'type': 'compaction', 'encrypted_content': 'legacy-unknown-context'}
+        status, result = self.request(input=[opaque, {'role': 'user', 'content': 'keep this message'}])
+        self.assertEqual(status, 409, result)
+        self.assertEqual(result['error']['code'], 'opaque_context_credential_unknown')
+        self.assertEqual(len(self.admin('state')['pendingOpaqueContexts']), 1)
+        first = self.admin('state')['keys'][0]['id']
+        context = self.admin('state')['pendingOpaqueContexts'][0]
+        self.assertNotIn('legacy-unknown-context', json.dumps(self.admin('state')))
+        revision = self.admin('state')['keys'][0]['revision']
+        self.assertIn(context['reviewCode'], result['error']['message'])
+        self.assertTrue(self.admin('claim-context', contextId=context['id'], keyId=first, expectedRevision=revision, confirm=True)['pendingOpaqueContexts'][0]['userDeclared'])
+        status, result = self.request(input=[opaque, {'role': 'user', 'content': 'keep this message'}])
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-primary')
+        self.assertNotIn('legacy-unknown-context', json.dumps(self.admin('state')))
+
+    def test_manual_context_binding_requires_current_revision_is_grouped_reversible_and_persistent(self):
+        first, second = self.keys()
+        revision = self.admin('state')['keys'][0]['revision']
+        opaque = [{'type': 'reasoning', 'encrypted_content': 'legacy-reasoning-group', 'summary': []},
+                  {'type': 'compaction', 'encrypted_content': 'legacy-compaction-group'}]
+        self.assertEqual(self.request(input=opaque)[0], 409)
+        context = self.admin('state')['pendingOpaqueContexts'][0]
+        self.assertEqual(context['itemCount'], 2)
+        self.assertFalse(context['userDeclared'])
+        self.assertEqual(self.request(input=list(reversed(opaque)))[0], 409)
+        self.assertEqual(len(self.admin('state')['pendingOpaqueContexts']), 1)
+        claim = {'op': 'claim-context', 'contextId': context['id'], 'keyId': first, 'expectedRevision': revision, 'confirm': False}
+        self.assertEqual(self.call('/admin', claim)[1]['error']['code'], 'confirmation_required')
+        claim['confirm'] = True
+        self.admin('replace', id=first, key='fixture-primary-replaced', confirm=True)
+        self.assertEqual(self.call('/admin', claim)[1]['error']['code'], 'credential_changed')
         self.assertEqual(self.server.calls, [])
+        claim['expectedRevision'] = self.admin('state')['keys'][0]['revision']
+        self.assertEqual(self.call('/admin', claim)[0], 200)
+        self.stop(); self.start()
+        self.assertTrue(self.admin('state')['pendingOpaqueContexts'][0]['userDeclared'])
+        self.assertEqual(self.request(input=opaque)[0], 200)
+        self.assertEqual(self.server.calls[-1][0], 'fixture-primary-replaced')
+        self.admin('release-context', contextId=context['id'], confirm=True)
+        calls = len(self.server.calls)
+        self.assertEqual(self.request(input=opaque)[0], 409)
+        self.assertEqual(len(self.server.calls), calls)
+
+    def test_manual_context_binding_storage_failure_does_not_bind_or_send_context(self):
+        first, second = self.keys()
+        opaque = [{'type': 'compaction', 'encrypted_content': 'legacy-storage-failure'}]
+        self.assertEqual(self.request(input=opaque)[0], 409)
+        state = self.admin('state'); context = state['pendingOpaqueContexts'][0]
+        handle = self.lock_store()
+        try:
+            status, result = self.call('/admin', {'op': 'claim-context', 'contextId': context['id'],
+                'keyId': first, 'expectedRevision': state['keys'][0]['revision'], 'confirm': True})
+            self.assertEqual((status, result['error']['code']), (503, 'credential_storage_failed'))
+            self.assertFalse(self.admin('state')['pendingOpaqueContexts'][0]['userDeclared'])
+        finally:
+            self.unlock_store(handle)
+        self.assertEqual(self.request(input=opaque)[0], 409)
+        self.assertEqual(self.server.calls, [])
+
+    def test_waiting_opaque_context_never_uses_a_replacement_revision(self):
+        first, second = self.keys()
+        opaque = [{'type': 'compaction', 'encrypted_content': 'opaque-waiting-original-revision'}]
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'output': opaque})
+        self.assertEqual(self.request()[0], 200)
+        self.server.behaviours['fixture-primary'] = 'fixture_concurrency_full'
+        self.assertEqual(self.request()[0], 200)  # establishes Primary cooldown; Fallback succeeds
+        before = len(self.server.calls)
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            waiting = executor.submit(self.request, input=opaque)
+            deadline = time.monotonic() + 2
+            while not self.admin('state')['requests'] and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.admin('replace', id=first, key='fixture-replacement-must-never-see-opaque', confirm=True)
+            status, result = waiting.result(timeout=3)
+        self.assertEqual((status, result['error']['code']), (409, 'context_credential_unavailable'))
+        self.assertEqual(len(self.server.calls), before)
+
+    def test_overlapping_manual_context_reviews_remain_releasable_after_restart(self):
+        first, second = self.keys()
+        revision = self.admin('state')['keys'][0]['revision']
+        parts = [{'type': 'reasoning', 'encrypted_content': value, 'summary': []} for value in ('shared-x', 'only-y', 'only-z')]
+        self.assertEqual(self.request(input=parts[:2])[0], 409)
+        self.assertEqual(self.request(input=[parts[0], parts[2]])[0], 409)
+        reviews = self.admin('state')['pendingOpaqueContexts']
+        for item in reviews:
+            self.admin('claim-context', contextId=item['id'], keyId=first, expectedRevision=revision, confirm=True)
+        self.admin('release-context', contextId=reviews[0]['id'], confirm=True)
+        self.stop(); self.start()
+        remaining = next(item for item in self.admin('state')['pendingOpaqueContexts'] if item['id'] == reviews[1]['id'])
+        self.assertTrue(remaining['userDeclared'])
+        self.admin('release-context', contextId=remaining['id'], confirm=True)
+        self.assertEqual(self.request(input=[parts[2]])[0], 409)
+        self.assertEqual(self.server.calls, [])
+
+    def test_waiting_context_rechecks_withdrawn_and_conflicting_ownership(self):
+        first, second = self.keys()
+        for conflict in (False, True):
+            with self.subTest(conflict=conflict):
+                opaque = [{'type': 'compaction', 'encrypted_content': 'queued-context-' + str(conflict)}]
+                self.assertEqual(self.request(input=opaque)[0], 409)
+                state = self.admin('state')
+                context = state['pendingOpaqueContexts'][-1]
+                self.admin('claim-context', contextId=context['id'], keyId=first,
+                           expectedRevision=state['keys'][0]['revision'], confirm=True)
+                self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(429, {'error': {'code': 'fixture_concurrency_full'}}, {'Retry-After': '1'})
+                self.assertEqual(self.request()[0], 200)
+                before = len(self.server.calls)
+                with concurrent.futures.ThreadPoolExecutor() as executor:
+                    waiting = executor.submit(self.request, input=opaque)
+                    deadline = time.monotonic() + 2
+                    while not self.admin('state')['requests'] and time.monotonic() < deadline:
+                        time.sleep(.025)
+                    self.assertTrue(self.admin('state')['requests'], 'Context request did not queue')
+                    if conflict:
+                        # Fallback returning the same bytes makes ownership
+                        # ambiguous while the original request is still queued.
+                        self.server.behaviours['fixture-fallback'] = lambda h, p: h.reply(200, {'output': opaque})
+                        self.assertEqual(self.request()[0], 200)
+                        expected_calls = before + 1
+                    else:
+                        self.admin('release-context', contextId=context['id'], confirm=True)
+                        expected_calls = before
+                    # If ownership is not rechecked, this successful provider
+                    # lets the queued body escape as soon as cooldown ends.
+                    self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'output': []})
+                    status, result = waiting.result(timeout=3)
+                self.assertEqual((status, result['error']['code']), (409, 'context_credential_unavailable'))
+                self.assertEqual(len(self.server.calls), expected_calls)
+                self.assertFalse(any(payload.get('input') == opaque for _, _, payload in self.server.calls))
+                self.server.behaviours.clear()
+                # Clear the fixture cooldown without weakening the assertion
+                # that revoked context stops immediately while it is waiting.
+                time.sleep(2.1)
+
+    def test_failed_pending_context_registration_rolls_back_and_retries_storage(self):
+        self.keys()
+        opaque = [{'type': 'compaction', 'encrypted_content': 'pending-storage-retry'}]
+        handle = self.lock_store()
+        try:
+            for _ in range(2):
+                status, result = self.request(input=opaque)
+                self.assertEqual((status, result['error']['code']), (503, 'credential_storage_failed'))
+                self.assertEqual(self.admin('state')['pendingOpaqueContexts'], [])
+        finally:
+            self.unlock_store(handle)
+        self.assertEqual(self.request(input=opaque)[0], 409)
+        review = self.admin('state')['pendingOpaqueContexts'][0]['reviewCode']
+        self.stop(); self.start()
+        self.assertEqual(self.admin('state')['pendingOpaqueContexts'][0]['reviewCode'], review)
+        self.assertEqual(self.server.calls, [])
+
+    def test_waiting_unknown_remote_id_rechecks_newly_observed_owner(self):
+        self.keys()
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(429, {'error': {'code': 'fixture_concurrency_full'}}, {'Retry-After': '1'})
+        self.assertEqual(self.request()[0], 200)
+        before = len(self.server.calls)
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            waiting = executor.submit(self.request, previous_response_id='resp_legacy_initially_unknown')
+            deadline = time.monotonic() + 2
+            while not self.admin('state')['requests'] and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertTrue(self.admin('state')['requests'])
+            self.server.behaviours['fixture-fallback'] = lambda h, p: h.reply(200, {'id': 'resp_legacy_initially_unknown', 'output': []})
+            self.assertEqual(self.request()[0], 200)
+            self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'output': []})
+            status, result = waiting.result(timeout=3)
+        self.assertEqual(status, 409, result)
+        self.assertEqual(result['error']['code'], 'context_credential_unavailable')
+        self.assertEqual(len(self.server.calls), before + 1)
+        self.assertFalse(any(payload.get('previous_response_id') == 'resp_legacy_initially_unknown' for _, _, payload in self.server.calls))
+
+    def test_manual_context_binding_does_not_replace_observed_owner_and_release_retains_it(self):
+        first, second = self.keys()
+        opaque = [{'type': 'compaction', 'encrypted_content': 'legacy-now-observed'}]
+        self.assertEqual(self.request(input=opaque)[0], 409)
+        state = self.admin('state'); context = state['pendingOpaqueContexts'][0]
+        self.admin('claim-context', contextId=context['id'], keyId=first, expectedRevision=state['keys'][0]['revision'], confirm=True)
+        # The provider now returns these bytes itself, which establishes observed
+        # ownership independently of the user's earlier declaration.
+        self.server.behaviours['fixture-primary'] = lambda h, p: h.reply(200, {'output': opaque})
+        self.assertEqual(self.request(input=opaque)[0], 200)
+        self.assertEqual(self.admin('state')['pendingOpaqueContexts'], [])
+        self.admin('release-context', contextId=context['id'], confirm=True)
+        self.admin('enable', id=first, enabled=False)
+        calls = len(self.server.calls)
+        self.assertEqual(self.request(input=opaque)[1]['error']['code'], 'context_credential_required')
+        self.assertEqual(len(self.server.calls), calls)
 
     def test_known_opaque_state_cannot_cross_replacement_deletion_or_other_context_owner(self):
         first, second = self.keys()

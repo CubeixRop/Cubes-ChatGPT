@@ -53,7 +53,7 @@ class RepairTests(unittest.TestCase):
         self.new = dict(self.old, **{"a.txt": b"new-a", "locked.txt": b"new-locked", "new.txt": b"added"})
         del self.new["remove.txt"]
         self.old_manifest = manifest("1.1.6", self.old)
-        self.new_manifest = manifest("1.1.7", self.new)
+        self.new_manifest = manifest("1.1.8", self.new)
         for name, data in dict(self.old, **{"PACKAGE-MANIFEST.json": self.old_manifest}).items():
             path = self.target / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,8 +64,8 @@ class RepairTests(unittest.TestCase):
             path = self.repair / "repair-payload" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        self.meta = {"schema": 1, "kind": "Cube-GPT-portable-repair", "sourceVersion": "1.1.6", "targetVersion": "1.1.7", "sourceManifestSha256": sha(self.old_manifest), "targetManifestSha256": sha(self.new_manifest), "files": [row(n, b) for n, b in payload.items()], "removals": ["remove.txt"]}
-        script = (HERE / "Apply-CubeGPT-Repair.ps1").read_text().replace("__PINNED_PUBLIC_KEY_XML__", self.xml).replace("__TARGET_VERSION__", "1.1.7")
+        self.meta = {"schema": 1, "kind": "Cube-GPT-portable-repair", "sourceVersion": "1.1.6", "targetVersion": "1.1.8", "sourceManifestSha256": sha(self.old_manifest), "targetManifestSha256": sha(self.new_manifest), "files": [row(n, b) for n, b in payload.items()], "removals": ["remove.txt"]}
+        script = (HERE / "Apply-CubeGPT-Repair.ps1").read_text().replace("__PINNED_PUBLIC_KEY_XML__", self.xml).replace("__TARGET_VERSION__", "1.1.8")
         (self.repair / "Apply-CubeGPT-Repair.ps1").write_text(script, encoding="utf-8-sig")
         self.sign()
 
@@ -172,7 +172,7 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(signed_data, payload.read_bytes())
         self.key.public_key().verify(base64.b64decode(envelope["signature"]), signed_data, padding.PKCS1v15(), hashes.SHA256())
         signed.unlink()
-        payload.write_text(json.dumps(dict(self.meta, targetVersion="1.1.8")))
+        payload.write_text(json.dumps(dict(self.meta, targetVersion="1.1.7")))
         result = subprocess.run(command, capture_output=True, text=True, timeout=15)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(signed.exists())
@@ -275,7 +275,7 @@ class RepairTests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_bytes(self.old[name])
         self.old_manifest = manifest("1.1.6", self.old)
-        self.new_manifest = manifest("1.1.7", self.new)
+        self.new_manifest = manifest("1.1.8", self.new)
         (self.target / "PACKAGE-MANIFEST.json").write_bytes(self.old_manifest)
         next_manifest = self.repair / "repair-payload/PACKAGE-MANIFEST.json"
         next_manifest.write_bytes(self.new_manifest)

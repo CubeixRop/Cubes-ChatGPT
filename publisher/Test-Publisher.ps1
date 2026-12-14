@@ -251,6 +251,9 @@ try {
     $patchEnvelope=[IO.File]::ReadAllText($patchResult.ManifestPath) | ConvertFrom-Json
     $patchBytes=[Convert]::FromBase64String($patchEnvelope.payload)
     $patchPayload=[Text.Encoding]::UTF8.GetString($patchBytes) | ConvertFrom-Json
+    $patchMetadata=[IO.File]::ReadAllText($patchResult.MetadataPath) | ConvertFrom-Json
+    Assert-Test ($patchMetadata.body.Contains('/blob/v1.1.7.5/README.md#set-up-astra-and-your-api-key')) 'Picture guide follows the prepared release version.'
+    Assert-Test ($patchMetadata.body.Contains('app/ChatGPT.exe') -and -not [regex]::IsMatch($patchMetadata.body, '[\x00-\x08\x0B\x0C\x0E-\x1F]')) 'Tutorial application path has no PowerShell escape/control characters.'
     Assert-Test ($verifyKey.VerifyData($patchBytes,$oid,[Convert]::FromBase64String($patchEnvelope.signature))) 'Four-part release metadata retains RSA signature validation.'
     Assert-Test ($patchPayload.version -ceq '1.1.7.5' -and $patchPayload.tag -ceq 'v1.1.7.5' -and $patchPayload.asset -ceq 'ChatGPT-Company-1.1.7.5-win-x64.zip') 'Four-part release preserves exact signed tag and asset names.'
     foreach ($invalid in @('v1.1.0', '1.1', '01.1.0', '1.1.0-beta', '1.1.0.0.0', '1.1.7.05', '1.1.7.1000000000', '2147483648.1.0',"1.1.7`n","1.1.7.5`n","1.1.7.5`r`n")) {

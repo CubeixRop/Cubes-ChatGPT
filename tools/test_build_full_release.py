@@ -20,7 +20,8 @@ class FullReleaseTests(unittest.TestCase):
         self.overlay.mkdir()
         content = {
             "app/resources/app.asar": b"old-app" * 100,
-            "app/resources/webview.asar": b"preserved-vendor" * 1000,
+            "app/resources/webview.asar": b"old-composer" * 1000,
+            "app/resources/unchanged.pak": b"preserved-vendor" * 1000,
             "release-public-key.xml": b"pinned-public-test-fixture",
             "Start-ChatGPT-Company-Tutorial.png": b"old-guide",
             "update-settings.json": json.dumps({"schema": 1, "repository": "CubeixRop/chatgpt-company-releases", "version": "1.1.6", "checkIntervalHours": 6}).encode(),
@@ -33,9 +34,10 @@ class FullReleaseTests(unittest.TestCase):
             z.writestr(builder.ROOT + "/PACKAGE-MANIFEST.json", json.dumps(manifest))
         (self.overlay / "app/resources").mkdir(parents=True)
         (self.overlay / "app/resources/app.asar").write_bytes(b"new-audited-ui")
+        (self.overlay / "app/resources/webview.asar").write_bytes(b"new-astra-composer")
         (self.overlay / "company-broker.exe").write_bytes(b"new-native-manager")
         settings = json.loads(content["update-settings.json"])
-        settings["version"] = "1.1.7"
+        settings["version"] = builder.TARGET_VERSION
         (self.overlay / "update-settings.json").write_text(json.dumps(settings))
         for name in builder.REVIEWED_CHANGES:
             path = self.overlay / name
@@ -51,12 +53,13 @@ class FullReleaseTests(unittest.TestCase):
         target = self.root / "out" / audit["target"]["name"]
         with zipfile.ZipFile(target) as z:
             manifest, rows = builder.inventory(z)
-            self.assertEqual(manifest["version"], "1.1.7")
+            self.assertEqual(manifest["version"], builder.TARGET_VERSION)
             self.assertNotIn("Start-ChatGPT-Company-Tutorial.png", rows)
             self.assertEqual(z.read(builder.ROOT + "/app/resources/app.asar"), b"new-audited-ui")
+            self.assertEqual(z.read(builder.ROOT + "/app/resources/webview.asar"), b"new-astra-composer")
             for n, row in rows.items():
                 self.assertEqual(hashlib.sha256(z.read(builder.ROOT + "/" + n)).hexdigest(), row["sha256"])
-        name = builder.ROOT + "/app/resources/webview.asar"
+        name = builder.ROOT + "/app/resources/unchanged.pak"
         raw = []
         for p in (self.base, target):
             r = next(r for r in zip_records(p) if r["name"] == name)
@@ -116,6 +119,11 @@ class FullReleaseTests(unittest.TestCase):
         (self.overlay / "README.txt").write_text("sk-" + "a1" * 32)
         with self.assertRaisesRegex(ValueError, "Credential pattern"):
             self.run_build()
+
+    def test_vendor_name_cannot_exempt_a_different_binary(self):
+        for path in builder.RUNTIME_01774:
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Credential pattern"):
+                builder.check_overlay_bytes(path, b"sk-proj-" + b"a" * 76)
 
 
 if __name__ == "__main__":

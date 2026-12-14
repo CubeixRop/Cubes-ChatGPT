@@ -1,6 +1,8 @@
 # Cube-GPT picture guide
 
-The current 1.1.7 guide is a seven-page tutorial with real Cube-GPT UI captures. Follow the pages in order:
+Start with [the illustrated 1.1.8 guide to Astra, Persistent and API keys](../README.md#set-up-astra-and-your-api-key). Its five images were captured from the packaged desktop app using an isolated profile and an empty credential library.
+
+The seven companion pages below show the 1.1.7 interface. In 1.1.8 you can open the installed app directly and choose either 6.1 Sol or 6.3 Astra on the default connection.
 
 1. [Start and open the model menu](Cube-GPT-Guide-1.png)
 2. [Add Primary and Fallback API keys](Cube-GPT-Guide-2.png)
@@ -10,7 +12,7 @@ The current 1.1.7 guide is a seven-page tutorial with real Cube-GPT UI captures.
 6. [Access, images, updates, and compaction](Cube-GPT-Guide-6.png)
 7. [Follow the update warning and automatic restart](Cube-GPT-Guide-7.png)
 
-Open the [complete HTML guide](Cube-GPT-Guide.html) for selectable text. The release description includes a short API-key setup tutorial and links here; guide files remain in the repository and are not release assets. Reuse the API-key setup tutorial in the planned 1.1.7.5 release description as well.
+Open the [complete HTML guide](Cube-GPT-Guide.html) for selectable text. The release description includes a short API-key setup tutorial and links here; guide files remain in the repository and are not release assets.
 
 The capture notes in [tutorial-1.1.7/README.md](tutorial-1.1.7/README.md) explain which screens use the actual app and which provider states use synthetic local data. The guide does not claim that live image creation or Xingchi capacity fallback succeeded.
 

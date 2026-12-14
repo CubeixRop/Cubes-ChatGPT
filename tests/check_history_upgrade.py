@@ -1,4 +1,4 @@
-"""Actual released 1.1.6 -> 1.1.7 native app-server history/setting continuity.
+"""Actual released source -> selected target native history/setting continuity.
 
 Uses only synthetic conversations and an isolated local provider. No live API calls.
 """
@@ -15,14 +15,16 @@ import time
 import urllib.request
 import zipfile
 
-BASELINE_SHA256='8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7'
-BASELINE_BYTES=1157238946
+BASELINES={
+    '1.1.6':(1157238946,'8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7'),
+    '1.1.7':(1156093658,'aefc42d33adc2a0353eab5c02c7065bfc08d17b57eb91055333849abfee39cff'),
+}
 HERE=S0=S1=HOME=PROFILE=COUNTERS=None
 MODEL='gpt-6.1-sol'
 OLD_PROMPT='SYNTHETIC_UPGRADE_HISTORY_USER_116'
 OLD_ANSWER='SYNTHETIC_UPGRADE_HISTORY_ASSISTANT_116'
-NEW_PROMPT='SYNTHETIC_UPGRADE_CONTINUE_117'
-NEW_ANSWER='SYNTHETIC_UPGRADE_HISTORY_ASSISTANT_117'
+NEW_PROMPT='SYNTHETIC_UPGRADE_CONTINUE_TARGET'
+NEW_ANSWER='SYNTHETIC_UPGRADE_HISTORY_ASSISTANT_TARGET'
 observed=[]
 
 class Fixture(BaseHTTPRequestHandler):
@@ -112,18 +114,21 @@ def counters(tid):
 def main():
     global HERE,S0,S1,HOME,PROFILE,COUNTERS
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--baseline-zip',type=Path,required=True,help='Pinned public full 1.1.6 ZIP; SHA-256 is verified before extraction')
-    parser.add_argument('--bundle',type=Path,required=True,help='Actual matching prepared 1.1.7 ChatGPT-Company folder')
+    parser.add_argument('--baseline-zip',type=Path,required=True,help='Pinned public full source ZIP; SHA-256 is verified before extraction')
+    parser.add_argument('--source-version',choices=tuple(BASELINES),default='1.1.6')
+    parser.add_argument('--bundle',type=Path,required=True,help='Actual matching prepared target ChatGPT-Company folder')
+    parser.add_argument('--target-version',choices=('1.1.7','1.1.8'),default='1.1.8',help='Expected target PACKAGE-MANIFEST version')
     parser.add_argument('--output',type=Path,required=True,help='New isolated evidence directory; must not already exist')
     args=parser.parse_args()
     if os.name!='nt':parser.error('Windows DPAPI and the native Windows runtime are required')
     baseline=args.baseline_zip.resolve()
-    if not baseline.is_file() or baseline.stat().st_size!=BASELINE_BYTES or sha(baseline)!=BASELINE_SHA256:
-        parser.error('Baseline does not match the pinned released 1.1.6 full ZIP')
+    baseline_bytes,baseline_hash=BASELINES[args.source_version]
+    if not baseline.is_file() or baseline.stat().st_size!=baseline_bytes or sha(baseline)!=baseline_hash:
+        parser.error('Baseline does not match the pinned released '+args.source_version+' full ZIP')
     S1=args.bundle.resolve()
     try:
         manifest=json.loads((S1/'PACKAGE-MANIFEST.json').read_text('utf-8-sig'))
-        if manifest['version']!='1.1.7':raise ValueError('Expected 1.1.7')
+        if manifest['version']!=args.target_version:raise ValueError('Expected '+args.target_version)
         rows={row['path']:row for row in manifest['files']}
         for name in ('company-cli.exe','company-broker.exe','app/resources/codex.exe','compaction-settings.json'):
             row=rows[name];path=S1/name
@@ -132,7 +137,7 @@ def main():
         parser.error('Bundle inventory verification failed: '+str(error))
     HERE=args.output.resolve()
     HERE.mkdir(parents=True,exist_ok=False)
-    S0=HERE/'source-1.1.6'
+    S0=HERE/('source-'+args.source_version)
     with zipfile.ZipFile(baseline) as archive:
         for name in ('company-cli.exe','compaction-settings.json','app/resources/codex.exe'):
             path=S0/name;path.parent.mkdir(parents=True,exist_ok=True)
@@ -172,7 +177,7 @@ appearanceTheme="dark"
     config_before=sha(HOME/'config.toml')
     session=None;broker=None
     try:
-        session=Session(S0,'1.1.6')
+        session=Session(S0,args.source_version)
         thread=session.rpc('thread/start',{'cwd':str(HERE),'approvalPolicy':'never','sandbox':'read-only','model':MODEL})['thread']
         tid=thread['id']
         session.turn(tid,OLD_PROMPT)
@@ -194,7 +199,7 @@ appearanceTheme="dark"
         with urllib.request.urlopen(req,timeout=10) as response:state=json.load(response)
         assert len(state['keys'])==1 and state['keys'][0]['name']=='Primary key'
         assert state['pool']['primaryId']==state['keys'][0]['id']
-        session=Session(S1,'1.1.7',broker_session)
+        session=Session(S1,args.target_version,broker_session)
         resumed=session.rpc('thread/resume',{'threadId':tid,'cwd':str(HERE),'approvalPolicy':'never','sandbox':'read-only','model':MODEL})
         old_history=json.dumps(resumed)
         assert OLD_PROMPT in old_history and OLD_ANSWER in old_history,'Resumed real history did not contain both prior markers'
@@ -206,7 +211,7 @@ appearanceTheme="dark"
         assert len(observed)==2 and all(row['credentialCorrect'] for row in observed)
         assert observed[1]['originalUserInContext'] and observed[1]['originalAnswerInContext'] and observed[1]['continuationUserInContext'],observed
         assert sha(HOME/'config.toml')==config_before,'Custom configuration changed'
-        report={'check':'actual released 1.1.6 CLI/runtime to matching 1.1.7 CLI/runtime and broker, same isolated CODEX_HOME','liveProvider':False,'provider':'loopback fixture','sourceCliSha256':sha(S0/'company-cli.exe'),'targetCliSha256':sha(S1/'company-cli.exe'),'sourceRuntimeSha256':sha(S0/'app/resources/codex.exe'),'targetRuntimeSha256':sha(S1/'app/resources/codex.exe'),'historyResumed':True,'priorUserAndAssistantPresent':True,'continuationCarriedCompleteSyntheticHistory':True,'customSettingsByteIdentical':True,'legacyCredentialMigratedToPrimary':True,'completedTurnsBefore':before['CompletedTurns'],'completedTurnsAfter':after['CompletedTurns'],'resumeDidNotCountTurn':True,'providerRequests':observed,'limitations':['No personal or existing user chats were read.','Provider responses use a local fixture; no live-provider history compatibility claim.','This check uses actual native app-server transport; GUI restart was verified separately.']}
+        report={'check':'actual released '+args.source_version+' CLI/runtime to matching '+args.target_version+' CLI/runtime and broker, same isolated CODEX_HOME','sourceVersion':args.source_version,'sourceZipSha256':baseline_hash,'targetVersion':args.target_version,'targetBrokerSha256':sha(S1/'company-broker.exe'),'targetManifestSha256':sha(S1/'PACKAGE-MANIFEST.json'),'targetCompactionSettingsSha256':sha(S1/'compaction-settings.json'),'liveProvider':False,'provider':'loopback fixture','sourceCliSha256':sha(S0/'company-cli.exe'),'targetCliSha256':sha(S1/'company-cli.exe'),'sourceRuntimeSha256':sha(S0/'app/resources/codex.exe'),'targetRuntimeSha256':sha(S1/'app/resources/codex.exe'),'historyResumed':True,'priorUserAndAssistantPresent':True,'continuationCarriedCompleteSyntheticHistory':True,'customSettingsByteIdentical':True,'legacyCredentialMigratedToPrimary':True,'completedTurnsBefore':before['CompletedTurns'],'completedTurnsAfter':after['CompletedTurns'],'resumeDidNotCountTurn':True,'providerRequests':observed,'limitations':['No personal or existing user chats were read.','Provider responses use a local fixture; no live-provider history compatibility claim.','This check uses actual native app-server transport; GUI restart was verified separately.']}
         (HERE/'history-upgrade-result.json').write_text(json.dumps(report,indent=2))
         print(json.dumps(report,indent=2))
     finally:

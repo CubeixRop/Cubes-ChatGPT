@@ -1,4 +1,4 @@
-/* Cube-GPT 1.1.7: signed background updates and automatic normal app restart. */
+/* Cube-GPT 1.1.8: signed background updates and automatic normal app restart. */
 (() => {
   'use strict';
   const { app, ipcMain, BrowserWindow } = require('electron');

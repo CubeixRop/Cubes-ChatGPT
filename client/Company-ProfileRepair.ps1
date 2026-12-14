@@ -158,8 +158,7 @@ def migrate(payload):
         return {'text': text, 'applies': False, 'changed': text != original_text, 'provider_id': provider_id,
                 'env_key': '', 'auth_kind': 'OtherProvider', 'inline_key': '', 'access_mode_status': access_status, **metadata}
 
-    if payload.get('migrate') and data.get('model_reasoning_effort') == 'ultra':
-        text = rewrite_top_level(text, {'model_reasoning_effort': '"max"'})
+    # Connection repair must not rewrite the user's model or reasoning effort.
     desired = {}
     if payload.get('repair_xingchi'):
         # Explicit recovery for the released 1.1.6 company-provider bug. That
