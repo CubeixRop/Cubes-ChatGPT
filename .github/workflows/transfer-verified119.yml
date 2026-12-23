@@ -1,0 +1,116 @@
+name: Transfer verified Cube-GPT 1.1.9 assets
+on:
+  push:
+    branches: [release119-transfer-20261223]
+permissions:
+  contents: write
+concurrency:
+  group: verified119-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Reconstruct exact ZIP and EXE into the pinned draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          import hashlib, json, os, struct, subprocess, tempfile
+          
+          REPOSITORIES = {'CubeixRop/Cubes-ChatGPT': 494703098, 'CubeixRop/chatgpt-company-releases': 494703099}
+          BRANCH = 'release119-transfer-20261223'
+          repository = os.environ['GITHUB_REPOSITORY']
+          assert repository in REPOSITORIES and os.environ['GITHUB_REF'] == 'refs/heads/' + BRANCH
+          release_id = REPOSITORIES[repository]
+          base = f'repos/{repository}/releases'
+          ZIP = ('ChatGPT-Company-1.1.9-win-x64.zip', 1156971498, 'da71d832e294d393a96a09106168fb08189ad7f372b4056f33ac724c68c365a3')
+          EXE = ('Cube-GPT-1.1.9-win-x64.exe', 1157020682, '7845dfd09ff4c106dd3731b803e7f45b3b3ff8d2e6cf3eceb0b411c3663c42e3')
+          REPAIR = ('Cube-GPT-1.1.9-repair.zip', 375575356, '5ad81d424a4e539d8d8ea573697c32a51bebdf9c855e4233e30c124145d70d03')
+          METADATA = ('company-update.json', 1108, '8ba0c5d39714f578a2da59d8d29066da9752f82b890926d3532d91a56ff72c34')
+          STUB = ('Cube-GPT.stub.exe', 49152, '51bb69591fd5af9d77e0d2cb1bf663bf53e4e855b8946ee58539371bb3dac790')
+          
+          def command(arguments, output=None):
+              result = subprocess.run(arguments, stdout=output if output else subprocess.PIPE, stderr=subprocess.PIPE)
+              assert result.returncode == 0, 'Scoped GitHub operation failed; reconcile draft before retry'
+              return result.stdout
+          
+          def api(route):
+              assert route.startswith(base + '/')
+              return json.loads(command(['gh', 'api', route]))
+          
+          def inventory():
+              release = api(f'{base}/{release_id}')
+              assert release['id'] == release_id and release['draft'] is True and release['prerelease'] is False and release['tag_name'] == 'v1.1.9'
+              rows = release['assets']
+              assert len(rows) < 100 and len({row['name'] for row in rows}) == len(rows)
+              return {row['name']: row for row in rows}
+          
+          def matches(asset, expected):
+              name, size, digest = expected
+              assert asset['name'] == name and asset['state'] == 'uploaded' and asset['size'] == size and asset['digest'] == 'sha256:' + digest
+          
+          def digest(path):
+              with path.open('rb') as stream:
+                  return hashlib.file_digest(stream, 'sha256').hexdigest()
+          
+          def fetch(asset, destination, expected):
+              matches(asset, expected)
+              with destination.open('xb') as output:
+                  command(['gh', 'api', f'{base}/assets/{asset["id"]}', '-H', 'Accept: application/octet-stream'], output)
+              assert destination.stat().st_size == expected[1] and digest(destination) == expected[2]
+              return destination
+          
+          with tempfile.TemporaryDirectory(prefix='verified119-', dir=os.environ['RUNNER_TEMP']) as directory:
+              folder = Path(directory)
+              assets = inventory()
+              matches(assets[REPAIR[0]], REPAIR)
+              matches(assets[METADATA[0]], METADATA)
+              item = assets['transfer-spec.json']
+              assert item['state'] == 'uploaded' and 0 < item['size'] < 65536
+              spec_path = fetch(item, folder / 'transfer-spec.json', ('transfer-spec.json', item['size'], item['digest'].removeprefix('sha256:')))
+              spec = json.loads(spec_path.read_text())
+              assert (spec['version'], spec['zipName'], spec['zipBytes'], spec['zipSha256'], spec['exeBytes'], spec['exeSha256'], spec['stubBytes'], spec['stubSha256']) == ('1.1.9', *ZIP, EXE[1], EXE[2], STUB[1], STUB[2])
+              parts = spec['parts']
+              assert len(parts) == 12
+              for index, part in enumerate(parts):
+                  assert part['name'] == ZIP[0] + '.part' + format(index, '03d')
+                  assert part['offset'] == index * 104857600 and part['size'] == min(104857600, ZIP[1] - part['offset'])
+                  assert len(part['sha256']) == 64 and set(part['sha256']) <= set('0123456789abcdef')
+                  matches(assets[part['name']], (part['name'], part['size'], part['sha256']))
+              allowed = {item[0] for item in (ZIP, EXE, REPAIR, METADATA, STUB)} | {'transfer-spec.json'} | {part['name'] for part in parts}
+              assert set(assets) <= allowed
+              for expected in (ZIP, EXE):
+                  if expected[0] in assets:
+                      matches(assets[expected[0]], expected)
+              def download_part(part):
+                  return fetch(assets[part['name']], folder / part['name'], (part['name'], part['size'], part['sha256']))
+              with ThreadPoolExecutor(max_workers=3) as pool:
+                  paths = list(pool.map(download_part, parts))
+              zip_path = folder / ZIP[0]
+              with zip_path.open('xb') as output:
+                  for path in paths:
+                      with path.open('rb') as stream:
+                          while block := stream.read(4 * 1024 * 1024):
+                              output.write(block)
+              assert zip_path.stat().st_size == ZIP[1] and digest(zip_path) == ZIP[2]
+              stub_path = fetch(assets[STUB[0]], folder / STUB[0], STUB)
+              exe_path = folder / EXE[0]
+              with exe_path.open('xb') as output:
+                  for path in (stub_path, zip_path):
+                      with path.open('rb') as stream:
+                          while block := stream.read(4 * 1024 * 1024):
+                              output.write(block)
+                  output.write(struct.pack('<8sqqq', b'CUBEGPT1', STUB[1], ZIP[1], 0))
+              assert exe_path.stat().st_size == EXE[1] and digest(exe_path) == EXE[2]
+              for expected, path in ((ZIP, zip_path), (EXE, exe_path)):
+                  current = inventory()
+                  if expected[0] not in current:
+                      command(['gh', 'release', 'upload', 'v1.1.9', '--repo', repository, str(path)])
+                  matches(inventory()[expected[0]], expected)
+              print(json.dumps({'repository': repository, 'releaseId': release_id, 'draft': True, 'zipAndExeExact': True, 'temporaryInputsRetained': True}))
+          PY
