@@ -18,6 +18,7 @@ import zipfile
 BASELINES={
     '1.1.6':(1157238946,'8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7'),
     '1.1.7':(1156093658,'aefc42d33adc2a0353eab5c02c7065bfc08d17b57eb91055333849abfee39cff'),
+    '1.1.8':(1156964196,'01a97e4da4c945aae514033515319c67e2766659f3fe0bbfa307d690fb2ce096'),
 }
 HERE=S0=S1=HOME=PROFILE=COUNTERS=None
 MODEL='gpt-6.1-sol'
@@ -117,7 +118,7 @@ def main():
     parser.add_argument('--baseline-zip',type=Path,required=True,help='Pinned public full source ZIP; SHA-256 is verified before extraction')
     parser.add_argument('--source-version',choices=tuple(BASELINES),default='1.1.6')
     parser.add_argument('--bundle',type=Path,required=True,help='Actual matching prepared target ChatGPT-Company folder')
-    parser.add_argument('--target-version',choices=('1.1.7','1.1.8'),default='1.1.8',help='Expected target PACKAGE-MANIFEST version')
+    parser.add_argument('--target-version',choices=('1.1.7','1.1.8','1.1.9'),default='1.1.9',help='Expected target PACKAGE-MANIFEST version')
     parser.add_argument('--output',type=Path,required=True,help='New isolated evidence directory; must not already exist')
     args=parser.parse_args()
     if os.name!='nt':parser.error('Windows DPAPI and the native Windows runtime are required')

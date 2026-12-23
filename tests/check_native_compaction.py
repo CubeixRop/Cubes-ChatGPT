@@ -302,7 +302,7 @@ class NativeSession:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True,
-                        help='Prepared 1.1.7 or 1.1.8 ChatGPT-Company folder containing CLI, broker, and app/resources/codex.exe')
+                        help='Prepared 1.1.7, 1.1.8, or 1.1.9 ChatGPT-Company folder containing CLI, broker, and app/resources/codex.exe')
     parser.add_argument('--broker', type=Path,
                         help='Optional candidate company-broker.exe; defaults to the bundle broker')
     parser.add_argument('--cli', type=Path,
@@ -324,8 +324,8 @@ def main():
     try:
         manifest = json.loads((bundle / 'PACKAGE-MANIFEST.json').read_text(encoding='utf-8-sig'))
         rows = {item['path']: item for item in manifest['files']}
-        if manifest['version'] not in ('1.1.7', '1.1.8'):
-            raise ValueError('expected version 1.1.7 or 1.1.8')
+        if manifest['version'] not in ('1.1.7', '1.1.8', '1.1.9'):
+            raise ValueError('expected version 1.1.7, 1.1.8, or 1.1.9')
         for name in ('company-cli.exe', 'app/resources/codex.exe'):
             path = bundle / name
             if path.stat().st_size != rows[name]['bytes']:
@@ -379,7 +379,7 @@ enabled=false
             '--provider', endpoint, '--model', MODEL, '--session', str(session_file),
             '--owner-pid', str(os.getpid()), '--test-upstream-http',
             '--capacity-policy', str(capacity_policy)], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL)
+            stderr=(output / 'broker-diagnostics.txt').open('w', encoding='utf8'))
         deadline = time.monotonic() + 12
         while not session_file.exists() and time.monotonic() < deadline:
             if broker.poll() is not None:
@@ -643,6 +643,16 @@ enabled=false
         if not remote_file_verified:
             raise RuntimeError('Credential-pinned synthetic remote file did not retain its owner through broker restart')
     finally:
+        failures = []
+        for native in (session1, session2):
+            if native:
+                for event in native.events:
+                    if event.get('method') == 'error' or (event.get('method') == 'turn/completed' and event.get('params', {}).get('turn', {}).get('status') == 'failed'):
+                        detail = event.get('params', {}).get('error') or event.get('params', {}).get('turn', {}).get('error')
+                        text = json.dumps(detail)[:4000].replace(PRIMARY_KEY, '[fixture-key]').replace(FALLBACK_KEY, '[fixture-key]')
+                        failures.append({'method': event.get('method'), 'detail': text})
+        if failures:
+            (output / 'native-failures.json').write_text(json.dumps(failures, indent=2), encoding='utf8')
         if session1:
             try: session1.close()
             except Exception: pass

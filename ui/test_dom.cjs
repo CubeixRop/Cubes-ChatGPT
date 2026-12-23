@@ -19,8 +19,9 @@ let state = {
 };
 const operations = [];
 let nextId = 0;
+let failNextDetection = true;
 let updateState = { state: 'idle', version: null };
-function broker(_channel, body) {
+async function broker(_channel, body) {
   if (_channel === 'cube-gpt:update-state') return clone(updateState);
   assert.equal(_channel, 'cube-gpt:keys'); assert.equal(body.model, 'test-model');
   operations.push(body.op);
@@ -34,6 +35,7 @@ function broker(_channel, body) {
     case 'release-context':
       assert.equal(body.confirm, true); state.pendingOpaqueContexts = []; break;
     case 'fallback': state.pool.automaticFallback = body.enabled; break;
+    case 'parallel': state.pool.parallelKeys = body.enabled; break;
     case 'enable': state.pool.assignments.find(item => item.id === body.id).enabled = body.enabled; break;
     case 'primary': {
       const previous = state.pool.primaryId;
@@ -44,11 +46,14 @@ function broker(_channel, body) {
     }
     case 'order': state.pool.fallbackIds = [...body.ids]; break;
     case 'rename': key.name = body.name; break;
-    case 'replace': assert.equal(body.confirm, true); assert.equal(body.key, 'fake-replacement'); key.masked = '••••ment'; break;
+    case 'replace': assert.equal(body.confirm, true); assert.equal(body.detectConsent, true); assert.equal(body.key, 'fake-replacement'); key.masked = '••••ment'; break;
     case 'add': {
       assert.equal(body.key, 'fake-new-key');
+      assert.equal(body.detectConsent, true);
+      await new Promise(resolve => setTimeout(resolve, 350));
+      if (failNextDetection) { failNextDetection = false; return { error: { message: 'Provider detection is incomplete. Saved credentials were not changed.' } }; }
       const id = `added-${++nextId}`;
-      state.keys.push({ id, name: body.name, masked: '••••-key', models: ['test-model'], status: 'Ready' });
+      state.keys.push({ id, name: body.name, provider: 'JarvisAI', masked: '••••-key', models: ['test-model'], status: 'Ready' });
       state.pool.assignments.push({ id, enabled: true }); state.pool.fallbackIds.push(id); break;
     }
     case 'remove':
@@ -106,6 +111,16 @@ function broker(_channel, body) {
     await page.locator('#model').click();
     await page.getByRole('button', { name: 'Manage API keys…' }).waitFor();
     assert.match(await page.locator('[data-cube-gpt-key-menu]').innerText(), /2 enabled/);
+    const menuParallel = page.locator('[data-cube-gpt-key-menu]').getByLabel('Use Fallbacks for parallel requests', { exact: true });
+    assert.equal(await menuParallel.isChecked(), false, 'Legacy pool has parallel use off');
+    await menuParallel.focus();
+    await menuParallel.press('Space');
+    assert.equal(state.pool.parallelKeys, true);
+    await menuParallel.evaluate(el => { if (document.activeElement !== el) throw Error('Menu toggle lost keyboard focus'); });
+    state.pool.parallelKeys = false;
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-cube-gpt-key-menu] label')].find(el => el.textContent.includes('Use Fallbacks for parallel requests'))?.querySelector('input')?.checked === false);
+    state.pool.parallelKeys = true;
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-cube-gpt-key-menu] label')].find(el => el.textContent.includes('Use Fallbacks for parallel requests'))?.querySelector('input')?.checked === true);
     await page.getByRole('button', { name: 'Manage API keys…' }).click();
     const panel = page.locator('#cube-gpt-keys'); await panel.waitFor({ state: 'visible' });
     assert.equal(await panel.evaluate(element => getComputedStyle(element).fontFamily), font.body, 'API key manager inherits the ChatGPT font');
@@ -148,16 +163,39 @@ function broker(_channel, body) {
     assert.match(await context.innerText(), /provider has not verified ownership/);
     await context.getByRole('button', { name: 'Remove user-declared binding' }).click();
     await context.waitFor({ state: 'detached' });
+    const parallelControl = panel.getByLabel('Use Fallbacks for parallel requests', { exact: true });
+    assert.equal(await parallelControl.isChecked(), true, 'Menu flag persists into the full panel');
+    await parallelControl.focus();
+    await parallelControl.press('Space');
+    assert.equal(state.pool.parallelKeys, false);
+    await parallelControl.evaluate(el => { if (document.activeElement !== el) throw Error('Panel toggle lost keyboard focus'); });
+    await parallelControl.check();
+    assert.equal(state.pool.parallelKeys, true);
+    state.pool.parallelKeys = false;
+    await page.waitForFunction(() => [...document.querySelectorAll('#cube-gpt-keys label')].find(el => el.textContent.includes('Use Fallbacks for parallel requests'))?.querySelector('input')?.checked === false);
+    await parallelControl.check();
+    assert.equal(state.pool.parallelKeys, true);
+    await parallelControl.uncheck();
+    assert.equal(state.pool.parallelKeys, false);
     await panel.getByLabel('Automatic fallback').uncheck();
     await page.waitForFunction(() => document.querySelector('#cube-gpt-keys input[type=checkbox]')?.checked === false);
     assert.equal(state.pool.automaticFallback, false);
     await panel.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Main', exact: true }) }).getByLabel('On', { exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.cube-key-summary')?.textContent === 'Choose or enable a Primary key.');
     assert.equal(state.pool.primaryId, 'p', 'Disabling does not promote Fallback');
+    state.detectProviders = true;
+    state.providers = [
+      { name: 'Xingchi', endpoint: 'https://api.xingchiapi.com/v1' },
+      { name: 'JarvisAI', endpoint: 'https://jarvisai.to/v1' },
+      { name: 'OmniAI', endpoint: 'https://sub.omniai.cc/v1' }
+    ];
+    await panel.getByText(/Each saved key keeps its detected provider/).waitFor();
     await panel.getByRole('button', { name: 'Add API key', exact: true }).click();
     let editor = page.locator('.cube-keys-editor');
     assert.equal(await editor.getByRole('button', { name: 'Add key', exact: true }).evaluate(el => getComputedStyle(el).color), panelTheme.panelText);
-    assert.match(await editor.innerText(), /Use an API key issued for this endpoint/);
+    for (const provider of state.providers) assert.ok((await editor.innerText()).includes(provider.endpoint + '/models'));
+    const consent = editor.getByRole('checkbox');
+    assert.equal(await consent.isChecked(), false, 'Sending a key to three providers requires an explicit choice');
     await editor.getByLabel('Name', { exact: true }).fill('<img src=x onerror=alert(1)>');
     await editor.getByLabel('API key', { exact: true }).fill('fake-new-key');
     const newCredential = editor.getByLabel('API key', { exact: true });
@@ -168,6 +206,18 @@ function broker(_channel, body) {
     assert.equal(await editor.getByRole('button', { name: 'Hide API key', exact: true }).getAttribute('aria-pressed'), 'true');
     await editor.getByRole('button', { name: 'Hide API key', exact: true }).click();
     assert.equal(await newCredential.getAttribute('type'), 'password');
+    await editor.getByRole('button', { name: 'Add key', exact: true }).click();
+    assert.equal(operations.filter(op => op === 'add').length, 0, 'Unchecked consent prevents IPC and network work');
+    await consent.check();
+    await editor.getByRole('button', { name: 'Add key', exact: true }).click();
+    assert.match(await editor.getByRole('status').innerText(), /Checking provider catalogs/);
+    assert.equal(await newCredential.isDisabled(), true);
+    assert.equal(await editor.getByRole('button', { name: 'Cancel', exact: true }).isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await editor.isVisible(), true, 'Escape does not discard a pending save');
+    await editor.getByRole('alert').getByText(/Provider detection is incomplete/).waitFor();
+    assert.equal(await newCredential.inputValue(), 'fake-new-key', 'Failed detection retains the unsaved entry');
+    assert.equal(state.keys.length, 2, 'Failed detection leaves prior saved keys intact');
     await editor.getByRole('button', { name: 'Add key', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('#cube-gpt-keys tbody tr').length === 3);
     assert.equal(await panel.locator('img').count(), 0, 'Names use textContent, not HTML');
@@ -185,6 +235,7 @@ function broker(_channel, body) {
     editor = page.locator('.cube-keys-editor');
     assert.match(await editor.innerText(), /every model/);
     await editor.getByLabel('API key', { exact: true }).fill('fake-replacement');
+    await editor.getByRole('checkbox').check();
     assert.equal(await editor.getByLabel('API key', { exact: true }).getAttribute('type'), 'password', 'A new replacement editor starts masked');
     await editor.getByRole('button', { name: 'Show API key', exact: true }).click();
     assert.equal(await editor.getByLabel('API key', { exact: true }).getAttribute('type'), 'text');
@@ -224,6 +275,17 @@ function broker(_channel, body) {
     await page.waitForFunction(() => !document.querySelector('.cube-key-request'));
     assert.equal(state.requests.length, 0);
     assert.deepEqual(errors, []);
+    const setupPage = await browser.newPage();
+    await setupPage.goto('http://127.0.0.1:' + server.address().port);
+    await setupPage.locator('[data-composer-model-picker]').evaluate(element => element.remove());
+    await setupPage.exposeFunction('__setupRequest', (_channel, body) => ({ keys: [], requests: [], detectProviders: true, providers: state.providers, pool: { model: body.model, primaryId: null, fallbackIds: [], assignments: [], automaticFallback: true } }));
+    await setupPage.evaluate(() => { window.require = () => ({ ipcRenderer: { invoke: (...args) => window.__setupRequest(...args), on() {}, removeListener() {} } }); });
+    await setupPage.addScriptTag({ content: payload });
+    await setupPage.getByRole('button', { name: 'Manage API keys…' }).click();
+    await setupPage.locator('#cube-gpt-keys').waitFor();
+    await setupPage.getByRole('button', { name: 'Add API key', exact: true }).click();
+    assert.equal(await setupPage.locator('.cube-keys-editor input[type=password]').count(), 1, 'An empty native catalog still has a usable key setup entry');
+    await setupPage.close();
     assert.ok(['state', 'fallback', 'enable', 'add', 'rename', 'order', 'replace', 'delete', 'retry', 'cancel'].every(op => operations.includes(op)));
     console.log('Model-menu integration and 10 action paths, including persistent deadline recovery, passed in headless browser with simulated broker.');
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

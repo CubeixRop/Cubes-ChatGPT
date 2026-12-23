@@ -109,7 +109,7 @@ class RepairTests(unittest.TestCase):
                     archive.writestr("ChatGPT-Company/" + name, data)
         output = self.base / "prepared"
         with patch.object(build_repair, "BASE_SHA256", sha(baseline.read_bytes())), patch.object(build_repair, "BASE_BYTES", baseline.stat().st_size):
-            payload_path = build_repair.prepare(baseline, target, output)
+            payload_path = build_repair.prepare(baseline, target, output, target_version="1.1.8")
             payload = json.loads(payload_path.read_text())
             self.assertEqual({entry["path"] for entry in payload["files"]}, {"a.txt", "locked.txt", "new.txt", "PACKAGE-MANIFEST.json"})
             self.assertEqual(payload["removals"], ["remove.txt"])

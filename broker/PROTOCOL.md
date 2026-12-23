@@ -38,6 +38,36 @@ two lifecycle operations through the ordinary renderer bridge.
 
 ## Credential storage
 
+In the 1.1.9 managed three-provider mode, each key carries its detected endpoint
+and bounded catalog model ids. The library endpoint remains the original profile
+identity so existing key revisions, assignments and remote ownership records are
+preserved. A supported second endpoint is allowed on a key; changing the profile
+identity or silently changing an existing key endpoint remains prohibited.
+
+`add` and `replace` require `detectConsent: true` before catalog requests. Detection
+uses the fixed Xingchi, jarvisai.to and sub.omniai.cc registries, concurrently, with
+a seven-second overall bound per probe and no redirects. A successful `/models`
+catalog is a match; 401/403 is rejection; transport/format/other status failures
+make detection incomplete. Exactly one match plus definitive other rejections is
+required before any library mutation. Replacement also rechecks the original key
+revision and provider. No entered key or raw provider diagnostic is returned.
+Catalogs cannot contain saved credentials and aggregate response/storage limits
+are checked before commit. Test registry overrides require loopback test mode.
+
+The managed `/models` and `/model-catalog` routes expose only the deduplicated
+saved catalog ids. They do not append bundled model names. Explicit `discover`
+refreshes only the named key at its own endpoint. Custom endpoints retain their
+configured upstream catalog behavior. New native model pools initially inherit
+only keys whose saved catalog lists that exact model; existing pools are kept.
+
+Cross-provider recovery requires positively portable Responses input; known or
+unknown remote ownership still pins the original key revision. Compaction and
+unknown/hosted request forms remain on their original endpoint even when its
+cooldown was established by an earlier request. Endpoint/model cooldown keys
+include the provider endpoint. Profile organization/project/actor headers are
+never forwarded to another provider; JarvisAI receives only its fixed actor
+header. Provider-specific capacity codes require an audited adapter.
+
 `api-keys.dpapi` contains an atomically replaced, CurrentUser-DPAPI encrypted
 library. Names, assignments, legacy object ownership identifiers, and secrets are
 encrypted together. New ownership records are separate CurrentUser-DPAPI files
@@ -256,3 +286,7 @@ loopback fixture; production requires HTTPS. `--test-recovery-seconds` is honore
 only with that fixture switch. No real provider requests or personal credentials
 are used. These tests do not prove live-provider permissions, independent key
 capacity, or a particular provider's concurrency error format.
+
+## Parallel generation allocation (1.1.9)
+
+The per-model parallelKeys flag defaults false. Admin parallel accepts a Boolean enabled through the existing atomic save path. With parallelKeys and automaticFallback enabled, independent POST responses and image generation/edit requests choose the healthy eligible key with the lowest inflight count, with ordered candidates breaking ties. Invalid/model-denied Primary remains a visible error. Credential-bound references, compaction, listing, files, and discovery keep their ownership/ordered routing. Accepted work never changes key. Shared limits and endpoint cooldowns still apply.

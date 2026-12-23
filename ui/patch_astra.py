@@ -77,7 +77,7 @@ def patch(source: Path, destination: Path, report: Path) -> dict:
             continue
         if target.read(name) != (changes[name] if name in changes else original.read(name)):
             raise ValueError('Renderer content mismatch: ' + name)
-    result = {'version': '1.1.8', 'sourceSha256': SOURCE_SHA, 'outputSha256': file_hash(destination),
+    result = {'version': '1.1.9', 'sourceSha256': SOURCE_SHA, 'outputSha256': file_hash(destination),
               'preservedEntries': len(original.files) - len(changes),
               'changed': {n: {'before': PINS[n], 'after': digest(b)} for n, b in changes.items()}}
     report.parent.mkdir(parents=True, exist_ok=True)

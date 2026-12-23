@@ -1,4 +1,4 @@
-/* Cube-GPT 1.1.8: signed background updates and automatic normal app restart. */
+/* Cube-GPT 1.1.9: signed background updates and automatic normal app restart. */
 (() => {
   'use strict';
   const { app, ipcMain, BrowserWindow } = require('electron');
@@ -56,7 +56,7 @@
       // Never forward provider credentials or the broker capability to this
       // public-download helper. It uses the pinned public signing key only.
       const env = {};
-      for (const name of ['SystemRoot', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'PATH', 'PATHEXT', 'COMSPEC']) {
+      for (const name of ['SystemRoot', 'SystemDrive', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'USERPROFILE', 'PATH', 'PATHEXT', 'COMSPEC']) {
         if (process.env[name]) env[name] = process.env[name];
       }
       publish({ state: 'checking', version: null });

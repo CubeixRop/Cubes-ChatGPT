@@ -240,6 +240,32 @@ try {
     Check ($pointer.version -ceq '1.2.0') 'pointer committed after valid install'
     Assert-CompanyCachedProof $installed12 $v12.Payload
     Check $true 'cached manifest anchored to signed archive'
+    $calls = $script:webCalls; $downloads = $script:downloadCalls
+    $script:runningBundle = $original.Root
+    $cachedOnly = Get-CompanyLaunchBundle -InstallRoot $original.Root -CachedOnly
+    Check ($cachedOnly -ceq $installed12) 'direct cached selection bypasses its own running process'
+    Check ($script:webCalls -eq $calls -and $script:downloadCalls -eq $downloads) 'cached-only selection performs no discovery or download'
+    $sameCached = Get-CompanyLaunchBundle -InstallRoot $installed12 -CachedOnly
+    Check ($sameCached -ceq $installed12) 'same-version cache does not trigger another handoff'
+    $cachedEnvelopePath = $installed12 + '.release.json'
+    $cachedEnvelopeBytes = [CompanyUpdater.IO]::Read($cachedEnvelopePath)
+    $badCachedEnvelope = Read-CompanyJson $cachedEnvelopePath
+    $badCachedEnvelope.signature = 'AA=='
+    Write-CompanyJson $cachedEnvelopePath $badCachedEnvelope
+    Check ((Get-CompanyLaunchBundle -InstallRoot $original.Root -CachedOnly) -ceq $original.Root) 'invalid cached signature cannot select another executable'
+    [CompanyUpdater.IO]::Write($cachedEnvelopePath, $cachedEnvelopeBytes)
+    $wrongCachedPayload = $v12.Payload | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    $wrongCachedPayload.repository = 'other/repository'
+    Write-CompanyJson $cachedEnvelopePath (Sign $wrongCachedPayload)
+    Check ((Get-CompanyLaunchBundle -InstallRoot $original.Root -CachedOnly) -ceq $original.Root) 'wrong signed repository cannot select a cache'
+    [CompanyUpdater.IO]::Write($cachedEnvelopePath, $cachedEnvelopeBytes)
+    $cachedAppPath = Join-CompanyPath $installed12 'app/ChatGPT.exe'
+    $cachedAppBytes = [CompanyUpdater.IO]::Read($cachedAppPath)
+    [CompanyUpdater.IO]::Write($cachedAppPath, [Text.Encoding]::UTF8.GetBytes('tampered'))
+    Check ((Get-CompanyLaunchBundle -InstallRoot $original.Root -CachedOnly) -ceq $original.Root) 'cache-only selection retains full inventory verification'
+    [CompanyUpdater.IO]::Write($cachedAppPath, $cachedAppBytes)
+    Check ($script:webCalls -eq $calls -and $script:downloadCalls -eq $downloads) 'rejected caches never trigger discovery or download in cached-only mode'
+    $script:runningBundle = $null
     # A lock held by another thread simulates a concurrent launcher. It may
     # select the completed current copy but must never check or download.
     $scope = [CompanyUpdater.IO]::HashBytes([Text.Encoding]::UTF8.GetBytes($script:repo + "`n" + $script:publicXml)).Substring(0,16)
@@ -338,6 +364,15 @@ try {
     $script:progressStates.Clear()
     $stagedAgain=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
     Check ($stagedAgain -ceq $staged -and $script:downloadCalls -eq 1 -and $script:progressStates.Contains('ready')) 'already authenticated newer cache may become ready without a second download'
+    $script:directFailure=$true; $script:progressStates.Clear()
+    $offlineCachedStage=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($offlineCachedStage -ceq $staged -and $script:progressStates.Contains('ready')) 'offline worker may restart only into a previously verified signed newer cache'
+    $script:directFailure=$false
+    $script:directEnvelope=[pscustomobject]@{payload=$script:remote.Envelope.payload;signature='AA=='}
+    $script:progressStates.Clear()
+    $invalidManifestStage=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
+    Check ($invalidManifestStage -ceq $original.Root -and -not $script:progressStates.Contains('ready') -and $script:progressStates.Contains('unavailable')) 'invalid signed metadata cannot authorize a cached restart'
+    $script:directEnvelope=$null
     Reset-Cache
     Activate-Fixture $v12
     $script:runningBundle=$original.Root
@@ -345,10 +380,10 @@ try {
     $script:progressStates.Clear()
     $rejectedStage=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
     Check ($rejectedStage -ceq $original.Root -and -not $script:progressStates.Contains('ready') -and $script:progressStates.Contains('unavailable')) 'bad signed-package hash never becomes ready or replaces running app'
-    $script:corruptDownload=$false; $script:networkFailure=$true; $script:progressStates.Clear()
+    $script:corruptDownload=$false; $script:directFailure=$true; $script:progressStates.Clear()
     $offlineStage=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
-    Check ($offlineStage -ceq $original.Root -and -not $script:progressStates.Contains('ready')) 'offline runtime check never requests restart'
-    $script:networkFailure=$false; Activate-Fixture $original; $script:progressStates.Clear()
+    Check ($offlineStage -ceq $original.Root -and -not $script:progressStates.Contains('ready') -and $script:progressStates.Contains('unavailable')) 'offline runtime without verified newer cache never requests restart'
+    $script:directFailure=$false; Activate-Fixture $original; $script:progressStates.Clear()
     $upToDate=Get-CompanyLaunchBundle -InstallRoot $original.Root -StageOnly -Progress $progress
     Check ($upToDate -ceq $original.Root -and ($script:progressStates -join ',') -ceq 'checking,idle') 'up-to-date runtime check avoids expensive cached-tree scan and restart'
     $badManifest=Read-CompanyJson (Join-CompanyPath $v12.Root 'PACKAGE-MANIFEST.json')

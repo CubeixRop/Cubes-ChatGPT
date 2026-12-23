@@ -11,6 +11,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Older update helpers deliberately forward a small public-download environment.
+# Restore this standard Windows variable before native components expand cache
+# paths; otherwise Windows creates a literal %SystemDrive% directory in the app.
+if ([string]::IsNullOrWhiteSpace($env:SystemDrive)) {
+    $env:SystemDrive = [IO.Path]::GetPathRoot([Environment]::SystemDirectory).TrimEnd('\')
+}
+
 # A launcher started by another app can inherit PowerShell 7 module directories.
 # Resolve the Windows PowerShell modules explicitly without changing the app's
 # PSModulePath or selecting an incompatible module through automatic discovery.
@@ -66,12 +73,72 @@ function Get-NormalizedPath([string]$Path) {
     return [IO.Path]::GetFullPath($Path).TrimEnd('\')
 }
 
+function Write-CompanyBootstrap($Value) {
+    # spawnSync decodes UTF-8. Windows PowerShell's Console.Out can otherwise
+    # serialize non-ASCII profile paths through the inherited console code page.
+    $json = ConvertTo-Json -InputObject $Value -Compress
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($json + [Environment]::NewLine)
+    $output = [Console]::OpenStandardOutput()
+    $output.Write($bytes, 0, $bytes.Length)
+    $output.Flush()
+}
+
+function Update-CompanyAppShortcut([string]$ShortcutPath, [string]$BundleRoot, [string]$ProfilePath) {
+    $shell = $null; $link = $null
+    try {
+        # Only migrate an existing company app shortcut. A missing or unrelated
+        # desktop entry is the user's choice, and must not be recreated here.
+        if (-not [IO.File]::Exists($ShortcutPath)) { return }
+        foreach ($path in @($ShortcutPath, $BundleRoot)) {
+            for ($parent = [IO.Path]::GetFullPath($path); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+                if (([IO.File]::Exists($parent) -or [IO.Directory]::Exists($parent)) -and
+                    (([IO.File]::GetAttributes($parent) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { return }
+            }
+        }
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($ShortcutPath)
+        $app = Join-Path $BundleRoot 'app\ChatGPT.exe'
+        $arguments = '--user-data-dir="' + $ProfilePath + '"'
+        if ((Get-NormalizedPath $link.TargetPath) -ieq (Get-NormalizedPath $app) -and $link.Arguments -ceq $arguments) { return }
+        if (-not ([string]$link.TargetPath).EndsWith('\app\ChatGPT.exe', [StringComparison]::OrdinalIgnoreCase)) { return }
+        if ($link.Arguments -and $link.Arguments -cne $arguments) { return }
+        if ($link.Description -cne 'Open Cube-GPT' -or
+            (Get-NormalizedPath $link.WorkingDirectory) -ine (Get-NormalizedPath ([IO.Path]::GetDirectoryName([string]$link.TargetPath)))) { return }
+        $oldBundle = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName([string]$link.TargetPath))
+        $localRoot = [regex]::Escape((Get-NormalizedPath $env:LOCALAPPDATA))
+        $launcherStore = '^' + $localRoot + '\\Cube-GPT\\App\\[0-9]+(?:\.[0-9]+){2,3}\\ChatGPT-Company$'
+        $updateStore = '^' + $localRoot + '\\ChatGPT-Company-Xingchi\\Updates\\[a-f0-9]{16}\\versions\\[0-9]+(?:\.[0-9]+){2,3}$'
+        if ($oldBundle -notmatch $launcherStore -and $oldBundle -notmatch $updateStore) { return }
+        for ($parent = $oldBundle; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+            if (([IO.File]::GetAttributes($parent) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+        }
+        $oldManifest = Get-BundleManifest $oldBundle
+        $newManifest = Get-BundleManifest $BundleRoot
+        if ([version]$oldManifest.version -gt [version]$newManifest.version) { return }
+        $oldKey = [IO.File]::ReadAllText((Join-Path $oldBundle 'release-public-key.xml'))
+        $newKey = [IO.File]::ReadAllText((Join-Path $BundleRoot 'release-public-key.xml'))
+        if ($oldKey -cne $newKey) { return }
+        $link.TargetPath = $app
+        $link.Arguments = $arguments
+        $link.WorkingDirectory = [IO.Path]::GetDirectoryName($app)
+        $link.IconLocation = $app + ',0'
+        $link.Save()
+    } catch {
+        # Shortcut policy or an obsolete/missing original package cannot block
+        # the verified replacement. The app's own cached handoff still applies.
+    } finally {
+        if ($link) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) | Out-Null }
+        if ($shell) { [Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) | Out-Null }
+    }
+}
+
 function Get-CompanyProcessProfile([string]$CommandLine) {
     if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $null }
-    $match = [regex]::Match($CommandLine, '(?i)(?:^|\s)--user-data-dir(?:=|\s+)(?:"([^"]+)"|([^\s"]+))(?=\s|$)')
+    $match = [regex]::Match($CommandLine, '(?i)(?:^|\s)(?:"--user-data-dir=([^"]+)"|--user-data-dir(?:=|\s+)(?:"([^"]+)"|([^\s"]+)))(?=\s|$)')
     if (-not $match.Success) { return $null }
     $value = $match.Groups[1].Value
     if (-not $value) { $value = $match.Groups[2].Value }
+    if (-not $value) { $value = $match.Groups[3].Value }
     try { return Get-NormalizedPath $value }
     catch { return $null }
 }
@@ -99,7 +166,11 @@ function Open-CompanyRunningApp([string]$ProfilePath, [bool]$ResetApiKey = $fals
     if ($ResetApiKey -or $ImportLegacyKey -or $CheckUpdates -or $RepairXingchiProvider) { return $false }
     $running = Get-CompanyRunningMainProcess $ProfilePath
     if ($null -eq $running) { return $false }
-    Start-Process -FilePath $running.ExecutablePath -ArgumentList ('--user-data-dir="' + $ProfilePath + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName([string]$running.ExecutablePath)) | Out-Null
+    $previousCompanyData = $env:CUBE_GPT_COMPANY_DATA
+    try {
+        $env:CUBE_GPT_COMPANY_DATA = [IO.Path]::GetDirectoryName((Get-NormalizedPath $ProfilePath))
+        Start-Process -FilePath $running.ExecutablePath -ArgumentList ('--user-data-dir="' + $ProfilePath + '"') -WorkingDirectory ([IO.Path]::GetDirectoryName([string]$running.ExecutablePath)) | Out-Null
+    } finally { [Environment]::SetEnvironmentVariable('CUBE_GPT_COMPANY_DATA', $previousCompanyData, 'Process') }
     return $true
 }
 
@@ -425,8 +496,24 @@ try {
     }
 
     $manifest = Get-BundleManifest $bundle
+    if ($DirectLaunchBootstrap) {
+        . (Join-Path $bundle 'Company-Update.ps1')
+        $cachedBundle = Get-CompanyLaunchBundle -InstallRoot $bundle -CachedOnly
+        if ((Get-NormalizedPath $cachedBundle) -ine (Get-NormalizedPath $bundle)) {
+            Write-CompanyBootstrap ([ordered]@{
+                marker = 'CUBE_GPT_DIRECT_BOOTSTRAP'; action = 'relaunch'
+                bundle = [string]$cachedBundle; companyData = $companyData; profile = $electronProfile
+            })
+            exit 0
+        }
+    }
     Assert-ApplicationFiles $bundle $manifest
     Assert-RuntimeFiles $runtime $manifest
+    $defaultCompanyData = Join-Path $env:LOCALAPPDATA 'ChatGPT-Company-Xingchi'
+    if ((Get-NormalizedPath $companyData) -ieq (Get-NormalizedPath $defaultCompanyData)) {
+        $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+        if ($desktop) { Update-CompanyAppShortcut (Join-Path $desktop 'Cube-GPT.lnk') $bundle $electronProfile }
+    }
     $isolatedHome = Join-Path $companyData 'Home'
     $codexHome = Join-Path $isolatedHome '.codex'
     $runtimeParent = Join-Path $isolatedHome '.cache\codex-runtimes'
@@ -489,6 +576,7 @@ try {
         }
         $bootstrapResult = [ordered]@{
             marker = 'CUBE_GPT_DIRECT_BOOTSTRAP'
+            action = 'ready'
             bundle = $bundle
             companyData = $companyData
             profile = $electronProfile
@@ -496,8 +584,8 @@ try {
             sessionPath = $sessionPath
             managedKeyManager = $managedKeyManager
             providerId = [string]$providerInfo.ProviderId
-        } | ConvertTo-Json -Compress
-        [Console]::Out.WriteLine($bootstrapResult)
+        }
+        Write-CompanyBootstrap $bootstrapResult
     } else {
         $appProcess = Start-Process -FilePath $app -ArgumentList ('--user-data-dir="' + $electronProfile + '"') -WorkingDirectory $bundle -PassThru
         if ($brokerSession) { Invoke-CompanyBrokerAdmin $brokerSession @{ op = 'owner'; pid = $appProcess.Id } }

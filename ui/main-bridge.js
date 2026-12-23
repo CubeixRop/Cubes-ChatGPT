@@ -1,4 +1,4 @@
-/* Cube-GPT 1.1.8: native-only authenticated credential-management bridge. */
+/* Cube-GPT 1.1.9: native-only authenticated credential-management bridge. */
 (() => {
   'use strict';
   const { app, dialog, ipcMain } = require('electron');
@@ -13,7 +13,8 @@
     const bundle = path.resolve(appDirectory, '..');
     const expectedApp = path.join(bundle, 'app', 'ChatGPT.exe');
     const localAppData = process.env.LOCALAPPDATA;
-    const companyData = localAppData && path.join(localAppData, 'ChatGPT-Company-Xingchi');
+    const configuredCompanyData = process.env.CUBE_GPT_COMPANY_DATA;
+    const companyData = configuredCompanyData && path.isAbsolute(configuredCompanyData) ? path.resolve(configuredCompanyData) : localAppData && path.join(localAppData, 'ChatGPT-Company-Xingchi');
     const profile = companyData && path.join(companyData, 'Profile');
     const runtime = path.join(bundle, 'primary-runtime');
     const script = path.join(bundle, 'Start-Company.ps1');
@@ -29,10 +30,31 @@
       app.exit(0);
       return false;
     }
+    const args = process.argv.slice(1);
+    let profileArgument = null;
+    for (let index = 0; index < args.length; index++) {
+      const match = /^--user-data-dir(?:=(.*))?$/i.exec(args[index]);
+      if (!match) continue;
+      const value = match[1] === undefined ? args[++index] : match[1];
+      if (profileArgument !== null || typeof value !== 'string' || !path.isAbsolute(value) || !samePath(value, profile)) {
+        throw Error('Cube-GPT received a conflicting company profile argument.');
+      }
+      profileArgument = value;
+    }
+    const relaunch = executable => {
+      process.env.CUBE_GPT_COMPANY_DATA = companyData;
+      app.relaunch({ execPath: executable, args: profileArgument === null ? [...args, '--user-data-dir=' + profile] : args });
+      app.releaseSingleInstanceLock();
+      app.exit(0);
+      return false;
+    };
+    // A real command-line profile makes script reopening observable to Windows.
+    // Do this before creating a broker owned by the initial process.
+    if (profileArgument === null) return relaunch(process.execPath);
     const powershell = path.join(process.env.SystemRoot || path.win32.join('C:', 'Windows'), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const environment = { ...process.env };
     for (const name of ['CUBE_GPT_BROKER_SESSION', 'CUBE_GPT_PROVIDER_ID', 'CUBE_GPT_COMPANY_DATA']) delete environment[name];
-    const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', script, '-SkipUpdate', '-DirectLaunchBootstrap', '-OwnerProcessId', String(process.pid)], {
+    const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', script, '-SkipUpdate', '-DirectLaunchBootstrap', '-OwnerProcessId', String(process.pid), '-CompanyDataDirectory', companyData], {
       cwd: bundle, env: environment, windowsHide: true, encoding: 'utf8', timeout: 900000, maxBuffer: 2 * 1024 * 1024
     });
     if (result.error?.code === 'ETIMEDOUT') throw Error('Windows took too long to verify the app files. Check available disk space and try opening Cube-GPT again.');
@@ -40,8 +62,21 @@
     const marker = (result.stdout || '').split(/\r?\n/).reverse().find(line => line.startsWith('{"marker":"CUBE_GPT_DIRECT_BOOTSTRAP"'));
     let bootstrap;
     try { bootstrap = JSON.parse(marker || ''); } catch { throw Error('Cube-GPT could not verify its direct-start profile.'); }
+    if (!bootstrap || bootstrap.marker !== 'CUBE_GPT_DIRECT_BOOTSTRAP' ||
+        !samePath(bootstrap.companyData, companyData) || !samePath(bootstrap.profile, profile)) {
+      throw Error('Cube-GPT returned invalid direct-start settings.');
+    }
+    if (bootstrap.action === 'relaunch') {
+      if (typeof bootstrap.bundle !== 'string' || !path.isAbsolute(bootstrap.bundle) || samePath(bootstrap.bundle, bundle)) {
+        throw Error('Cube-GPT returned an invalid cached app.');
+      }
+      const executable = path.join(bootstrap.bundle, 'app', 'ChatGPT.exe');
+      const stat = fs.lstatSync(executable);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Cube-GPT returned an invalid cached app.');
+      return relaunch(executable);
+    }
     const sessionPath = path.join(companyData, 'broker-session.json');
-    if (!bootstrap || bootstrap.marker !== 'CUBE_GPT_DIRECT_BOOTSTRAP' || !samePath(bootstrap.bundle, bundle) ||
+    if (bootstrap.action !== 'ready' || !samePath(bootstrap.bundle, bundle) ||
         !samePath(bootstrap.companyData, companyData) || !samePath(bootstrap.profile, profile) ||
         !samePath(bootstrap.runtime, runtime) ||
         typeof bootstrap.providerId !== 'string' || !bootstrap.providerId || bootstrap.providerId.length > 128 ||
@@ -89,7 +124,7 @@
     return;
   }
   const channel = 'cube-gpt:keys';
-  const operations = new Set(['state', 'add', 'rename', 'replace', 'assign', 'enable', 'primary', 'order', 'remove', 'delete', 'fallback', 'discover', 'cancel', 'retry', 'claim-context', 'release-context']);
+  const operations = new Set(['state', 'add', 'rename', 'replace', 'assign', 'enable', 'primary', 'order', 'remove', 'delete', 'fallback', 'parallel', 'discover', 'cancel', 'retry', 'claim-context', 'release-context']);
   function trustedFrame(event) {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {
@@ -107,7 +142,7 @@
         body[field] = input[field];
       }
     }
-    for (const field of ['enabled', 'confirm']) {
+    for (const field of ['enabled', 'confirm', 'detectConsent']) {
       if (input[field] !== undefined) {
         if (typeof input[field] !== 'boolean') throw Error('Invalid API key request.');
         body[field] = input[field];

@@ -1,23 +1,23 @@
 # Repository map
 
-Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.8 tree extends the read-only repository map with the new catalog, renderer patch, and five real desktop captures. Check the current branch and inventory with `git ls-files` before using a path.
+Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 tree extends the read-only repository map with the new catalog, renderer patch, two current 1.1.9 desktop captures and five historical 1.1.8 captures. Check the current branch and inventory with `git ls-files` before using a path.
 
-## Tracked files in the 1.1.8 tree
+## Tracked files in the 1.1.9 tree
 
 | Area | Files | Purpose |
 | --- | ---: | --- |
 | Root | 4 | Git attributes, ignore rules, agent instructions and user guide |
 | `.github/` | 2 | Manual draft assembly workflows |
-| `broker/` | 10 | Credential manager, request routing, catalog and upstream notices |
+| `broker/` | 11 | Credential manager, request routing, catalog and upstream notices |
 | `client/` | 14 | Startup, profile repair, signed updates |
-| `docs/` | 44 | Guides, captures and release handoff |
+| `docs/` | 46 | Guides, captures and release handoff |
 | `graphify-out/` | 3 | Generated navigation graph |
 | `launcher/` | 10 | Windows EXE and shortcut |
 | `publisher/` | 18 | Signing, draft uploads, bundled CLI |
-| `tests/` | 13 | Startup, updates and native integration |
+| `tests/` | 16 | Startup, updates and native integration |
 | `tools/` | 10 | ZIP, EXE and repair builders |
 | `ui/` | 11 | Model picker, key manager and update integration |
-| **Total** | **139** | |
+| **Total** | **145** | |
 
 No vendor app/runtime, release EXE, private profile, signing private key, or complete package manifest is tracked. They are authenticated external build inputs or generated outputs. There is no root package/project dependency manifest, solution or project file. Read each component's prerequisites.
 
@@ -83,7 +83,7 @@ synthetic sibling worker, including immediate parent exit after acknowledgement.
 `check_cli_pipe.py` checks native-owner exit with a retained pipe writer, Unicode,
 line framing, final output draining and actual exit-code propagation.
 
-**`broker/`** - `codex-model-catalog-0.177.4.json` and `codex-default-prompt-0.177.4.txt` are pinned by the builder. See `THIRD-PARTY-NOTICES.md` and `CODEX-APACHE-LICENSE.txt`. The other files are `.gitignore`, `CompanyBroker.cs`, `PROTOCOL.md`, `PROVIDER-EVIDENCE.md`, `build_broker.py`, and `test_broker.py`. The manager owns the DPAPI key library, separate model assignments, atomic allocations, fair waiting/cancellation, the single recovery deadline, scoped cooldown/health records, ownership-pinned remote context and HTTP/SSE transport. The service binds loopback, authenticates session requests, rejects browser origins and unrelated redirects. Provider evidence documents what is established and what remains unverified. Tests use actual compiled code with isolated local fixtures.
+**`broker/`** - `codex-model-catalog-0.177.4.json` and `codex-default-prompt-0.177.4.txt` are pinned by the builder. See `THIRD-PARTY-NOTICES.md` and `CODEX-APACHE-LICENSE.txt`. The other files are `.gitignore`, `CompanyBroker.cs`, `PROTOCOL.md`, `PROVIDER-EVIDENCE.md`, `build_broker.py`, `test_broker.py`, and `test_providers.py`. The manager owns the DPAPI key library, separate model assignments, atomic allocations, fair waiting/cancellation, the single recovery deadline, scoped cooldown/health records, ownership-pinned remote context and HTTP/SSE transport. The service binds loopback, authenticates session requests, rejects browser origins and unrelated redirects. Provider evidence documents what is established and what remains unverified. Tests use actual compiled code with isolated local fixtures.
 
 **`ui/`** - `patch_astra.py` checks the pinned renderer and enables the sixth slider setting only for Astra when Persistent is supported. See also `README.md`, `patch_app.py`, `main-bridge.js`, `update-main.js`, `keys-preload.js`, `keys.css`, `test_patch.py`, `test_bridge.cjs`, `test_updates.cjs`, and `test_dom.cjs`. The patcher authenticates pristine native entries, appends maintained native/preload extensions, embeds CSS, removes only obsolete bytecode for changed entries, recomputes ASAR integrity and updates its executable resource. The bridge restricts trusted-frame IPC; the preload owns the model-menu panel, key actions, waiting/retry controls, font inheritance and update notice. Tests separate archive integrity, IPC, simulated controller and DOM behavior from actual-app verification.
 
@@ -96,12 +96,12 @@ line framing, final output draining and actual exit-code propagation.
 These are effectful commands for the relevant task, **not commands to run automatically on startup**. Read each script's parameters first. Use new isolated output directories; never a personal profile. Windows PowerShell 5.1, the .NET Framework compiler, Python, and Node are component dependencies. DOM/guide checks need Playwright and a browser; native checks need the actual bundled runtime.
 
 ```powershell
-# 1.1.8 components, absent from published 1.1.6 main.
+# 1.1.9 components, absent from published 1.1.6 main.
 python broker/build_broker.py --output '<overlay>\company-broker.exe'
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File publisher/compaction/build.ps1 -OutputPath '<overlay>\company-cli.exe'
 python ui/patch_app.py --source '<pristine>\app\resources\app.asar' --source-exe '<pristine>\app\ChatGPT.exe' --output '<overlay>\app\resources\app.asar' --output-exe '<overlay>\app\ChatGPT.exe' --source-webview '<pristine>/app/resources/webview.asar' --output-webview '<overlay>/app/resources/webview.asar' --report '<evidence>\ui-patch-audit.json'
-python tools/build_full_release.py --baseline '<public-1.1.6.zip>' --overlay '<reviewed-overlay>' --output '<new-build>' --version 1.1.8
-python launcher/build_exe.py --zip '<new-build>\ChatGPT-Company-1.1.8-win-x64.zip' --output '<new-output>\Cube-GPT-1.1.8-win-x64.exe'
+python tools/build_full_release.py --baseline '<public-1.1.6.zip>' --overlay '<reviewed-overlay>' --output '<new-build>' --version 1.1.9
+python launcher/build_exe.py --zip '<new-build>\ChatGPT-Company-1.1.9-win-x64.zip' --output '<new-output>\Cube-GPT-1.1.9-win-x64.exe'
 
 # Synthetic checks; inspect requirements and current parameters.
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/Test-CompanyUpdater.ps1 -Updater .\client\Company-Update.ps1
@@ -110,6 +110,8 @@ python -m unittest discover -s launcher/tests -p 'test_*.py' -v
 python -m unittest discover -s tools -p 'test_*.py' -v
 python -m unittest discover -s broker -p 'test_broker.py' -v
 python -m unittest discover -s ui -p 'test_*.py' -v
+python broker/test_providers.py -v
+python tests/test_direct_startup.py -v
 node ui/test_bridge.cjs
 node ui/test_updates.cjs
 node ui/test_dom.cjs
@@ -119,7 +121,7 @@ python -m unittest discover -s publisher/github-workflow -p 'test_*.py' -v
 
 Published main has invocation caveats: `Test-CompanyUpdater.ps1` needs the explicit `-Updater` above. `Test-ProfileRepair.ps1` expects client files beside its script in that older tree; a bare invocation is not self-contained. `launcher/Test-CredentialStore.ps1` needs its compiled DLL through `-LibraryPath`. `publisher/compaction/test_real_engine.py` needs `COMPANY_REAL_SMOKE_ROOT` pointing to an external prepared package. Test/build scripts can create local binaries and results; mapping subagents must not run them.
 
-The full 1.1.8 builder requires an exact reviewed overlay: startup/profile/update/worker scripts, company configuration, broker, bundled CLI and its settings, target update settings, README, patched app and webview archives, app executable and five pinned 0.177.4 runtime executables. It removes the obsolete bundled tutorial image and regenerates the complete manifest. The repair supports the exact unmodified extracted 1.1.6 package; EXE caches and other modified/source versions require the full package. Read the audit and actual inventory, not just the builder exit status.
+The full 1.1.9 builder requires an exact reviewed overlay: startup/profile/update/worker scripts, company configuration, broker, bundled CLI and its settings, target update settings, README, patched app and webview archives, app executable and five pinned 0.177.4 runtime executables. It removes the obsolete bundled tutorial image and regenerates the complete manifest. The repair supports the exact unmodified extracted 1.1.6 package; EXE caches and other modified/source versions require the full package. Read the audit and actual inventory, not just the builder exit status.
 
 ## Release evidence and limits
 
@@ -132,3 +134,9 @@ Before release, verify complete matching app/UI/broker/CLI artifacts, supported 
 ## Final transport review checkpoint
 
 Current transport changes preserve explicit native catalogs through a dedicated fixed loopback route and a private DPAPI startup snapshot. Native stream inactivity remains controlled by the bundled runtime. Generated documentation and graph files are grouped by purpose rather than treated as runtime proof.
+
+1.1.9 adds tests/test_parallel_agent_config.py (preserving native agent defaults/migration) and tests/check_native_agents.py (actual native ten-child scheduling with a local synthetic provider; explicit model/Ultra metadata and catalog wire mapping).
+
+1.1.9 direct startup uses a canonical process profile argument, explicit UTF-8 bootstrap bytes and a cache-only authenticated newer-version handoff before broker creation. Existing recognized default-profile shortcuts migrate only after both package inventories and public-key identity are verified; unrelated and custom-profile shortcuts remain unchanged. `tests/test_direct_startup.py` exercises actual PS5.1 output under code page 437 and real Windows shortcut migration using isolated synthetic files. These helper checks do not replace actual packaged-app relaunch checks.
+
+The two screenshots/1.1.9-*.png files are actual packaged candidate4 UI captures from an isolated empty synthetic profile: empty manager and unchecked provider-consent editor. No key was entered. The app ASAR/UI bytes are unchanged in the later startup-script-only rebuild; source and screenshot provenance are recorded in the release handoff.

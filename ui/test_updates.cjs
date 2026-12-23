@@ -18,7 +18,7 @@ function setup(overrides = {}, quitRefused = false) {
     if (!event.defaultPrevented) app.emit('quit');
   };
   const sent = [], calls = [], timers = [];
-  const env = { SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Local', CUBE_GPT_COMPANY_DATA: 'C:\\Company Data',
+  const env = { SystemRoot: 'C:\\Windows', SystemDrive: 'C:', LOCALAPPDATA: 'C:\\Local', CUBE_GPT_COMPANY_DATA: 'C:\\Company Data',
     OPENAI_API_KEY: 'fixture-secret-never-forward', CUBE_GPT_BROKER_SESSION: 'fixture-capability-file', GH_TOKEN: 'fixture-publisher-never-forward', PATH: 'C:\\Windows', ...overrides };
   const child = () => { const value = new EventEmitter(); value.stdout = new EventEmitter(); value.kills = 0; value.kill = () => value.kills++; value.controls = []; value.stdin = new EventEmitter(); value.stdin.write = data => value.controls.push(data); value.stdin.end = data => { if (data) value.controls.push(data); }; return value; };
   const context = {
@@ -46,6 +46,7 @@ function setup(overrides = {}, quitRefused = false) {
   assert.deepEqual(Array.from(test.calls[0].args), ['--update-worker', 'C:\\Company Data', '4321']);
   assert.equal(test.calls[0].options.windowsHide, true); assert.equal(test.calls[0].options.shell, undefined);
   assert.equal(test.calls[0].options.detached, true, 'The fixed native bridge must outlive Electron job cleanup');
+  assert.equal(test.calls[0].options.env.SystemDrive, 'C:', 'Windows drive reaches the native update bridge');
   for (const key of ['OPENAI_API_KEY', 'CUBE_GPT_BROKER_SESSION', 'GH_TOKEN']) assert.equal(test.calls[0].options.env[key], undefined);
   assert.equal(test.calls[0].args.includes('fixture-secret-never-forward'), false); tested++;
   for (const url of ['https://evil.invalid/index.html', 'app://user@-/index.html', 'app://-/other.html']) {

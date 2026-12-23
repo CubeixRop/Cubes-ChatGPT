@@ -692,9 +692,12 @@ public static class CompanyCli {
         // Enforce the same public-download-only environment even when invoked
         // directly instead of through the trusted Electron controller.
         Dictionary<string, string> environment = new Dictionary<string, string>();
-        foreach (string name in new [] { "SystemRoot", "WINDIR", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "USERPROFILE", "PATH", "PATHEXT", "COMSPEC" }) {
+        foreach (string name in new [] { "SystemRoot", "SystemDrive", "WINDIR", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "USERPROFILE", "PATH", "PATHEXT", "COMSPEC" }) {
             string value = Environment.GetEnvironmentVariable(name); if (value != null) environment[name] = value;
         }
+        // PowerShell and Windows caches need this before the worker script runs.
+        if (!environment.ContainsKey("SystemDrive") || String.IsNullOrWhiteSpace(environment["SystemDrive"]))
+            environment["SystemDrive"] = Path.GetPathRoot(Environment.SystemDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         start.EnvironmentVariables.Clear(); foreach (KeyValuePair<string, string> entry in environment) start.EnvironmentVariables[entry.Key] = entry.Value;
         using (Process helper = Process.Start(start)) {
             Thread input = new Thread(delegate() {

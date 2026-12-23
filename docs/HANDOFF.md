@@ -1,3 +1,55 @@
+# Cube-GPT 1.1.9 release continuation
+
+Updated December 23, 2026. The reviewed final package is candidate8; its final repair and replacement checks passed. Publication is the next action. Branch release/1.1.9-parallel-agents starts at c622c1bebbce624f386a4ce17c5630e0f981ce0f. Revalidate current Git and public release state before any publication operation.
+
+## Implementation
+
+- Detection requires explicit consent before sending a key to all three model-list endpoints: Xingchi https://api.xingchiapi.com/v1/models, JarvisAI https://jarvisai.to/v1/models, and OmniAI https://sub.omniai.cc/v1/models. Only a unique valid catalog with explicit authentication rejections from the others can be saved. Ambiguity, timeout, malformed catalogs, replacement mismatch and atomic-storage failure preserve saved state. Progress and results are sanitized.
+- Each key retains its endpoint and returned catalog. Native model choices use those catalogs, including setup with an empty library. Example model names confer no entitlement. Custom provider/authentication settings remain intact. Provider headers, credential revisions, remote objects, encrypted context, cooldowns, cancellation and accepted-work/no-replay boundaries remain isolated. Cross-provider recovery requires a positively portable request and a recognized pre-execution rejection. Optional parallel allocation stays within the selected endpoint.
+- Protected ownership state supports extended Windows paths. Fresh managed configurations permit ten simultaneous child agents while preserving explicit settings. Automatic compaction remains every 95 completed successful user turns per chat, including 95/190 boundaries and restart persistence.
+- Startup writes BOM-free UTF-8 directly; relaunches with a canonical explicit profile argument; forwards to the intended running profile; selects only authenticated strictly newer cached bundles without discovery; and migrates only recognized default-profile company shortcuts. Custom authentication and explicit data paths remain intact.
+- Candidate7 restores a missing SystemDrive from Environment.SystemDirectory before native launch. The old updater helper intentionally strips this variable. Candidate6's actual replacement created four literal app/%SystemDrive% Windows cache files, invalidating later strict inventories. Candidate6 is retained as failed evidence and must not ship. Candidate7 passed an actual old118 replacement and exact installed inventory, but review found that the UI and native bridge stripped SystemDrive again for later worker launches. Candidate8 carries it through both whitelists and derives the Windows drive before starting PowerShell when absent. This adds one standard Windows variable; provider credentials and broker/publisher capabilities remain excluded. Signature, inventory and quit-acknowledgement checks remain unchanged.
+
+## Final candidate8 artifacts
+
+Task workspace: work/release119-candidate8. Manifest SHA-256: 9950975cffaafefe7204d16441538126681de13d2c4cbde6c4065cc2141b8097.
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| ChatGPT-Company-1.1.9-win-x64.zip | 1156971498 | da71d832e294d393a96a09106168fb08189ad7f372b4056f33ac724c68c365a3 |
+| Cube-GPT-1.1.9-win-x64.exe | 1157020682 | 7845dfd09ff4c106dd3731b803e7f45b3b3ff8d2e6cf3eceb0b411c3663c42e3 |
+| Cube-GPT-1.1.9-repair.zip | 375575356 | 5ad81d424a4e539d8d8ea573697c32a51bebdf9c855e4233e30c124145d70d03 |
+| company-update.json | 1108 | 8ba0c5d39714f578a2da59d8d29066da9752f82b890926d3532d91a56ff72c34 |
+
+The full build, EXE embedding, repair generation, DPAPI-backed signing and privacy audit passed. An independent read-only audit streamed all 20,385 manifest files and checked exact ZIP inventory, sizes/hashes, EXE footer and complete payload, both update/repair signatures and the exact 24-entry repair delta. Current broker IL/resources and maintained renderer transformations match the packages. Privacy reports no unexpected matches or private paths; two explicit pinned-runtime literal exceptions are recorded. Historical candidate7 production repair from exact unmodified extracted 1.1.6 passed. Candidate8 repeated actual production source verification and repair from byte-exact unmodified extracted 1.1.6, then passed all 20,385 final hashes and exact target inventory; rollback remains retained. Evidence: work/verify-repair8.log and work/release119-candidate8/evidence/repair-final-verification.json.
+
+Candidate8 full ZIP and EXE independently passed complete inventories, hashes and embedded-payload/footer verification. Its maintained controller matches current source exactly. A compiled bridge test passes with SystemDrive absent and with a normal environment, and confirms synthetic credentials do not reach PowerShell. All three Windows worker tests, 17 simulated update-controller scenarios, the complete 23-report CLI protocol suite, and all 12 startup tests with the actual bundled runtime pass. Initial repair packaging hit disk-full; its partial output is retained. Repair resumed with 19 payload hardlinks only after complete size/hash equality to the matching overlay or final manifest, keeping production metadata, signing and ZIP generation unchanged. Earlier failed invocations remain failures.
+
+## Verification scope
+
+- Broker: 99 tests passed; provider: 14 passed when invoked separately. An attempted combined provider invocation had an import error and is not a passing aggregate. Packaging/repair suite: 73 passed; full builder: 12 passed.
+- Final7 startup: all 12 tests passed with the actual bundled native runtime and no skip, including missing-SystemDrive normalization. Two direct-start tests passed using actual Windows PowerShell 5.1/code-page-437 output and real synthetic Windows shortcuts. Logs: work/startup-final7-isolated.log and work/direct-final7.log. Earlier final7 attempts used a wrong runtime argument or hit plugin marketplace clone timeouts; they are retained failures. The HTTP/SSE fixture disables unrelated plugin discovery; production configuration is unchanged.
+- Historical pre-candidate8 checks passed: updater 99 assertions, native bridge 31 checks and script reopen 56 assertions. Candidate8 bridge/controller changes have the separate final tests above. Actual candidate4 Unicode bundle/profile launch used the canonical profile argument; current forwarding reopened that same native instance. Two empty-profile 1.1.9 packaged-app captures are in docs/screenshots.
+- Candidate3 native checks covered image bytes and per-request authorization, compaction/context ownership, successive 95/190 successful turns, ten simultaneous child requests, and retained 1.1.6/1.1.8 history continuation. Its unchanged broker/runtime and relevant renderer components are independently bound to the final artifacts. Candidate8 bridge/controller changes have the separate final tests above. These are local synthetic-provider or actual packaged-runtime results, not live-provider success.
+- Actual old118-to-candidate3 update verified animated verifying/ready states, a real replacement executable, the same explicit profile path, byte-identical seeded history/counter files and retained SQLite thread count. Candidate6 replacement exposed the Windows cache defect described above. Final7 actual replacement passed with the same profile, byte-identical seeded session/counter files, retained SQLite thread count, observed native window and exact 20,385-file installed inventory. Evidence: work/u119final candidate7 observations and work/verify-final7-replacement119.log. Final8 also passed actual replacement with process 17356 and its native window observed on the hidden test desktop, the same explicit profile, byte-identical seeded session/counter files, retained SQLite thread count, animated verifying/complete-ready states, and all 20,385 installed hashes with no additional files. Evidence: work/verify-final8-replacement119.log and work/u119final/final-replacement-verification.json. The fixture uses local metadata, exact final ZIP transport via NTFS hardlink and an old-renderer CDP argument. Final target bytes, signatures, inventories, owner binding and final-quit acknowledgement remain production checks. The seeded chat was not opened in the GUI; no all-profile-byte identity is claimed. Disk-full attempts and retained prior targets remain evidence; no fixture failure is relabeled a pass.
+- The last code graph rebuild passed with 1,514 nodes, 3,765 edges and 78 communities.
+
+## Regression campaign
+
+Campaign cube-gpt-regression-1.1.8-to-1.1.9-2026-12-16 freezes published 1.1.7 e1e05b8865584d5ae7b31bb1ccf7ca64c1f46fbd to published 1.1.8 920aa55793ec4d3fa1e6f804828d853f1a6a7725. Fresh read-only preparation a003 and hunt a004 are sealed and accepted; all 55 changed paths were reviewed. Exact blob exports, patch/messages and target guidance are retained.
+
+Reporting a006 is sealed and accepted, seal 829442d6741f0878ea93636d2da3c23b4088cff7de1b840f55f1b8fe7e578d0b. It reports zero confirmed regressions, five UNRESOLVED candidates, INCOMPLETE coverage and pending human review. No candidate has independent paired reproduction, replay and adjudication. The arbitrary-container lead is source-identical and strongly indicates a pre-existing bug. Root fixes/runtime checks do not establish frozen S0/S1 proof. Reserved a005 was never dispatched. Do not rewrite sealed evidence. A complete 852-file byte-identical campaign copy is in task workspace outputs/cube-gpt-regression-1.1.8-to-1.1.9.
+
+## Publication and exact limits
+
+Candidate8 actual repair and replacement/profile/inventory verification passed. Commit/tag the reviewed source and publish only the four matching final assets to CubeixRop/Cubes-ChatGPT and compatibility feed CubeixRop/chatgpt-company-releases. Preserve all older releases and the compatibility signing/trust identity. Use task workspace work/release119-notes.md for both descriptions: it includes consent/catalog setup, tagged picture-guide links and the final hashes. The generic signed/release-metadata.json description is stale and must not be published.
+
+After publication, stream and hash all eight public assets anonymously using work/verify_public119.py. Execute the exact released 1.1.6/1.1.7/1.1.8/final1.1.9 discovery checks prepared by work/prepare_discovery119.py, and confirm README/tagged picture links. A tag, draft, uploaded file or local package does not prove public publication.
+
+Current live Astra entitlement, image permission, real provider capacity rejection and multi-provider interoperability remain unverified. The user handoff expressly permits exact documented limits without claiming success. No exposed pasted credential was used. Keep secrets out of source, logs and artifacts. Existing local publisher authentication is used only for the authorized publication.
+
+The historical 1.1.8 handoff follows; it does not prove new release bytes.
+
 # Cube-GPT 1.1.8 handoff
 
 Updated December 16, 2026. **1.1.8 is published and public on both feeds.** The immutable canonical source tag `v1.1.8` resolves to `920aa55793ec4d3fa1e6f804828d853f1a6a7725`. The implementation branch is `release/1.1.8-model-picker-direct-app`; the publication follow-up branch is `release/1.1.8-copy-verified-assets`. Follow-up documentation does not change the released artifacts or move the tag. Recheck current Git and GitHub state on the next run.
@@ -51,3 +103,10 @@ The recorded cleanup removed 43 specifically identified generated test files and
 The former release117 checkout points to a removed parent Git repository under Downloads. Use the attached release118delivery checkout backed by the stable bare repository outside Downloads. Confirm its actual root and common directory with `git rev-parse --show-toplevel --git-common-dir` before doing Git work. Do not recreate the release tag or rebuild/upload unchanged packages just to resume.
 
 No publication action remains for 1.1.8 after this verification. New work should start with the user's next request, current branch state and these disclosed verification limits.
+
+## 1.1.9 audit continuation (December 17, 2026)
+
+- Current worktree: release/1.1.9-parallel-agents, HEAD c622c1b; source edits remain uncommitted.
+- Offline checks: broker suite 98 passed before the final container-ID fix; focused arbitrary-container ownership test passed after it. Startup suite 11 passed (one bundled-runtime test skipped without COMPANY_RUNTIME_UNDER_TEST), UI bridge 23 passed, update controller 17 passed, parallel-agent config 5 passed, packaging/repair suite 73 passed after correcting the stale fixture to pass target_version=1.1.8, and headless DOM integration passed with Edge.
+- Regression fix: broker/CompanyBroker.cs now records any nonempty tools[].container identifier instead of assuming a cntr_ prefix; broker/test_broker.py covers container_fallback_fixture across restart and fallback ownership.
+- Remaining gates: independent reproduction/replay/adjudication records are incomplete; live-provider and packaged-runtime checks remain unverified; no 1.1.9 artifacts, signatures, or public release have been produced in this continuation.

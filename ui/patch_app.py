@@ -20,7 +20,7 @@ PINS = {
     MAIN: 'd60a8ed516d3ce3f159d71ea638ceae25002a42a8e628755497e922ff3bca441',
     PRELOAD: 'e383f8a34b20353436a68cd3cf66f2c1e61b69d78a6fe29a6eb9ddc8c328baa2',
 }
-MARKER = b'Cube-GPT 1.1.8:'
+MARKER = b'Cube-GPT 1.1.9:'
 EXE_PIN = '33dc692b8ded1802738e2fa3c439052c5d319f04492cf142d1e09a39136738ac'
 
 
@@ -208,7 +208,7 @@ def patch(source: Path, destination: Path, report: Path, source_exe: Path | None
         elif archive.read(name) != verified.read(name):
             raise ValueError(f'Unexpected vendor mutation: {name}')
     result = {
-        'schema': 1, 'version': '1.1.8', 'sourceSha256': digest(source.read_bytes()),
+        'schema': 1, 'version': '1.1.9', 'sourceSha256': digest(source.read_bytes()),
         'outputSha256': digest(destination.read_bytes()), 'outputBytes': destination.stat().st_size,
         'sourceHeaderSha256': digest(source.read_bytes()[8:archive.start]),
         'outputHeaderSha256': digest(destination.read_bytes()[8:verified.start]),
@@ -234,7 +234,7 @@ def main() -> None:
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--source-exe', type=Path)
     parser.add_argument('--output-exe', type=Path)
-    parser.add_argument('--source-webview', type=Path, help='Pristine 1.1.6 webview.asar. Required for 1.1.8 releases.')
+    parser.add_argument('--source-webview', type=Path, help='Pristine pinned 1.1.6 webview.asar. Required for full releases.')
     parser.add_argument('--output-webview', type=Path)
     args = parser.parse_args()
     webview = None

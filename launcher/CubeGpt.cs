@@ -149,7 +149,7 @@ namespace CubeGpt {
     static void AssertPlainParents(string path){for(string p=Path.GetFullPath(path);!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p)){if((Directory.Exists(p)||File.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Reparse ancestor");}}
     void CreateShortcut(string exe,string bundle) {
       string app=Path.Combine(bundle,"app","ChatGPT.exe");
-      SaveShortcut(app,"Cube-GPT.lnk","","Open Cube-GPT",Path.GetDirectoryName(app));
+      SaveShortcut(app,"Cube-GPT.lnk","--user-data-dir=\""+Path.Combine(companyData,"Profile")+"\"","Open Cube-GPT",Path.GetDirectoryName(app));
       SaveShortcut(exe,"Cube-GPT Access Settings.lnk","--settings","Change Cube-GPT access settings",appRoot);
     }
     void SaveShortcut(string exe,string filename,string arguments,string descriptionText,string workingDirectory) {

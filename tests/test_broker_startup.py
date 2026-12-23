@@ -83,6 +83,8 @@ public static class LaunchProbe {
    pid = Process.GetCurrentProcess().Id, args = args,
    codexHome = Environment.GetEnvironmentVariable("CODEX_HOME"),
    profile = Environment.GetEnvironmentVariable("CODEX_ELECTRON_USER_DATA_PATH"),
+   systemDrive = Environment.GetEnvironmentVariable("SystemDrive"),
+   windowsDrive = Path.GetPathRoot(Environment.SystemDirectory).TrimEnd(Path.DirectorySeparatorChar),
    provider = Environment.GetEnvironmentVariable("CUBE_GPT_PROVIDER_ID"),
    hasLocalCapability = Environment.GetEnvironmentVariable("OPENAI_API_KEY") == (string)session["token"]
   }));
@@ -178,7 +180,9 @@ public static class LaunchProbe {
                 try:
                     with tempfile.TemporaryDirectory(dir=self.path) as temp:
                         temp = Path(temp)
-                        config = 'model="gpt-6.1-sol"\nmodel_provider="OpenAI"\n[model_providers.OpenAI]\nname="OpenAI"\nbase_url="https://api.openai.com/v1"\nwire_api="responses"\nenv_key="OPENAI_API_KEY"\nrequires_openai_auth=false\n[features]\napi_key_model_discovery=false\n[analytics]\nenabled=false\n'
+                        # Keep this transport fixture independent of the native
+                        # runtime's unrelated default plugin marketplace clone.
+                        config = 'model="gpt-6.1-sol"\nmodel_provider="OpenAI"\n[model_providers.OpenAI]\nname="OpenAI"\nbase_url="https://api.openai.com/v1"\nwire_api="responses"\nenv_key="OPENAI_API_KEY"\nrequires_openai_auth=false\n[features]\nplugins=false\napi_key_model_discovery=false\n[analytics]\nenabled=false\n'
                         (temp / "config.toml").write_text(config)
                         session = dict(self.session(), baseUrl=f"http://127.0.0.1:{server.server_port}/v1")
                         (temp / "session.json").write_text(json.dumps(session))
@@ -305,13 +309,17 @@ try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected st
     def test_full_powershell_start_automatically_corrects_exact_116_provider_default(self):
         self.check_full_powershell_start(repair_provider="automatic")
 
-    def check_full_powershell_start(self, omit_model=False, repair_provider=False):
+    def test_full_powershell_start_restores_system_drive_after_restricted_update(self):
+        self.check_full_powershell_start(missing_system_drive=True)
+
+    def check_full_powershell_start(self, omit_model=False, repair_provider=False, missing_system_drive=False):
         """Run the real entry script with an isolated profile and a windowless app probe."""
         with tempfile.TemporaryDirectory(dir=self.path) as temporary:
             temp = Path(temporary)
             bundle = temp / "bundle"
             profile = temp / "new-company-profile"
             log, stop = temp / "launch.json", temp / "stop"
+            stdout_path, stderr_path = temp / "startup.stdout", temp / "startup.stderr"
             files = {
                 "Start-Company.ps1": ROOT / "client/Start-Company.ps1",
                 "Company-ProfileRepair.ps1": ROOT / "client/Company-ProfileRepair.ps1",
@@ -351,6 +359,8 @@ try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected st
                        OPENAI_API_KEY="fixture-parent-credential-must-not-be-used")
             for name in ("CUBE_GPT_BROKER_SESSION", "CUBE_GPT_PROVIDER_ID"):
                 env.pop(name, None)
+            if missing_system_drive:
+                env = {name: value for name, value in env.items() if name.upper() != "SYSTEMDRIVE"}
             session = None
             def admin(payload):
                 request = urllib.request.Request(session["adminUrl"], json.dumps(payload).encode(), {"Authorization": "Bearer " + session["token"], "Content-Type": "application/json"})
@@ -360,13 +370,21 @@ try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected st
                 arguments = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", str(bundle / "Start-Company.ps1"), "-SkipUpdate", "-CompanyDataDirectory", str(profile)]
                 if repair_provider is True:
                     arguments.append("-RepairXingchiProvider")
-                result = subprocess.run(arguments, env=env, capture_output=True, text=True, timeout=35)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                # The fixture app intentionally outlives the bootstrap while the
+                # test exercises broker ownership and state. A captured pipe can
+                # be inherited by that child and keep communicate() waiting for
+                # the child, so give startup a private file sink instead.
+                with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open("w", encoding="utf-8") as stderr:
+                    result = subprocess.run(arguments, env=env, stdout=stdout, stderr=stderr, text=True, timeout=35)
+                startup_output = stdout_path.read_text(encoding="utf-8") + stderr_path.read_text(encoding="utf-8")
+                self.assertEqual(result.returncode, 0, startup_output)
                 deadline = time.monotonic() + 5
                 while not log.exists() and time.monotonic() < deadline:
                     time.sleep(.05)
                 self.assertTrue(log.exists(), "The app process was not launched.")
                 observed = json.loads(log.read_text())
+                if missing_system_drive:
+                    self.assertEqual(observed["systemDrive"].lower(), observed["windowsDrive"].lower())
                 session = json.loads((profile / "broker-session.json").read_text())
                 self.assertTrue(observed["hasLocalCapability"])
                 self.assertEqual(observed["provider"], "OpenAI")
@@ -395,21 +413,19 @@ try {$s=Start-CompanyBroker BUNDLE PROFILE $provider $false;throw 'Unexpected st
                     with urllib.request.urlopen(urllib.request.Request(session['baseUrl'] + '/model-catalog',
                             headers={'Authorization': 'Bearer ' + session['token']}), timeout=5) as response:
                         listed = json.load(response)['models']
-                    self.assertEqual([row['slug'] for row in listed], ['gpt-6.1-sol', 'gpt-6.3-astra'])
-                    self.assertEqual(listed[1]['display_name'], 'GPT-6.3-Astra')
-                    self.assertTrue(all(row['visibility'] == 'list' for row in listed))
+                    self.assertEqual(listed, [], 'Managed providers list only models returned by saved-key catalogs.')
                     self.assertEqual(admin({'op': 'state', 'model': 'gpt-6.3-astra'})['keys'], [])
                 self.assertTrue((profile / "api-keys.dpapi").exists())
                 self.assertFalse((profile / "openai-api-key.dpapi").exists())
-                first = admin({"op": "add", "model": "gpt-6.1-sol", "name": "First manager key", "key": "fixture-first-manager-key"})
-                self.assertEqual(len(first["keys"]), 1)
-                self.assertEqual(first["pool"]["primaryId"], first["keys"][0]["id"])
-                self.assertEqual(first["pool"]["fallbackIds"], [])
-                self.assertNotIn("fixture-first-manager-key", json.dumps(first))
-                second = admin({"op": "add", "model": "gpt-6.1-sol", "name": "Second manager key", "key": "fixture-second-manager-key"})
-                self.assertEqual(second["pool"]["primaryId"], first["pool"]["primaryId"])
-                self.assertEqual(len(second["pool"]["fallbackIds"]), 1)
-                self.assertNotIn("fixture-parent-credential-must-not-be-used", result.stdout + result.stderr + log.read_text())
+                self.assertTrue(view['detectProviders'])
+                # Never consent to probing the production registry from an
+                # offline startup fixture. Local three-provider tests cover the
+                # complete consent, detection and save path.
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    admin({"op": "add", "model": "gpt-6.1-sol", "name": "No consent", "key": "fixture-first-manager-key", "detectConsent": False})
+                self.assertEqual(rejected.exception.code, 400)
+                self.assertEqual(admin({"op": "state", "model": "gpt-6.1-sol"})['keys'], [])
+                self.assertNotIn("fixture-parent-credential-must-not-be-used", startup_output + log.read_text())
             finally:
                 session_path = profile / "broker-session.json"
                 if session_path.exists():

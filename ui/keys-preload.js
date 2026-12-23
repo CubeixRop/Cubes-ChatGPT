@@ -1,4 +1,4 @@
-/* Cube-GPT 1.1.8: model-menu extension in Electron's isolated preload world. */
+/* Cube-GPT 1.1.9: model-menu extension in Electron's isolated preload world. */
 (() => {
   'use strict';
   if (window.top !== window || !/^app:\/\/-\/(?:index|detached-window)\.html(?:[?#]|$)/.test(window.location.href)) return;
@@ -117,6 +117,7 @@
     const wrap = node('label', undefined, 'cube-key-toggle');
     const input = document.createElement('input');
     input.type = 'checkbox'; input.checked = checked;
+    input.dataset.action = label;
     input.addEventListener('change', () => action(input.checked));
     wrap.append(input, node('span', label));
     return wrap;
@@ -128,16 +129,19 @@
     if (!menuHost?.isConnected) return;
     const count = assignments().filter(item => item.enabled).length;
     const summary = failure || `${count} enabled · Primary: ${keyName(state?.pool?.primaryId)}`;
-    const fingerprint = JSON.stringify([activeModel, summary, state?.pool?.automaticFallback]);
+    const fingerprint = JSON.stringify([activeModel, summary, state?.pool?.automaticFallback, state?.pool?.parallelKeys]);
     if (menuFingerprint === fingerprint && menuHost.childElementCount) return;
+    const focusedAction = menuHost.contains(document.activeElement) ? document.activeElement?.dataset?.action : null;
     menuFingerprint = fingerprint;
     menuHost.replaceChildren();
     menuHost.append(node('div', 'API keys', 'cube-key-menu-heading'), node('div', summary, 'cube-key-menu-summary'));
     if (!failure && state) {
       const control = toggle('Automatic fallback', !!state.pool.automaticFallback, enabled => mutate('fallback', { enabled }));
       menuHost.append(control);
+      menuHost.append(toggle('Use Fallbacks for parallel requests', !!state.pool.parallelKeys, enabled => mutate('parallel', { enabled })));
     }
     menuHost.append(button('Manage API keys…', openPanel, 'cube-key-manage'));
+    if (focusedAction) [...menuHost.querySelectorAll('[data-action]')].find(element => element.dataset.action === focusedAction)?.focus();
   }
   function attachMenu() {
     if (!activeModel || !trigger?.isConnected || !document.body) return;
@@ -166,6 +170,8 @@
     mutate('order', { ids });
   }
   function showEditor(key = null, replacing = false) {
+    const detectsProvider = !!state?.detectProviders && (!key || replacing);
+    let saving = false;
     const formDialog = node('dialog', undefined, 'cube-keys-editor');
     formDialog.setAttribute('aria-label', key ? (replacing ? 'Replace saved credential' : 'Rename saved key') : 'Add API key');
     const form = node('form'); form.method = 'dialog';
@@ -207,22 +213,37 @@
     if (replacing) {
       form.append(node('p', `This replaces the credential for every model using “${key.name}”: ${(key.models || []).join(', ') || activeModel}.`, 'cube-key-scope'));
     }
-    if (state?.endpoint) form.append(node('p', `Provider endpoint: ${state.endpoint}. Use an API key issued for this endpoint.`, 'cube-key-scope'));
+    const consent = document.createElement('input'); consent.type = 'checkbox';
+    if (detectsProvider) {
+      const destinations = (state.providers || []).map(provider => `${provider.name}: ${provider.endpoint}/models`).join('; ');
+      form.append(node('p', `Identify the provider using these model catalogs: ${destinations}. Each provider will receive the entered key.`, 'cube-key-scope'));
+      const label = node('label', undefined, 'cube-key-toggle');
+      consent.required = true;
+      label.append(consent, node('span', 'I agree to send this key to the listed provider catalogs for identification.')); form.append(label);
+      if (replacing) form.append(node('p', 'Replacement must identify the same provider. Add a different provider as a separate saved key.', 'cube-key-muted'));
+    } else if (state?.endpoint) form.append(node('p', `Provider endpoint: ${state.endpoint}. Use an API key issued for this endpoint.`, 'cube-key-scope'));
+    const progress = node('p', '', 'cube-key-muted'); progress.setAttribute('role', 'status'); progress.setAttribute('aria-live', 'polite'); form.append(progress);
     const actions = node('div', undefined, 'cube-key-actions');
     actions.append(button('Cancel', () => formDialog.close()));
     const save = node('button', key ? 'Save changes' : 'Add key', 'cube-key-primary'); save.type = 'submit'; actions.append(save); form.append(actions);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (!form.reportValidity()) return;
-      save.disabled = true; formError.hidden = true;
+      saving = true; save.disabled = true; formError.hidden = true;
+      for (const control of form.querySelectorAll('input, button')) control.disabled = true;
+      progress.textContent = detectsProvider ? 'Checking provider catalogs… Saved keys are unchanged until one provider is identified.' : 'Saving key…';
       try {
         const fields = key ? (replacing ? { id: key.id, key: credential.value, confirm: true } : { id: key.id, name: name.value.trim() }) : { name: name.value.trim(), key: credential.value };
+        if (detectsProvider) fields.detectConsent = consent.checked;
         state = await api(key ? (replacing ? 'replace' : 'rename') : 'add', fields);
+        const saved = key ? state.keys.find(item => item.id === key.id) : state.keys.find(item => item.name === name.value.trim());
+        if (detectsProvider) notice(`${saved?.provider || 'Provider'} identified. Key saved. Models are taken from its catalog; reopen the app to refresh the native model picker.`);
         credential.value = ''; formDialog.close(); renderState(); renderMenu();
-      } catch (e) { formError.textContent = e.message; formError.hidden = false; }
-      finally { save.disabled = false; }
+      } catch (e) { progress.textContent = ''; formError.textContent = e.message; formError.hidden = false; }
+      finally { saving = false; for (const control of form.querySelectorAll('input, button')) control.disabled = false; }
     });
     formDialog.append(form); document.body.append(formDialog);
+    formDialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     formDialog.addEventListener('close', () => { credential.type = 'password'; credential.value = ''; formDialog.remove(); }, { once: true });
     formDialog.showModal(); (replacing ? credential : name).focus();
   }
@@ -253,12 +274,14 @@
     if (!dialog?.open || !state?.pool) return;
     const focus = document.activeElement;
     const focusAction = focus?.dataset?.action, focusId = focus?.dataset?.keyId;
-    modelLabel.textContent = `API keys for ${activeModel}`;
+    modelLabel.textContent = activeModel === '__provider_setup__' ? 'API keys' : `API keys for ${activeModel}`;
     tableHost.replaceChildren();
     const tools = node('div', undefined, 'cube-key-toolbar');
-    tools.append(toggle('Automatic fallback', !!state.pool.automaticFallback, enabled => mutate('fallback', { enabled })), button('Add API key', () => showEditor(), 'cube-key-primary'));
+    tools.append(toggle('Automatic fallback', !!state.pool.automaticFallback, enabled => mutate('fallback', { enabled })), toggle('Use Fallbacks for parallel requests', !!state.pool.parallelKeys, enabled => mutate('parallel', { enabled })), button('Add API key', () => showEditor(), 'cube-key-primary'));
     tableHost.append(tools);
-    if (state.endpoint) tableHost.append(node('p', `Provider endpoint: ${state.endpoint}. Keys must be issued for this endpoint.`, 'cube-key-muted'));
+    tableHost.append(node('p', 'Parallel requests share enabled Primary and Fallback keys on the selected provider when Automatic fallback is on. Requests containing provider-bound context keep its original key. Keys on the same account may share limits.', 'cube-key-muted'));
+    if (state.detectProviders) tableHost.append(node('p', 'Each saved key keeps its detected provider. Fallback across providers requires a portable request and a recognized rejection before execution.', 'cube-key-muted'));
+    else if (state.endpoint) tableHost.append(node('p', `Provider endpoint: ${state.endpoint}. Keys must be issued for this endpoint.`, 'cube-key-muted'));
     if (modelCheck?.model === activeModel && Date.now() < modelCheck.until) {
       const checked = state.keys?.find(k => k.id === modelCheck.id && k.revision === modelCheck.revision);
       if (checked) {
@@ -270,7 +293,7 @@
     }
     const scroll = node('div', undefined, 'cube-key-table-scroll'), table = node('table');
     const head = node('thead'), headers = node('tr');
-    for (const name of ['Name', 'Masked API key', 'Enabled', 'Priority', 'Status', 'Actions']) headers.append(node('th', name));
+    for (const name of ['Name', ...(state.detectProviders ? ['Provider'] : []), 'Masked API key', 'Enabled', 'Priority', 'Status', 'Actions']) headers.append(node('th', name));
     head.append(headers); table.append(head);
     const body = node('tbody');
     const keys = [...(state.keys || [])].sort((a, b) => {
@@ -280,7 +303,10 @@
     for (const key of keys) {
       const assignment = assigned(key.id), row = node('tr'), primary = key.id === state.pool.primaryId;
       const index = (state.pool.fallbackIds || []).indexOf(key.id);
-      row.append(node('td', key.name), node('td', key.masked, 'cube-key-masked'));
+      const nameCell = node('td', key.name);
+      row.append(nameCell);
+      if (state.detectProviders) row.append(node('td', key.provider || 'Configured provider'));
+      row.append(node('td', key.masked, 'cube-key-masked'));
       const enabled = node('td');
       if (assignment) {
         const control = toggle(assignment.enabled ? 'On' : 'Off', !!assignment.enabled, value => mutate('enable', { id: key.id, enabled: value }));
@@ -293,7 +319,7 @@
       const addAction = (label, action, disabled = false) => {
         const control = button(label, action); control.disabled = disabled; control.dataset.keyId = key.id; control.dataset.action = label; actions.append(control);
       };
-      if (!assignment) addAction('Assign to this model', () => mutate('assign', { id: key.id }));
+      if (!assignment && activeModel !== '__provider_setup__') addAction('Assign to this model', () => mutate('assign', { id: key.id }), !!key.catalogModels && !key.catalogModels.includes(activeModel));
       if (assignment && !primary) addAction('Make Primary', () => mutate('primary', { id: key.id }));
       if (index >= 0) {
         addAction('↑', () => move(key.id, -1), index === 0); actions.lastChild.setAttribute('aria-label', `Move ${key.name} up`);
@@ -358,12 +384,12 @@
     }
     const enabledCount = assignments().filter(item => item.enabled).length;
     statusLine.textContent = !state.pool.automaticFallback && (!state.pool.primaryId || !assigned(state.pool.primaryId)?.enabled) ? 'Choose or enable a Primary key.' : `${enabledCount} enabled · Primary: ${keyName(state.pool.primaryId)}`;
-    if (focusAction && focusId) {
+    if (focusAction) {
       [...dialog.querySelectorAll('[data-action]')].find(element => element.dataset.action === focusAction && element.dataset.keyId === focusId)?.focus();
     }
   }
   async function openPanel() {
-    if (!activeModel) { notice('Select a model before managing its API keys.'); return; }
+    if (!activeModel) activeModel = '__provider_setup__';
     // Close the model popover first, so its focus trap does not compete with the dialog.
     if (trigger?.getAttribute('aria-expanded') === 'true') trigger.click();
     if (!dialog) {
@@ -467,6 +493,10 @@
       const labels = [...document.querySelectorAll('[data-composer-model-picker] [data-model-selection-label]')];
       const label = labels.find(element => element.getAttribute('data-model-selection-label') && element.getClientRects().length);
       const selected = label?.closest('button, [role="button"]'), model = label?.getAttribute('data-model-selection-label');
+      let setupButton = document.getElementById('cube-gpt-key-setup');
+      if (!selected && !setupButton) {
+        setupButton = button('Manage API keys…', openPanel, 'cube-key-setup'); setupButton.id = 'cube-gpt-key-setup'; document.body.append(setupButton);
+      } else if (selected && setupButton) setupButton.remove();
       if (selected && model && model !== activeModel) { activeModel = model; trigger = selected; state = null; menuFingerprint = ''; refresh(); }
     }
     detectModel();

@@ -42,7 +42,7 @@ run=HERE/'compatible-fixture';run.mkdir(exist_ok=True)
 profile=run/'profile';profile.mkdir(exist_ok=True)
 home=run/'codex-home';home.mkdir(exist_ok=True)
 session=run/'session.json';session.unlink(missing_ok=True)
-broker=subprocess.Popen([str(BROKER),'--profile',str(profile),'--provider',f'http://127.0.0.1:{server.server_port}/v1','--model','gpt-6.1-sol','--session',str(session),'--owner-pid',str(os.getpid()),'--test-upstream-http'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+broker=subprocess.Popen([str(BROKER),'--profile',str(profile),'--provider',f'http://127.0.0.1:{server.server_port}/v1','--model','gpt-6.1-sol','--session',str(session),'--owner-pid',str(os.getpid()),'--test-upstream-http'],stdout=subprocess.DEVNULL,stderr=(HERE/'broker-diagnostics.txt').open('w',encoding='utf8'))
 runtime=None
 try:
  for _ in range(200):

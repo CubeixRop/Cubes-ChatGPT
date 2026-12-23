@@ -68,6 +68,44 @@ class FullReleaseTests(unittest.TestCase):
                 raw.append(f.read(r["bytes"]))
         self.assertEqual(raw[0], raw[1])
 
+    def test_pinned_runtime_is_required_for_current_and_future_target_versions(self):
+        from unittest.mock import patch
+        baseline_sha = sha256_file(self.base)
+        expected = {name: hashlib.sha256((self.overlay / name).read_bytes()).hexdigest()
+                    for name in builder.RUNTIME_01774}
+        for version in ('1.1.8', '1.1.9', '1.2.0'):
+            with self.subTest(version=version):
+                p = self.overlay / 'update-settings.json'
+                settings = json.loads(p.read_text()); settings['version'] = version
+                p.write_text(json.dumps(settings))
+                with patch.object(builder, 'BASE_SHA256', baseline_sha), patch.object(builder, 'RUNTIME_01774', expected):
+                    audit = builder.build(self.base, self.overlay, self.root / ('out-' + version),
+                                          baseline_sha=baseline_sha, baseline_bytes=self.base.stat().st_size,
+                                          target_version=version)
+                self.assertEqual(audit['version'], version)
+
+    def test_each_wrong_runtime_is_rejected_before_output_for_future_releases(self):
+        from unittest.mock import patch
+        baseline_sha = sha256_file(self.base)
+        original = {name: (self.overlay / name).read_bytes() for name in builder.RUNTIME_01774}
+        expected = {name: hashlib.sha256(data).hexdigest() for name, data in original.items()}
+        for version in ('1.1.8', '1.1.9', '1.2.0'):
+            settings = json.loads((self.overlay / 'update-settings.json').read_text())
+            settings['version'] = version
+            (self.overlay / 'update-settings.json').write_text(json.dumps(settings))
+            for index, name in enumerate(expected):
+                with self.subTest(version=version, path=name):
+                    output = self.root / ('rejected-' + version + '-' + str(index))
+                    (self.overlay / name).write_bytes(b'unreviewed runtime bytes')
+                    try:
+                        with patch.object(builder, 'BASE_SHA256', baseline_sha), patch.object(builder, 'RUNTIME_01774', expected):
+                            with self.assertRaisesRegex(ValueError, 'Unexpected 0.177.4 runtime file: '):
+                                builder.build(self.base, self.overlay, output, baseline_sha=baseline_sha,
+                                              baseline_bytes=self.base.stat().st_size, target_version=version)
+                        self.assertFalse(output.exists())
+                    finally: (self.overlay / name).write_bytes(original[name])
+
+
     def test_unreviewed_profile_content_is_rejected(self):
         (self.overlay / "auth.json").write_text('{"credential":"must-not-ship"}')
         with self.assertRaisesRegex(ValueError, "Unreviewed"):

@@ -28,6 +28,16 @@ api_key_model_discovery = true
 image_generation = true
 goals = true
 
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 10
+
+[features.multi_agent_v2]
+enabled = true
+# The native V2 limit includes the coordinator: eleven slots allow ten children.
+max_concurrent_threads_per_session = 11
+expose_spawn_agent_model_overrides = true
+
 [analytics]
 enabled = false
 

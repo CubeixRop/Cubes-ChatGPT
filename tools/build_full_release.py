@@ -22,7 +22,7 @@ from raw_zip_release import (ROOT, check_file, copy_span, require, safe_entry_na
 BASE_VERSION = "1.1.6"
 BASE_BYTES = 1157238946
 BASE_SHA256 = "8874a89202d2e2503b8cd813e2baae20b66e7691fde8a62d2bd7d7119372d8e7"
-TARGET_VERSION = "1.1.8"
+TARGET_VERSION = "1.1.9"
 RUNTIME_01774 = {
     "app/resources/codex.exe": "a7e945068d6eee4c2f6ffbaf0e7532fb1f2fbee787f87c967c0303d81a19b03b",
     "app/resources/codex-code-mode-host.exe": "62e3c8308cdfdb0bfe300108b10ca33fbd8ca1dc9bd6bf8c9d408501f1a85be6",
@@ -115,7 +115,7 @@ def build(baseline, overlay, output, *, baseline_sha=BASE_SHA256,
         for name, path in files.items():
             data = path.read_bytes()
             entries[name] = {"path": name, "bytes": len(data), "sha256": check_overlay_bytes(name, data)}
-        if baseline_sha == BASE_SHA256 and target_version == "1.1.8":
+        if baseline_sha == BASE_SHA256:
             for name, expected in RUNTIME_01774.items():
                 require(entries[name]["sha256"] == expected, "Unexpected 0.177.4 runtime file: " + name)
         settings = json.loads(files["update-settings.json"].read_text("utf-8-sig")) if "update-settings.json" in files else json.loads(z.read(ROOT + "/update-settings.json"))

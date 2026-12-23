@@ -70,7 +70,7 @@ function Get-Process { param($Name, $ErrorAction) if ($script:Processes.Count) {
 function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return $script:Processes }
 function Start-Process {
     param($FilePath, $ArgumentList, $WorkingDirectory)
-    $script:Forwards += [pscustomobject]@{ File = $FilePath; Arguments = $ArgumentList; Directory = $WorkingDirectory }
+    $script:Forwards += [pscustomobject]@{ File = $FilePath; Arguments = $ArgumentList; Directory = $WorkingDirectory; CompanyData = $env:CUBE_GPT_COMPANY_DATA }
 }
 $profile = 'C:\Users\Test User\AppData\Local\ChatGPT-Company-Xingchi\Profile'
 $app = 'C:\CubeGPT\ChatGPT-Company\app\ChatGPT.exe'
@@ -78,6 +78,7 @@ $oldApp = 'C:\Old CubeGPT\app\ChatGPT.exe'
 function MockProcess([string]$Exe, [string]$Arguments, [int]$ProcessId = 456) { return [pscustomobject]@{ ProcessId = $ProcessId; ExecutablePath = $Exe; CommandLine = ('"' + $Exe + '" ' + $Arguments) } }
 Assert ((Get-CompanyProcessProfile ('"' + $app + '" --user-data-dir="' + $profile + '"')) -ceq $profile) 'Quoted profile with spaces must parse'
 Assert ((Get-CompanyProcessProfile ('"' + $app + '" --user-data-dir "' + $profile + '"')) -ceq $profile) 'Separated quoted profile must parse'
+Assert ((Get-CompanyProcessProfile ('"' + $app + '" "--user-data-dir=' + $profile + '"')) -ceq $profile) 'Electron relaunch quoting the complete profile argument must parse'
 Assert ((Get-CompanyProcessProfile '--user-data-dir=C:\Short\Profile') -ceq 'C:\Short\Profile') 'Unquoted short profile must parse'
 Assert ($null -eq (Get-CompanyProcessProfile '--note="C:\Short\Profile"')) 'A path mentioned outside the profile flag must not match'
 
@@ -87,6 +88,13 @@ Assert ($script:Forwards.Count -eq 1) 'A normal launch must forward exactly once
 Assert ($script:Forwards[0].File -ceq $oldApp) 'Forward through the running app executable, including an older cached version'
 Assert ($script:Forwards[0].Arguments -ceq ('--user-data-dir="' + $profile + '"')) 'Forward the exact company profile'
 Assert ($script:Forwards[0].Directory -ceq 'C:\Old CubeGPT\app') 'Use the running app working directory'
+Assert ($script:Forwards[0].CompanyData -ceq ([IO.Path]::GetDirectoryName($profile))) 'A forwarded app must inherit its explicit company directory before native bootstrap'
+$savedCompanyData = $env:CUBE_GPT_COMPANY_DATA
+$env:CUBE_GPT_COMPANY_DATA = 'C:\Unrelated Company'
+$null = Open-CompanyRunningApp -ProfilePath $profile
+Assert ($script:Forwards[-1].CompanyData -ceq ([IO.Path]::GetDirectoryName($profile))) 'An inherited unrelated company directory must not redirect script forwarding'
+Assert ($env:CUBE_GPT_COMPANY_DATA -ceq 'C:\Unrelated Company') 'Forwarding must restore the calling script environment'
+[Environment]::SetEnvironmentVariable('CUBE_GPT_COMPANY_DATA', $savedCompanyData, 'Process')
 
 $script:Forwards = @()
 Assert (-not (Open-CompanyRunningApp -ProfilePath $profile -ResetApiKey $true)) 'Key reset must not reopen an active app'

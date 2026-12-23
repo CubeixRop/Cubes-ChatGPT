@@ -218,7 +218,7 @@ function Open-CompanyWebResponse([string]$Url, [int]$TimeoutMilliseconds, [strin
     $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
     for ($redirect = 0; $redirect -le 5; $redirect++) {
         $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-        if ($remaining -le 0) { throw 'HTTP timeout' }
+        if ($remaining -le 0) { throw (New-Object TimeoutException('HTTP timeout')) }
         if ($uri.Scheme -cne 'https' -or $uri.Port -ne 443 -or $uri.UserInfo -ne '' -or $AllowedHosts -cnotcontains $uri.DnsSafeHost) { throw 'Unsafe download URL' }
         [CompanyUpdater.Control]::ThrowIfCancelled()
         $request = [Net.HttpWebRequest]::Create($uri)
@@ -257,7 +257,7 @@ function Get-CompanyWebJson([string]$Url) {
             while ($true) {
                 [CompanyUpdater.Control]::ThrowIfCancelled()
                 $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-                if ($remaining -le 0) { throw 'Metadata timeout' }
+                if ($remaining -le 0) { throw (New-Object TimeoutException('Metadata timeout')) }
                 if ($stream.CanTimeout) { $stream.ReadTimeout = $remaining }
                 $count = $stream.Read($buffer,0,$buffer.Length)
                 if ($count -eq 0) { break }
@@ -538,7 +538,7 @@ function Get-CompanyRelease($Settings, [string]$KeyXml, [switch]$Direct) {
 function Get-CompanyLaunchBundle {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)][string]$InstallRoot, [switch]$Force,
-        [switch]$StageOnly, [scriptblock]$Progress)
+        [switch]$StageOnly, [switch]$CachedOnly, [scriptblock]$Progress)
     $original = [IO.Path]::GetFullPath($InstallRoot)
     if ($original.Length -gt [IO.Path]::GetPathRoot($original).Length) { $original = $original.TrimEnd('\') }
     $fallback = $original
@@ -567,13 +567,45 @@ function Get-CompanyLaunchBundle {
         if ($StageOnly) {
             # Minute polling uses the small public signed manifest directly,
             # avoiding GitHub's anonymous REST API hourly request quota.
-            $release = Get-CompanyRelease $settings $keyXml -Direct
+            try { $release = Get-CompanyRelease $settings $keyXml -Direct }
+            catch {
+                [CompanyUpdater.Control]::ThrowIfCancelled()
+                $failure = $_.Exception
+                while ($failure.InnerException -and $failure -isnot [Net.WebException] -and $failure -isnot [IO.IOException] -and $failure -isnot [TimeoutException]) { $failure = $failure.InnerException }
+                $transportFailure = $failure -is [IO.IOException] -or $failure -is [TimeoutException]
+                if ($failure -is [Net.WebException]) {
+                    $transportFailure = $failure.Status -in @([Net.WebExceptionStatus]::ConnectFailure, [Net.WebExceptionStatus]::NameResolutionFailure, [Net.WebExceptionStatus]::ProxyNameResolutionFailure, [Net.WebExceptionStatus]::Timeout, [Net.WebExceptionStatus]::ConnectionClosed, [Net.WebExceptionStatus]::ReceiveFailure, [Net.WebExceptionStatus]::SendFailure)
+                }
+                if (-not $transportFailure) { throw }
+                # If the app already verified and staged a signed newer bundle,
+                # let its worker complete the same acknowledged restart offline.
+                # current.json is only a hint; Get-CompanyCachedBundle verifies
+                # the release signature and every file before a candidate is ready.
+                if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw }
+                $scope = [CompanyUpdater.IO]::HashBytes([Text.Encoding]::UTF8.GetBytes(([string]$settings.repository + [char]10 + $keyXml))).Substring(0,16)
+                $cacheRoot = Join-CompanyPath $env:LOCALAPPDATA ('ChatGPT-Company-Xingchi\Updates\' + $scope)
+                [CompanyUpdater.IO]::AssertPlainParents($cacheRoot)
+                [CompanyUpdater.IO]::Mkdir($cacheRoot)
+                $mutex = New-Object Threading.Mutex($false, ('Local\ChatGPT-Company-Update-' + $scope))
+                try { $locked = $mutex.WaitOne(1500) } catch [Threading.AbandonedMutexException] { $locked = $true }
+                if ($locked) {
+                    $cached = Get-CompanyCachedBundle $cacheRoot $keyXml $settings
+                    [CompanyUpdater.Control]::ThrowIfCancelled()
+                    if ($cached -and (ConvertTo-CompanyVersion $cached.Version) -gt (ConvertTo-CompanyVersion $settings.version)) {
+                        $fallback = $cached.Root
+                        if ($Progress) { & $Progress 'ready' $cached.Version | Out-Null }
+                        return [string]$cached.Root
+                    }
+                }
+                if ($Progress) { & $Progress 'unavailable' $null | Out-Null }
+                return [string]$original
+            }
             if ((ConvertTo-CompanyVersion $release.Payload.version) -le (ConvertTo-CompanyVersion $settings.version)) {
                 if ($Progress) { & $Progress 'idle' $null | Out-Null }
                 return [string]$original
             }
         }
-        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
+        $running = if (-not ($StageOnly -or $CachedOnly)) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'No local cache directory' }
         $scope = [CompanyUpdater.IO]::HashBytes([Text.Encoding]::UTF8.GetBytes($settings.repository + "`n" + $keyXml)).Substring(0,16)
@@ -584,10 +616,17 @@ function Get-CompanyLaunchBundle {
         try { $locked = $mutex.WaitOne(1500) } catch [Threading.AbandonedMutexException] { $locked = $true }
         $cached = Get-CompanyCachedBundle $cacheRoot $keyXml $settings
         if ($cached) { $fallback = $cached.Root }
-        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
+        # Direct opening must retain an authenticated newer installation even
+        # offline. This path performs no discovery, download or broker setup,
+        # and must not mistake the bootstrapping process for a selected bundle.
+        if ($CachedOnly) {
+            if ($cached -and (ConvertTo-CompanyVersion $cached.Version) -gt (ConvertTo-CompanyVersion $settings.version)) { return [string]$cached.Root }
+            return [string]$original
+        }
+        $running = if (-not ($StageOnly -or $CachedOnly)) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         if (-not $locked) { return [string]$fallback }
-        $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
+        $running = if (-not ($StageOnly -or $CachedOnly)) { Get-CompanyRunningBundle $original } else { $null }
         if ($running) { return [string]$running }
         # Every launch checks now. checkIntervalHours is retained only for signed
         # package schema compatibility with older launchers; it is not a delay.
@@ -642,7 +681,7 @@ function Get-CompanyLaunchBundle {
         if ($cacheRoot) { Write-CompanyUpdateLog $cacheRoot 'update-deferred-or-rejected' }
         try {
             if ('CompanyUpdater.IO' -as [type]) {
-                $running = if (-not $StageOnly) { Get-CompanyRunningBundle $original } else { $null }
+                $running = if (-not ($StageOnly -or $CachedOnly)) { Get-CompanyRunningBundle $original } else { $null }
                 if ($running) { return [string]$running }
             }
         } catch { }

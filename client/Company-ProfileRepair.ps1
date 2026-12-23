@@ -110,6 +110,76 @@ def rewrite_top_level(text, desired):
             raise ValueError('access setting migration verification failed')
     return rewritten
 
+def add_missing_table_fields(text, path, desired):
+    """Add defaults only in an absent or explicit table, leaving custom forms intact."""
+    data = tomllib.loads(text)
+    current = data
+    for part in path:
+        if not isinstance(current, dict):
+            return text
+        current = current.get(part, {})
+    if not isinstance(current, dict):
+        return text
+    missing = {key: value for key, value in desired.items() if key not in current}
+    if path == ['agents'] and 'max_threads' in current:
+        missing.pop('max_concurrent_threads_per_session', None)
+    if not missing:
+        return text
+    newline = '\r\n' if '\r\n' in text else '\n'
+    lines = text.splitlines(keepends=True)
+    state = (None, 0)
+    insert_at = None
+    for index, line in enumerate(lines):
+        header, _ = outside_comment(line.strip())
+        header = header.rstrip()
+        if state == (None, 0) and header.startswith('[') and header.endswith(']'):
+            array = header.startswith('[[')
+            if not array and key_path(header[1:-1]) == path:
+                insert_at = index + 1
+                break
+            continue
+        state = scan_line(line, state)
+    additions = ''.join(key + ' = ' + value + newline for key, value in missing.items())
+    if insert_at is None:
+        # Existing inline/dotted tables may be sealed by TOML. Do not rewrite or
+        # redeclare them. Explicit custom configuration remains authoritative.
+        if current:
+            return text
+        candidate = text + (newline if text and not text.endswith(('\n', '\r')) else '') + newline + '[' + '.'.join(path) + ']' + newline + additions
+    else:
+        if insert_at and not lines[insert_at - 1].endswith(('\n', '\r')):
+            lines[insert_at - 1] += newline
+        lines[insert_at:insert_at] = [additions]
+        candidate = ''.join(lines)
+    try:
+        checked = tomllib.loads(candidate)
+    except tomllib.TOMLDecodeError:
+        return text
+    expected = tomllib.loads(text)
+    target = expected
+    for part in path:
+        target = target.setdefault(part, {})
+    target.update({key: tomllib.loads('v=' + value)['v'] for key, value in missing.items()})
+    if checked != expected:
+        raise ValueError('agent default migration verification failed')
+    return candidate
+
+def add_agent_defaults(text):
+    data = tomllib.loads(text)
+    agents = data.get('agents', {})
+    features = data.get('features', {})
+    v2 = features.get('multi_agent_v2') if isinstance(features, dict) else None
+    if not isinstance(agents, dict) or agents.get('enabled') is False or (isinstance(features, dict) and features.get('multi_agent') is False) or v2 is False or (isinstance(v2, dict) and v2.get('enabled') is False):
+        return text
+    if any(key in agents for key in ('max_concurrent_threads_per_session', 'max_threads')) or (isinstance(v2, dict) and 'max_concurrent_threads_per_session' in v2):
+        return text
+    text = add_missing_table_fields(text, ['agents'], {'enabled': 'true', 'max_concurrent_threads_per_session': '10'})
+    # V2 includes the coordinator in its total: 11 slots allow ten children.
+    # Inherit the selected model/effort instead of forcing a global model.
+    return add_missing_table_fields(text, ['features', 'multi_agent_v2'], {
+        'enabled': 'true', 'max_concurrent_threads_per_session': '11',
+        'expose_spawn_agent_model_overrides': 'true'})
+
 def migrate(payload):
     text = payload['text']
     original_text = text
@@ -299,6 +369,8 @@ def migrate(payload):
         kind = 'CustomHeaderEnvironment'
     elif command_auth:
         kind = 'Command'
+    if payload.get('migrate') and payload.get('managed_auth') and kind == 'Environment':
+        text = add_agent_defaults(text)
     return {'text': text, 'applies': True, 'changed': text != original_text, 'provider_id': provider_id,
             'env_key': env_key, 'auth_kind': kind, 'inline_key': selected_inline, 'access_mode_status': access_status, **metadata}
 

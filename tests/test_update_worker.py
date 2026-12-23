@@ -22,6 +22,36 @@ FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 @unittest.skipUnless(os.name == 'nt' and PS.exists() and CSC.exists(), 'Windows process helper required')
 class UpdateWorkerTests(unittest.TestCase):
+    def test_native_bridge_supplies_windows_drive_without_forwarding_credentials(self):
+        with tempfile.TemporaryDirectory(prefix='cube-update-environment-') as directory:
+            root = Path(directory)
+            bridge = root / 'company-cli.exe'
+            subprocess.run([str(CSC), '/nologo', '/target:winexe', '/r:System.Web.Extensions.dll',
+                            '/out:' + str(bridge), str(ROOT / 'publisher/compaction/CompanyCli.cs')],
+                           check=True, capture_output=True)
+            (root / 'Company-UpdateWorker.ps1').write_text('''param([string]$InstallRoot,[string]$CompanyDataDirectory,[int]$AppProcessId)
+$blocked=$false
+foreach($name in @('OPENAI_API_KEY','GH_TOKEN','GITHUB_TOKEN','CUBE_GPT_BROKER_SESSION')) {
+ if ([Environment]::GetEnvironmentVariable($name,'Process')) { $blocked=$true }
+}
+[Console]::Out.WriteLine((ConvertTo-Json @{drive=$env:SystemDrive;windowsDrive=[IO.Path]::GetPathRoot([Environment]::SystemDirectory).TrimEnd([char]92);credentialsPresent=$blocked} -Compress))
+''', encoding='utf-8')
+            for drive in (None, os.environ.get('SystemDrive', Path(os.environ['SystemRoot']).anchor.rstrip(chr(92)))):
+                with self.subTest(system_drive=drive):
+                    env = {name: value for name, value in os.environ.items() if name.lower() != 'systemdrive'}
+                    if drive is not None:
+                        env['SystemDrive'] = drive
+                    for name in ('OPENAI_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'CUBE_GPT_BROKER_SESSION'):
+                        env[name] = 'synthetic-must-not-reach-worker'
+                    result = subprocess.run([str(bridge), '--update-worker', str(root / 'profile'), str(os.getpid())],
+                                            input='', capture_output=True, text=True, env=env,
+                                            timeout=30, creationflags=FLAGS)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    observed = json.loads(result.stdout)
+                    self.assertTrue(observed['drive'])
+                    self.assertEqual(observed['drive'].lower(), observed['windowsDrive'].lower())
+                    self.assertFalse(observed['credentialsPresent'])
+
     @contextmanager
     def fixture(self):
         with tempfile.TemporaryDirectory(prefix='cube-update-worker-') as directory:
