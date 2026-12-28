@@ -23,7 +23,7 @@ jobs:
           gradle-version: '8.9'
       - name: Test shared core and browser
         run: |
-          cargo test --locked --features pc --lib
+          cargo test --locked --features pc --lib -- --nocapture
           if ($LASTEXITCODE) { exit 1 }
           $env:CUBE_CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           cargo test --locked --features pc --lib javascript -- --ignored
