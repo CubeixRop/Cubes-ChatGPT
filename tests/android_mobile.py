@@ -1,6 +1,7 @@
 """Pixel 3a API 30 acceptance for the 1.2.2 mobile UI. Never supplies a real key."""
 import argparse
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -90,18 +91,26 @@ def check_connect(nodes, invalid=False):
         screenshot('04-connect')
         tap(button(nodes, 'Load models'))
         nodes = screen('Enter a JarvisAI or OmniAI API key.')
-        print('PASS: either-key setup, no free-text model, blank masked fields, MCP and local rejection')
+        for i in range(2):
+            fields = [n for n in nodes if n['password'] == 'true' and n['class'] == 'android.widget.EditText']
+            tap(fields[i])
+            adb('shell', 'input', 'text', 'duplicatefixture')
+            hide_ime()
+            nodes = screen('Load models')
+        tap(button(nodes, 'Load models'))
+        nodes = screen('Use a different API key for each provider.')
+        print('PASS: either-key setup, no free-text model, blank masked fields, MCP, blank and duplicate rejection')
     click(nodes, 'Back')
     return screen('Open sidebar')
 
 
 def source(nodes):
-    # Put the fixture in a new folder whose name is distinct from every filter chip.
+    # Use the primary volume directly. No subfolder navigation or media index is required.
     with tempfile.TemporaryDirectory() as work:
         file = Path(work, 'Example.py')
-        file.write_text('def cube(n): return n ** 3\n', encoding='utf-8')
-        adb('shell', 'mkdir', '-p', '/sdcard/AA-Cube')
-        adb('push', str(file), '/sdcard/AA-Cube/Example.py')
+        file.write_bytes(b'def cube(n): return n ** 3\n')
+        adb('push', str(file), '/sdcard/Example.py')
+        assert adb('shell', 'cat', '/sdcard/Example.py') == 'def cube(n): return n ** 3'
     click(nodes, 'Add project files')
     click(screen('Choose source file'), 'Choose source file')
     picker = screen('Show roots', package=None)
@@ -110,19 +119,25 @@ def source(nodes):
     roots = screen(model, package=None)
     print('DocumentsUI primary storage:', model)
     click(roots, model, None)
-    picker = screen('AA-Cube', package=None)
-    click(picker, 'AA-Cube', None)
-    picker = screen('Example.py', package=None)
+    picker = screen('Alarms', package=None)
+    if not find(picker, 'Example.py', None):
+        # A file sorts below the system directories on small displays.
+        view = next(n for n in picker if n['scrollable'] == 'true' and 'RecyclerView' in n['class'])
+        left, top, right, bottom = map(int, re.findall(r'\d+', view['bounds']))
+        x = str((left + right) // 2)
+        adb('shell', 'input', 'swipe', x, str(bottom - 80), x, str(top + 80), '400')
+        picker = screen('Example.py', package=None)
     screenshot('document-picker')
-    click(picker, 'Example.py', None)
-    picker = ui()
-    if not find(picker, 'Review these files'):
+    for _ in range(3):
+        if find(picker, 'Choose source file'):
+            break
         confirm = next((n for n in picker if n['text'].casefold() in ('open', 'select')
                         and n['package'] != APP and n['enabled'] == 'true'), None)
         if confirm:
             tap(confirm)
         elif find(picker, 'Example.py', None):
             click(picker, 'Example.py', None)
+        picker = ui()
     nodes = screen('Remove Example.py', 'Review these files')
     screenshot('06-codex-source')
     click(nodes, 'Back')
@@ -252,7 +267,8 @@ def main(apk, debug_fixture=False):
     assert not find(nodes, 'Remove Example.py')
     click(nodes, 'Back')
     workspace(screen('Add project files'), 'Codex', 'ChatGPT')
-    print('PASS: reinstall kept the project, removed its private file copy')
+    assert adb('shell', 'cat', '/sdcard/Example.py') == 'def cube(n): return n ** 3'
+    print('PASS: reinstall kept the project, removed only its private file copy')
     if debug_fixture:
         fixture_history()
     assert APP not in adb('logcat', '-d', '-b', 'crash'), 'App crashed'
