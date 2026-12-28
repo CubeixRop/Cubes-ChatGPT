@@ -29,7 +29,7 @@ def ui():
 
 def find(nodes, text, package=APP):
     return next((n for n in nodes if (not package or n['package'] == package)
-                 and text in (n['text'], n['content-desc'])), None)
+                 and text.strip() in (n['text'].strip(), n['content-desc'].strip())), None)
 
 
 def screen(*expected, package=APP):
@@ -45,6 +45,13 @@ def click(nodes, label, package=APP):
     target = find(nodes, label, package)
     assert target and target['enabled'] == 'true', f'No enabled control: {label}'
     tap(target)
+
+
+def hide_ime():
+    # A hardware keyboard or an AVD with no soft keyboard must not navigate back.
+    status = adb('shell', 'dumpsys', 'input_method')
+    if 'mInputShown=true' in status or 'mIsInputViewShown=true' in status:
+        adb('shell', 'input', 'keyevent', 'BACK')
 
 
 def launch(*expected):
@@ -132,6 +139,7 @@ def fixture_history():
     screenshot('12-history')
     click(drawer, 'Search chats')
     adb('shell', 'input', 'text', 'thank')
+    hide_ime()
     hits = screen('Write a thank-you note')
     assert not find(hits, 'Plan a weekend hike')
     click(hits, 'Write a thank-you note')
@@ -165,7 +173,7 @@ def main(apk, debug_fixture=False):
     click(menu, 'Images')
     click(screen('Stickers', 'Diagram', 'Generate image'), 'Diagram')
     screen('A clear hand-drawn educational diagram explaining ')
-    adb('shell', 'input', 'keyevent', 'BACK')
+    hide_ime()
     nodes = screen('Back', 'Generate image')
     screenshot('03-images')
     click(nodes, 'Back')
@@ -187,7 +195,7 @@ def main(apk, debug_fixture=False):
     click(nodes, 'Learn something')
     nodes = screen('Teach me about ', 'Send')
     screenshot('keyboard')
-    adb('shell', 'input', 'keyevent', 'BACK')
+    hide_ime()
     nodes = workspace(screen('Open sidebar'), 'ChatGPT', 'Codex', '05-workspace')
     assert find(nodes, 'Ask Codex') and not find(nodes, 'Teach me about ')
     screenshot('codex')
@@ -225,7 +233,7 @@ def main(apk, debug_fixture=False):
     click(nodes, 'Project files (1)')
     click(screen('Remove Example.kt'), 'Remove Example.kt')
     nodes = screen('Choose source file')
-    assert not find(nodes, 'Example.kt') or not find(nodes, 'Remove Example.kt')
+    assert not find(nodes, 'Remove Example.kt')
     click(nodes, 'Back')
     workspace(screen('Add project files'), 'Codex', 'ChatGPT')
     print('PASS: reinstall kept the project, removed its private file copy')
