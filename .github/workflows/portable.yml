@@ -21,13 +21,6 @@ jobs:
         working-directory: portable
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
       - name: Test shared core and browser
         run: |
           cargo test --locked --features pc --lib -- --nocapture
@@ -41,14 +34,42 @@ jobs:
           name: cube-windows
           path: portable/target/release/desktop.exe
           if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: portable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
       - name: Prepare Android toolchain
         run: |
           rustup target add aarch64-linux-android
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.3.13750724'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
           cargo install cargo-ndk --version 4.1.2 --locked
-          sdkmanager 'platforms;android-35' 'ndk;27.3.13750724'
-          "ANDROID_NDK_HOME=$env:ANDROID_HOME\ndk\27.3.13750724" >> $env:GITHUB_ENV
       - name: Build APK
-        run: ./android.ps1
+        run: |
+          cargo build --locked --lib --bin bindings --features bindings
+          target/debug/bindings generate --library target/debug/libcube.so --language kotlin --out-dir android/app/src/main/java --no-format
+          cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build --locked --release --lib
+          gradle -p android assembleDebug --stacktrace
+      - name: Verify APK signature, contents and architecture
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          unzip -tq "$apk"
+          unzip -p "$apk" lib/arm64-v8a/libcube.so > "$RUNNER_TEMP/libcube.so"
+          readelf -h "$RUNNER_TEMP/libcube.so" | grep AArch64
+          unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/libjnidispatch.so
+          sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: cube-android-arm64-debug
