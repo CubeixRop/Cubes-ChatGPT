@@ -139,16 +139,55 @@ def source(nodes):
     else:
         raise AssertionError('Could not bring Example.py above the Android navigation bar')
     screenshot('document-picker')
-    for _ in range(3):
-        if find(picker, 'Choose source file'):
-            break
-        confirm = next((n for n in picker if n['text'].casefold() in ('open', 'select')
+    # DocumentsUI handles real touch gestures and keyboard activation separately.
+    # Some API 30 images ignore the instantaneous down/up from `input tap` on file rows.
+    # In this isolated volume Example.py is the last row. Focus it with End, then use Enter.
+    def selected_file(nodes):
+        file = find(nodes, 'Example.py', None)
+        if not file:
+            return False
+        left, top, right, bottom = map(int, re.findall(r'\d+', file['bounds']))
+        for node in nodes:
+            if node['focused'] != 'true' or node['package'] != file['package']:
+                continue
+            x1, y1, x2, y2 = map(int, re.findall(r'\d+', node['bounds']))
+            if x1 <= left and y1 <= top and right <= x2 and bottom <= y2 and y2 - y1 < height // 4:
+                return True
+        return False
+
+    def activate(nodes):
+        confirm = next((n for n in nodes if n['text'].casefold() in ('open', 'select')
                         and n['package'] != APP and n['enabled'] == 'true'), None)
         if confirm:
             tap(confirm)
-        elif find(picker, 'Example.py', None):
-            click(picker, 'Example.py', None)
+            return ui()
+        return nodes
+
+    adb('shell', 'input', 'keyevent', 'KEYCODE_DPAD_DOWN', 'KEYCODE_MOVE_END')
+    picker = ui()
+    for _ in range(18):
+        if selected_file(picker):
+            print('DocumentsUI: activating focused Example.py with Enter')
+            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+            picker = activate(ui())
+            break
+        focus = next((n for n in picker if n['focused'] == 'true'), None)
+        if focus:
+            print('DocumentsUI focus:', focus['resource-id'], focus['bounds'])
+        adb('shell', 'input', 'keyevent', 'KEYCODE_DPAD_DOWN')
         picker = ui()
+    for duration in (120, 750):
+        if find(picker, 'Choose source file'):
+            break
+        row = find(picker, 'Example.py', None)
+        if row:
+            a, b, c, d = map(int, re.findall(r'\d+', row['bounds']))
+            x, y = str((a + c) // 2), str((b + d) // 2)
+            print('DocumentsUI: selecting Example.py with a timed press', x, y, duration)
+            adb('shell', 'input', 'touchscreen', 'swipe', x, y, x, y, str(duration))
+            picker = activate(ui())
+        else:
+            picker = ui()
     nodes = screen('Remove Example.py', 'Review these files')
     screenshot('06-codex-source')
     click(nodes, 'Back')
