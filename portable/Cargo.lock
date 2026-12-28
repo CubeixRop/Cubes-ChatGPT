@@ -728,9 +728,10 @@ dependencies = [
 
 [[package]]
 name = "cube"
-version = "1.2.0"
+version = "1.2.2"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "blake3",
  "chromiumoxide",
  "eframe",
@@ -746,6 +747,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
+ "thiserror 2.0.27",
  "tiktoken-rs",
  "tokio",
  "uniffi",

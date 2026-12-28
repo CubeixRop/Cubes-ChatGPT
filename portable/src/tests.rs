@@ -467,3 +467,102 @@ async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
     eprintln!("MCP: plain=0, other=0, initialize=1, pages=2, calls=1, cached selection=1");
     Ok(())
 }
+#[tokio::test]
+async fn mobile_modes_restore_history_and_isolate_source() -> Result<()> {
+    let mut s = local_session(String::new())?;
+    let initial = s.pool.model.clone();
+    s.pool.models[1] = vec!["other-fixture".into()];
+    s.db.execute("INSERT INTO turns(chat,user,answer) VALUES('default','general','hello'),('codex-a','inspect','one'),('codex-a','explain','two')",[])?;
+    s.db.execute("INSERT INTO pins VALUES('codex-a',1,'other-fixture')", [])?;
+    s.db.execute("INSERT INTO pins VALUES('unavailable',1,'missing')", [])?;
+    s.switch_chat("codex-a".into(), "src".into())?;
+    assert_eq!(s.pool.pin, 1);
+    assert_eq!(Session::transcript(&s.db, &s.id)?[0].answer, "one");
+    assert_eq!(Session::recent(&s.db, true)?.len(), 1);
+    assert_eq!(Session::recent(&s.db, true)?[0].title, "explain");
+    assert_eq!(Session::recent(&s.db, false)?[0].chat, "default");
+    let menu = s.select_tools("Explain this").await?;
+    assert!(menu.needs_workspace());
+    let (code, n) = s.gate("Explain this", &menu, 2200, 800)?;
+    assert!(
+        n <= 2200
+            && code["input"]
+                .as_str()
+                .unwrap()
+                .contains("Coding workspace:")
+    );
+    assert!(s.select_tools("no tools: explain this").await?.is_empty());
+    assert!(
+        s.switch_chat("unavailable".into(), "elsewhere".into())
+            .is_err()
+    );
+    assert_eq!(s.id, "codex-a");
+    s.switch_chat("default".into(), "no-workspace".into())?;
+    assert_eq!(s.pool.model, initial);
+    assert_eq!(Session::transcript(&s.db, &s.id)?.len(), 1);
+    assert_eq!(Session::transcript(&s.db, &s.id)?[0].user, "general");
+    let menu = s.select_tools("Explain this").await?;
+    assert!(menu.is_empty());
+    let (chat, _) = s.gate("Explain this", &menu, 2200, 800)?;
+    assert!(
+        !chat.to_string().contains("Coding workspace:") && !chat.to_string().contains("lib.rs")
+    );
+    Ok(())
+}
+
+#[test]
+fn mobile_history_before_connect() -> Result<()> {
+    let path = std::env::temp_dir().join(format!("cube-history-{}.db", std::process::id()));
+    let database = path.to_string_lossy().to_string();
+    let cube = Cube::new();
+    assert!(cube.recent_chats(database.clone(), false)?.is_empty());
+    assert!(!path.exists());
+    {
+        let db = Connection::open(&path)?;
+        db.execute_batch("CREATE TABLE turns(id INTEGER PRIMARY KEY,chat TEXT,user TEXT,answer TEXT);
+            INSERT INTO turns(chat,user,answer) VALUES('default','old chat','restored'),('codex-b','source','a diff');")?;
+    }
+    assert_eq!(
+        cube.recent_chats(database.clone(), true)?[0].chat,
+        "codex-b"
+    );
+    assert_eq!(
+        cube.transcript(database, "default".into())?[0].answer,
+        "restored"
+    );
+    assert!(cube.switch_chat("default".into(), String::new()).is_err());
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn images_use_selected_catalog_and_no_chat_text() -> Result<()> {
+    let provider = TcpListener::bind("127.0.0.1:0")?;
+    let mut s = local_session(format!("http://{}", provider.local_addr()?))?;
+    s.switch_chat("default".into(), "no-workspace".into())?;
+    s.db.execute(
+        "INSERT INTO turns(chat,user) VALUES('default','unrelated text')",
+        [],
+    )?;
+    let model = thread::spawn(move || {
+        let (socket, headers, body) = receive(&provider);
+        assert!(headers.contains("authorization: bearer local"));
+        assert_eq!(body["model"], "fixture");
+        assert_eq!(body["input"], "draw a mountain");
+        assert_eq!(body["tools"][0]["type"], "image_generation");
+        assert!(!body.to_string().contains("unrelated text"));
+        assert!(context::count(&body.to_string()) <= 4000 && body["max_output_tokens"] == 800);
+        reply(
+            socket,
+            "application/json",
+            "",
+            r#"{"output":[{"type":"image_generation_call","result":"YWJj"}]}"#,
+        );
+    });
+    assert!(s.generate_image(&"a ".repeat(4500)).await.is_err());
+    assert_eq!(s.generate_image("draw a mountain").await?, b"abc");
+    model.join().unwrap();
+    s.switch_chat("codex-a".into(), "src".into())?;
+    assert!(s.generate_image("draw a mountain").await.is_err());
+    Ok(())
+}

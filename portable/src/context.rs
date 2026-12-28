@@ -217,8 +217,11 @@ impl Session {
         remaining: usize,
         output: usize,
     ) -> Result<(V, usize)> {
-        let mut body = json!({"model":self.pool.model,"instructions":self.prefix,"tools":tools::dispatcher(),"stream":true,"store":false,"tool_choice":if menu.is_empty(){"none"}else{"auto"},"max_output_tokens":output,"input":menu.render()});
-        let front = body["input"].as_str().unwrap().to_owned();
+        let mut front = menu.render();
+        if self.id.starts_with("codex-") {
+            front.push_str("Coding workspace: inspect the selected source when relevant. Cite paths and lines, propose concrete changes in fenced code or unified diffs with validation steps. Files are read-only; never claim to have edited or run them.\n");
+        }
+        let mut body = json!({"model":self.pool.model,"instructions":self.prefix,"tools":tools::dispatcher(),"stream":true,"store":false,"tool_choice":if menu.is_empty(){"none"}else{"auto"},"max_output_tokens":output,"input":front});
         let base = count(&body.to_string());
         let mut n = remaining.saturating_sub(base + 20);
         while n >= 16 {

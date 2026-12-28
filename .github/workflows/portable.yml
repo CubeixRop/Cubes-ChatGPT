@@ -2,7 +2,7 @@ name: Portable clients
 on:
   workflow_dispatch:
   push:
-    paths: ['portable/**', '.github/workflows/portable.yml']
+    paths: ['portable/**', '.github/workflows/portable.yml', 'tests/android_mobile.py']
 permissions:
   contents: read
 jobs:
@@ -33,7 +33,7 @@ jobs:
         run: cargo build --locked --release --features pc --bin desktop
       - uses: actions/upload-artifact@v4
         with:
-          name: cube-windows-1.2.0
+          name: cube-windows-1.2.2
           path: portable/target/release/desktop.exe
           if-no-files-found: error
   android:
@@ -76,7 +76,7 @@ jobs:
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: cube-android-arm64-debug-1.2.0
+          name: cube-android-arm64-debug-1.2.2
           path: portable/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Check unsigned release build before offline signing
@@ -84,7 +84,7 @@ jobs:
           apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
           unzip -tq "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/release-info.txt"
-          grep -F "package: name='dev.cube.portable' versionCode='10200' versionName='1.2.0'" "$RUNNER_TEMP/release-info.txt"
+          grep -F "package: name='dev.cube.portable' versionCode='10202' versionName='1.2.2'" "$RUNNER_TEMP/release-info.txt"
           if grep -q 'application-debuggable' "$RUNNER_TEMP/release-info.txt"; then exit 1; fi
           unzip -p "$apk" lib/arm64-v8a/libcube.so > "$RUNNER_TEMP/release-libcube.so"
           readelf -h "$RUNNER_TEMP/release-libcube.so" | grep AArch64
@@ -92,6 +92,37 @@ jobs:
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: cube-android-arm64-unsigned-1.2.0
+          name: cube-android-arm64-unsigned-1.2.2
           path: portable/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
+  android-emulator:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: cube-android-arm64-debug-1.2.2
+          path: ${{ runner.temp }}/android-test
+      - name: Enable hardware acceleration
+        run: |
+          sudo chown "$USER" /dev/kvm
+          test -w /dev/kvm
+      - name: Exercise the ARM64 bug-fix build on Android 11
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          profile: pixel_3a
+          disable-animations: true
+          script: python3 -u tests/android_mobile.py "$RUNNER_TEMP/android-test/app-debug.apk" --debug-fixture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cube-android-emulator-1.2.2
+          path: emulator-shots/*.png
+          if-no-files-found: warn

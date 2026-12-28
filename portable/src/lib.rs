@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 mod context;
+mod images;
 mod mcp;
 mod tools;
 uniffi::setup_scaffolding!();
@@ -91,20 +92,25 @@ impl Pool {
         }
         Ok(p)
     }
+    async fn request(&self, i: usize, body: &V) -> Result<Option<reqwest::Response>> {
+        if !self.models[i].contains(&self.model) {
+            return Ok(None);
+        }
+        let req = self
+            .auth(i, self.http.post(format!("{}/responses", self.urls[i])))
+            .json(body);
+        match req.send().await {
+            Ok(r) if r.status() == 429 || r.status().is_server_error() => Ok(None),
+            Ok(r) if r.status().is_success() => Ok(Some(r)),
+            Ok(r) => bail!("Request rejected: {}", r.status()),
+            Err(e) if e.is_timeout() || e.is_connect() => Ok(None),
+            Err(_) => bail!("Transport failed"),
+        }
+    }
     async fn send(&mut self, body: &V, emit: &dyn Sink) -> Result<V> {
         for i in [self.pin, self.pin ^ 1] {
-            if !self.models[i].contains(&self.model) {
+            let Some(response) = self.request(i, body).await? else {
                 continue;
-            }
-            let req = self
-                .auth(i, self.http.post(format!("{}/responses", self.urls[i])))
-                .json(body);
-            let response = match req.send().await {
-                Ok(r) if r.status() == 429 || r.status().is_server_error() => continue,
-                Ok(r) if r.status().is_success() => r,
-                Ok(r) => bail!("Request rejected: {}", r.status()),
-                Err(e) if e.is_timeout() || e.is_connect() => continue,
-                Err(_) => bail!("Transport failed"),
             };
             let mut events = response.bytes_stream().eventsource();
             let mut visible = false;
@@ -165,35 +171,15 @@ struct Session {
     id: String,
     prefix: String,
     mcp: mcp::Registry,
+    preferred: String,
 }
 impl Session {
     fn init(mut pool: Pool, path: String, root: PathBuf, id: String) -> Result<Self> {
         let mcp = mcp::Registry::load(&path)?;
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA mmap_size=16777216; CREATE TABLE IF NOT EXISTS summaries(chat TEXT PRIMARY KEY,cursor INTEGER,notes TEXT);CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,chat TEXT,user TEXT,answer TEXT DEFAULT '',events TEXT DEFAULT '[]'); CREATE INDEX IF NOT EXISTS recent ON turns(chat,id);CREATE TABLE IF NOT EXISTS sent(chat TEXT,hash TEXT,PRIMARY KEY(chat,hash));CREATE TABLE IF NOT EXISTS pins(chat TEXT PRIMARY KEY,endpoint INTEGER,model TEXT);")?;
-        if let Ok((i, m)) =
-            db.query_row("SELECT endpoint,model FROM pins WHERE chat=?", [&id], |r| {
-                Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?))
-            })
-        {
-            ensure!(
-                pool.models.iter().any(|v| v.contains(&m)),
-                "Saved model unavailable"
-            );
-            pool.model = m;
-            pool.pin = if pool
-                .models
-                .get(i)
-                .is_some_and(|catalog| catalog.contains(&pool.model))
-            {
-                i
-            } else {
-                pool.models
-                    .iter()
-                    .position(|catalog| catalog.contains(&pool.model))
-                    .unwrap_or(pool.pin)
-            }
-        }
+        let preferred = pool.model.clone();
+        Self::restore_model(&db, &mut pool, &id, &preferred)?;
         let prefix = context::prefix(&root);
         Ok(Self {
             pool,
@@ -202,7 +188,84 @@ impl Session {
             id,
             prefix,
             mcp,
+            preferred,
         })
+    }
+    // Rotate conversation state without re-reading credentials or reconnecting to both catalogs.
+    fn restore_model(db: &Connection, pool: &mut Pool, id: &str, preferred: &str) -> Result<()> {
+        use rusqlite::OptionalExtension;
+        let saved = db
+            .query_row("SELECT endpoint,model FROM pins WHERE chat=?", [id], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, r.get::<_, String>(1)?))
+            })
+            .optional()?;
+        if saved.is_none() && pool.model == preferred {
+            return Ok(());
+        }
+        let (pin, model) = saved.unwrap_or_else(|| (pool.pin, preferred.to_owned()));
+        let valid = |i| {
+            pool.models
+                .get(i)
+                .is_some_and(|catalog: &Vec<String>| catalog.contains(&model))
+        };
+        let endpoint = if valid(pin) {
+            pin
+        } else {
+            (0..2)
+                .find(|&i| valid(i))
+                .ok_or_else(|| anyhow::anyhow!("Saved model unavailable"))?
+        };
+        pool.model = model;
+        pool.pin = endpoint;
+        Ok(())
+    }
+    fn switch_chat(&mut self, id: String, root: PathBuf) -> Result<()> {
+        ensure!(!id.is_empty() && id.len() <= 128, "Invalid conversation");
+        let fresh_mcp = if self.id != id {
+            Some(mcp::Registry::load(
+                self.db
+                    .path()
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or(":memory:"),
+            )?)
+        } else {
+            None
+        };
+        Self::restore_model(&self.db, &mut self.pool, &id, &self.preferred)?;
+        if let Some(registry) = fresh_mcp {
+            self.mcp = registry;
+        }
+        self.prefix = context::prefix(&root);
+        self.root = root;
+        self.id = id;
+        Ok(())
+    }
+    fn recent(db: &Connection, coding: bool) -> Result<Vec<ThreadEntry>> {
+        let mut stmt = db.prepare(
+            "SELECT chat, substr(user,1,72) FROM turns WHERE id IN (
+                SELECT max(id) FROM turns WHERE (chat GLOB 'codex-*')=? GROUP BY chat
+             ) ORDER BY id DESC LIMIT 60",
+        )?;
+        let entries = stmt.query_map([coding], |r| {
+            Ok(ThreadEntry {
+                chat: r.get(0)?,
+                title: r.get(1)?,
+            })
+        })?;
+        Ok(entries.collect::<rusqlite::Result<_>>()?)
+    }
+    fn transcript(db: &Connection, id: &str) -> Result<Vec<ChatTurn>> {
+        let mut stmt =
+            db.prepare("SELECT user,answer FROM turns WHERE chat=? ORDER BY id DESC LIMIT 100")?;
+        let rows = stmt.query_map([id], |r| {
+            Ok(ChatTurn {
+                user: r.get(0)?,
+                answer: r.get(1)?,
+            })
+        })?;
+        let mut items: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        items.reverse();
+        Ok(items)
     }
     async fn turn(&mut self, user: String, sink: &dyn Sink) -> Result<()> {
         let mut menu = self.select_tools(&user).await?;
@@ -320,8 +383,46 @@ fn runtime() -> &'static tokio::runtime::Runtime {
             .unwrap()
     })
 }
+#[derive(uniffi::Record)]
+pub struct ThreadEntry {
+    pub chat: String,
+    pub title: String,
+}
+#[derive(uniffi::Record)]
+pub struct ChatTurn {
+    pub user: String,
+    pub answer: String,
+}
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ChatError {
+    #[error("Connect first")]
+    Disconnected,
+    #[error("Image generation unavailable for this provider or model")]
+    ImageUnavailable,
+    #[error("Cannot load this conversation. Check that its model is available.")]
+    Unavailable,
+}
 #[derive(uniffi::Object)]
 pub struct Cube(Mutex<Option<Session>>);
+impl Cube {
+    // Browsing local conversations on a cold start must not require a provider or load MCP.
+    fn history<T>(
+        &self,
+        path: String,
+        read: impl FnOnce(&Connection) -> Result<Vec<T>>,
+    ) -> Result<Vec<T>, ChatError> {
+        let guard = self.0.lock().unwrap();
+        if let Some(session) = guard.as_ref() {
+            return read(&session.db).map_err(|_| ChatError::Unavailable);
+        }
+        if !std::path::Path::new(&path).is_file() {
+            return Ok(Vec::new());
+        }
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_| ChatError::Unavailable)?;
+        read(&db).map_err(|_| ChatError::Unavailable)
+    }
+}
 #[uniffi::export]
 impl Cube {
     #[uniffi::constructor]
@@ -352,6 +453,36 @@ impl Cube {
             }
             Err(e) => format!("Error: {e}"),
         }
+    }
+    pub fn switch_chat(&self, chat: String, folder: String) -> Result<String, ChatError> {
+        let mut guard = self.0.lock().unwrap();
+        let s = guard.as_mut().ok_or(ChatError::Disconnected)?;
+        s.switch_chat(chat, folder.into())
+            .map_err(|_| ChatError::Unavailable)?;
+        Ok(s.pool.model.clone())
+    }
+    pub fn recent_chats(
+        &self,
+        database: String,
+        coding: bool,
+    ) -> Result<Vec<ThreadEntry>, ChatError> {
+        self.history(database, |db| Session::recent(db, coding))
+    }
+    pub fn transcript(&self, database: String, chat: String) -> Result<Vec<ChatTurn>, ChatError> {
+        self.history(database, |db| Session::transcript(db, &chat))
+    }
+    pub fn check_mcp(&self, config: String) -> bool {
+        mcp::Registry::parse(config.as_bytes()).is_ok()
+    }
+    pub fn create_image(&self, prompt: String) -> Result<Vec<u8>, ChatError> {
+        let mut guard = self.0.lock().unwrap();
+        let s = guard.as_mut().ok_or(ChatError::Disconnected)?;
+        runtime()
+            .block_on(s.generate_image(&prompt))
+            .map_err(|_| ChatError::ImageUnavailable)
+    }
+    pub fn disconnect(&self) {
+        self.0.lock().unwrap().take();
     }
     pub fn ask(&self, message: String, sink: Box<dyn Sink>) -> String {
         let mut guard = self.0.lock().unwrap();

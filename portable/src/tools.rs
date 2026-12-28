@@ -259,6 +259,27 @@ impl Session {
             .select(&self.pool.http, user, &query, &mut menu)
             .await?;
         menu.add_builtins(user, &query);
+        if self.id.starts_with("codex-") && menu.is_empty() {
+            // Imported files belong to this coding thread only. Avoid ambient workspace reads in chat.
+            if [
+                " explain ",
+                " refactor ",
+                " implement ",
+                " debug ",
+                " review ",
+                " fix ",
+                " trace ",
+                " tests ",
+                " inspect ",
+            ]
+            .iter()
+            .any(|w| query.contains(w))
+                && context::files(&self.root).next().is_some()
+            {
+                menu.add_builtins("code_search", " code_search ");
+                menu.add_builtins("read_lines", " read_lines ");
+            }
+        }
         Ok(menu)
     }
     pub async fn dispatch(&mut self, name: &str, args: &V) -> Result<String> {

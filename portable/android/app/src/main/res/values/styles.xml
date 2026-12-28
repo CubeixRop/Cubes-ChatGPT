@@ -1,0 +1,10 @@
+<resources>
+    <style name="CubeTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#ffffff</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#ffffff</item>
+        <item name="android:colorAccent">#2875dd</item>
+    </style>
+</resources>

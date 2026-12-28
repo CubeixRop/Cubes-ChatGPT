@@ -18,10 +18,10 @@ foreach ($file in $Apk, $Keystore, $aapt, $align, $signer) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing input: $file" }
 }
 $inputApk = (Get-Item -LiteralPath $Apk).FullName
-$destination = Join-Path (Split-Path $inputApk) 'Cube-GPT-1.2.0-android-arm64.apk'
+$destination = Join-Path (Split-Path $inputApk) 'Cube-GPT-1.2.2-android-arm64.apk'
 if (Test-Path -LiteralPath $destination) { throw 'Move the previous signed APK before signing a new candidate.' }
 $info = & $aapt dump badging $inputApk
-if ($LASTEXITCODE -or !($info -match "^package: name='dev.cube.portable' versionCode='10200' versionName='1\.2\.0'")) { throw 'Wrong app or version.' }
+if ($LASTEXITCODE -or !($info -match "^package: name='dev.cube.portable' versionCode='10202' versionName='1\.2\.2'")) { throw 'Wrong app or version.' }
 if ($info -match 'application-debuggable|application-testOnly') { throw 'Expected a non-debug release build.' }
 if (!($info -match "^native-code: 'arm64-v8a'\s*$")) { throw 'Expected a standalone ARM64 APK.' }
 $tmp = New-Item -ItemType Directory -Path (Join-Path (Split-Path $inputApk) ([guid]::NewGuid().ToString()))
@@ -45,8 +45,10 @@ try {
     if ($LASTEXITCODE) { throw 'Signing failed.' }
     $verified = & $signer verify --verbose --print-certs $signed
     if ($LASTEXITCODE -or !($verified -match 'Verified using v2 scheme .*: true') -or ($verified -match 'CN=Android Debug')) { throw 'Release signature verification failed.' }
-    $certificates = @($verified -match '^Signer #\d+ certificate SHA-256 digest:')
-    if ($certificates.Count -ne 1 -or $certificates[0].Trim() -ine "Signer #1 certificate SHA-256 digest: $certificatePin") {
+    $digests = @($verified | ForEach-Object {
+        if ($_ -match ' certificate SHA-256 digest: ([0-9a-f]{64})$') { $Matches[1] }
+    } | Sort-Object -Unique)
+    if (!($verified -match '^Number of signers: 1$') -or $digests.Count -ne 1 -or $digests[0] -ine $certificatePin) {
         throw 'Wrong Android signing certificate. The APK would not update existing installations.'
     }
     $verified | Select-String 'certificate SHA-256 digest|Verified using v2'

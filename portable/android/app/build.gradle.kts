@@ -14,9 +14,16 @@ android {
         applicationId = "dev.cube.portable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10200
-        versionName = "1.2.0"
+        versionCode = 10202
+        versionName = "1.2.2"
         ndk { abiFilters += "arm64-v8a" }
     }
 }
-dependencies { implementation("net.java.dev.jna:jna:5.16.0@aar") }
+dependencies {
+    implementation("net.java.dev.jna:jna:5.16.0@aar")
+    implementation("androidx.core:core:1.13.1")
+    implementation("androidx.drawerlayout:drawerlayout:1.2.0")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
+}

@@ -1,7 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:label="Cube GPT" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-    <activity android:name=".Chat" android:exported="true" android:windowSoftInputMode="adjustResize">
+  <queries>
+    <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+    <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+  </queries>
+  <application android:label="Cube GPT" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/CubeTheme">
+    <activity android:name=".Chat" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
