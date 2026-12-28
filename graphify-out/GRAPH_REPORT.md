@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-28)
 
 ## Corpus Check
-- 117 files · ~246,993 words
+- 117 files · ~246,911 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 45 file(s) not represented in the graph (top: .xml 32, (none) 5, .cmd 4)
 
 ## Summary
-- 2016 nodes · 4821 edges · 105 communities (57 shown, 48 thin omitted)
+- 2016 nodes · 4820 edges · 105 communities (57 shown, 48 thin omitted)
 - Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 343 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `fc68c8a6`
+- Built from commit: `a9812e31`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -142,8 +142,8 @@
 ## Communities (105 total, 48 thin omitted)
 
 ### Community 0 - "CompanyCli"
-Cohesion: 0.09
-Nodes (8): ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo, FakeCodex
+Cohesion: 0.11
+Nodes (4): ChatCounter, CompanyCli, CounterFile, RequestInfo
 
 ### Community 2 - "raw_zip_release.py"
 Cohesion: 0.14
@@ -218,8 +218,8 @@ Cohesion: 0.17
 Nodes (5): SafeGitHubRedirect, write_json(), package_manifest(), RawZipTests, sign_payload()
 
 ### Community 31 - "Program"
-Cohesion: 0.07
-Nodes (14): Assignment, BrokerError, CatalogProbe, KeyRecord, Library, ObjectOwnerRecord, Pending, PendingOpaqueContext (+6 more)
+Cohesion: 0.06
+Nodes (18): Assignment, BrokerError, CatalogProbe, KeyRecord, Library, ObjectOwnerRecord, Pending, PendingOpaqueContext (+10 more)
 
 ### Community 32 - "test_dom.cjs"
 Cohesion: 0.14
@@ -382,7 +382,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _21 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
-  _Cohesion score 0.08908780903665814 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.11131276467029642 - nodes in this community are weakly interconnected._
 - **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**
   _High betweenness centrality (0.095) - this node is a cross-community bridge._
 - **Should `raw_zip_release.py` be split into smaller, more focused modules?**

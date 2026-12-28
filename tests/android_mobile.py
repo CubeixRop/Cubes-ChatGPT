@@ -1,6 +1,5 @@
 """Pixel 3a API 30 acceptance for the 1.2.2 mobile UI. Never supplies a real key."""
 import argparse
-import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -20,7 +19,9 @@ def screenshot(name):
 
 
 def ui():
-    path = '/sdcard/cube-mobile.xml'
+    # Keep the UI dump outside the volume being observed by DocumentsUI. Its file observer
+    # refreshes and invalidates the current selection on every write to shared storage.
+    path = '/data/local/tmp/cube-mobile.xml'
     adb('shell', 'rm', '-f', path)
     if 'dumped' not in adb('shell', 'uiautomator', 'dump', path).lower():
         return []
@@ -92,38 +93,27 @@ def check_connect(nodes, invalid=False):
 
 
 def source(nodes):
-    # Use the primary storage provider, not the virtual Downloads collection. On Android 11
-    # an adb-pushed Downloads row can be highlighted without a readable document grant.
+    # Put the fixture in a new folder whose name is distinct from every filter chip.
     with tempfile.TemporaryDirectory() as work:
         file = Path(work, 'Example.py')
         file.write_text('def cube(n): return n ** 3\n', encoding='utf-8')
-        adb('shell', 'mkdir', '-p', '/sdcard/Documents')
-        adb('push', str(file), '/sdcard/Documents/Example.py')
+        adb('shell', 'mkdir', '-p', '/sdcard/AA-Cube')
+        adb('push', str(file), '/sdcard/AA-Cube/Example.py')
     click(nodes, 'Add project files')
     click(screen('Choose source file'), 'Choose source file')
     picker = screen('Show roots', package=None)
     click(picker, 'Show roots', None)
-    roots = ui()
-    primary = next((n for n in roots if n['text'].lower() in ('internal storage', 'internal shared storage')
-                    or 'sdk_gphone' in n['text'].lower() or 'sdk built for' in n['text'].lower()
-                    or 'pixel' in n['text'].lower() or 'android sdk' in n['text'].lower()), None)
-    if primary is None:
-        # Some DocumentsUI versions name the device after the product model.
-        model = adb('shell', 'getprop', 'ro.product.model')
-        primary = find(roots, model, None)
-    assert primary, [n['text'] for n in roots if n['text']]
-    print('DocumentsUI primary storage:', primary['text'])
-    tap(primary)
-    picker = screen('Documents', package=None)
-    # Click the directory, not a file-type filter in the toolbar.
-    documents = [n for n in picker if n['text'] == 'Documents']
-    tap(max(documents, key=lambda n: int(re.findall(r'[0-9]+', n['bounds'])[1])))
+    model = adb('shell', 'getprop', 'ro.product.model')
+    roots = screen(model, package=None)
+    print('DocumentsUI primary storage:', model)
+    click(roots, model, None)
+    picker = screen('AA-Cube', package=None)
+    click(picker, 'AA-Cube', None)
     picker = screen('Example.py', package=None)
     screenshot('document-picker')
     click(picker, 'Example.py', None)
     picker = ui()
     if not find(picker, 'Review these files'):
-        # In selection mode the system sheet has a separate confirmation action.
         confirm = next((n for n in picker if n['text'].casefold() in ('open', 'select')
                         and n['package'] != APP and n['enabled'] == 'true'), None)
         if confirm:
