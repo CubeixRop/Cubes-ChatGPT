@@ -75,21 +75,45 @@ internal fun Chat.connection(host: LinearLayout) {
             space(20); addView(button("Disconnect") { if (!state.busy) { state.disconnect(); draw() } })
             return
         }
-        addView(label("Connect your providers", 23, ink, true))
+        if (state.availableModels.isNotEmpty()) {
+            addView(label("Model catalog", 23, ink, true))
+            space(8)
+            addView(label("Pick a model for new conversations. Existing conversations keep their saved model.", 15, muted))
+            space(18)
+            val picker = Spinner(context).apply {
+                contentDescription = "Model catalog"
+                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, state.availableModels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                minimumHeight = 52.dp
+            }
+            addView(picker, MATCH, WRAP)
+            space(18)
+            addView(button("Connect") {
+                val model = picker.selectedItem as? String ?: return@button
+                state.connect(model)
+                draw()
+            })
+            addView(button("Change provider keys", Color.TRANSPARENT, blue) {
+                state.clearCatalog()
+                draw()
+            })
+            return
+        }
+        addView(label("Choose a provider", 23, ink, true))
         space(8)
-        addView(label("Enter a separate key for each provider. Keys stay in memory until you disconnect or the app closes.", 15, muted))
-        fun field(title: String, secret: Boolean): EditText {
+        addView(label("Enter a JarvisAI or OmniAI key. One is enough. Add both to use both catalogs. Keys are not saved.", 15, muted))
+        fun field(title: String): EditText {
             space(18)
             addView(label(title, 14, ink, true)); space(6)
-            return entry(if (secret) title else "Choose automatically").apply {
-                if (secret) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            return entry(title).apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 isEnabled = !state.busy
                 body.addView(this, MATCH, WRAP)
             }
         }
-        val first = field("JarvisAI API key", true)
-        val second = field("OmniAI API key", true)
-        val model = field("Catalog model (optional)", false)
+        val first = field("JarvisAI API key")
+        val second = field("OmniAI API key")
         space(12)
         val status = label(state.error, 15, danger).apply {
             isVisible = state.error.isNotEmpty()
@@ -100,21 +124,22 @@ internal fun Chat.connection(host: LinearLayout) {
             Color.TRANSPARENT, blue) { configure() }.apply { isEnabled = !state.busy }
         addView(plugins)
         space(8)
-        val connect = button("Connect both providers") {
+        val connect = button("Load models") {
             val a = first.text.toString().trim()
             val b = second.text.toString().trim()
             hideKeyboard()
-            if (a.isEmpty() || b.isEmpty() || a == b) {
-                status.text = "Enter a different API key for each provider."
+            if (a == b) {
+                status.text = if (a.isEmpty()) "Enter a JarvisAI or OmniAI API key."
+                    else "Use a different API key for each provider."
                 status.isVisible = true
             } else if (!state.busy) {
                 first.text.clear(); second.text.clear()
-                state.connect(a, b, model.text.toString().trim())
+                state.loadModels(a, b)
                 draw()
             }
         }
         connect.isEnabled = !state.busy
-        if (state.busy) connect.text = "Connecting…"
+        if (state.busy) connect.text = "Checking available models…"
         addView(connect)
     }
 }

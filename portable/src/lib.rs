@@ -36,7 +36,47 @@ impl Pool {
             r
         }
     }
+    fn supports(&self, i: usize, model: &str) -> bool {
+        self.keys.get(i).is_some_and(|key| !key.is_empty())
+            && self.models[i].iter().any(|id| id == model)
+    }
+    fn catalog_models(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        self.models
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.keys[*i].is_empty())
+            .flat_map(|(_, ids)| ids)
+            .filter(|id| !id.trim().is_empty() && seen.insert(id.as_str()))
+            .cloned()
+            .collect()
+    }
+    fn choose(&mut self, id: &str) -> Result<()> {
+        let pin = if self.supports(self.pin, id) {
+            self.pin
+        } else {
+            self.pin ^ 1
+        };
+        ensure!(self.supports(pin, id), "Model absent from catalogs");
+        self.model = id.to_owned();
+        self.pin = pin;
+        Ok(())
+    }
+    fn connection_info(&self) -> String {
+        let configured = self.keys.iter().filter(|key| !key.is_empty()).count();
+        let ready = self.models.iter().filter(|list| !list.is_empty()).count();
+        let label = if configured == 1 {
+            "catalog"
+        } else {
+            "catalogs"
+        };
+        format!("{} | {ready}/{configured} {label}", self.model)
+    }
     async fn catalog(&self, i: usize) -> Result<Vec<String>> {
+        // A blank field disables this provider, including model discovery.
+        if self.keys[i].is_empty() {
+            return Ok(Vec::new());
+        }
         let data = self
             .auth(i, self.http.get(format!("{}/models", self.urls[i])))
             .timeout(Duration::from_secs(15))
@@ -49,13 +89,23 @@ impl Pool {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|x| x["id"].as_str().filter(|s| !s.is_empty()).map(String::from))
+            .filter_map(|x| {
+                x["id"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(String::from)
+            })
             .collect())
     }
     async fn open(urls: [String; 2], keys: [String; 2], requested: String) -> Result<Self> {
+        let keys = keys.map(|key| key.trim().to_owned());
         ensure!(
-            keys.iter().all(|s| !s.trim().is_empty()) && keys[0] != keys[1],
-            "Set separate provider credentials"
+            keys.iter().any(|key| !key.is_empty()),
+            "Enter a JarvisAI or OmniAI API key."
+        );
+        ensure!(
+            keys[0] != keys[1],
+            "Use a different API key for each provider."
         );
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -69,31 +119,31 @@ impl Pool {
             urls,
             keys,
             models: Default::default(),
-            model: requested,
+            model: requested.trim().to_owned(),
             pin: NEXT.fetch_add(1, Ordering::Relaxed) % 2,
         };
         let (a, b) = tokio::join!(p.catalog(0), p.catalog(1));
         p.models = [a.unwrap_or_default(), b.unwrap_or_default()];
-        let mut merged = Vec::new();
-        for m in p.models.iter().flatten() {
-            if !merged.contains(m) {
-                merged.push(m.clone())
-            }
-        }
-        if p.model.is_empty() {
-            p.model = merged
-                .first()
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("No catalog available"))?
-        }
-        ensure!(merged.contains(&p.model), "Model absent from catalogs");
-        if !p.models[p.pin].contains(&p.model) {
-            p.pin ^= 1
-        }
+        let first = p
+            .models
+            .iter()
+            .flatten()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("No catalog available"))?;
+        let selection = if p.model.is_empty() {
+            first.clone()
+        } else {
+            p.model.clone()
+        };
+        p.choose(&selection)?;
         Ok(p)
     }
     async fn request(&self, i: usize, body: &V) -> Result<Option<reqwest::Response>> {
-        if !self.models[i].contains(&self.model) {
+        ensure!(
+            body["model"].as_str() == Some(self.model.as_str()),
+            "Request model does not match conversation"
+        );
+        if !self.supports(i, &self.model) {
             return Ok(None);
         }
         let req = self
@@ -191,7 +241,7 @@ impl Session {
             preferred,
         })
     }
-    // Rotate conversation state without re-reading credentials or reconnecting to both catalogs.
+    // Rotate conversation state without re-reading credentials or reloading provider catalogs.
     fn restore_model(db: &Connection, pool: &mut Pool, id: &str, preferred: &str) -> Result<()> {
         use rusqlite::OptionalExtension;
         let saved = db
@@ -203,11 +253,7 @@ impl Session {
             return Ok(());
         }
         let (pin, model) = saved.unwrap_or_else(|| (pool.pin, preferred.to_owned()));
-        let valid = |i| {
-            pool.models
-                .get(i)
-                .is_some_and(|catalog: &Vec<String>| catalog.contains(&model))
-        };
+        let valid = |i| pool.supports(i, &model);
         let endpoint = if valid(pin) {
             pin
         } else {
@@ -395,6 +441,8 @@ pub struct ChatTurn {
 }
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ChatError {
+    #[error("No catalog available. Check the provider key and connection.")]
+    NoCatalog,
     #[error("Connect first")]
     Disconnected,
     #[error("Image generation unavailable for this provider or model")]
@@ -404,6 +452,33 @@ pub enum ChatError {
 }
 #[derive(uniffi::Object)]
 pub struct Cube(Mutex<Option<Session>>);
+
+// Connection setup owns the discovered pool until the user picks an ID. It is consumed
+// exactly once, so the clients never resubmit credentials or depend on a cached list.
+#[derive(uniffi::Object)]
+pub struct Catalog(Mutex<Option<Pool>>);
+#[uniffi::export]
+impl Catalog {
+    pub fn models(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(Pool::catalog_models)
+            .unwrap_or_default()
+    }
+}
+#[uniffi::export]
+pub fn discover_models(jarvis: String, omni: String) -> Result<Arc<Catalog>, ChatError> {
+    let pool = runtime()
+        .block_on(Pool::open(
+            URLS.map(String::from),
+            [jarvis, omni],
+            String::new(),
+        ))
+        .map_err(|_| ChatError::NoCatalog)?;
+    Ok(Arc::new(Catalog(Mutex::new(Some(pool)))))
+}
 impl Cube {
     // Browsing local conversations on a cold start must not require a provider or load MCP.
     fn history<T>(
@@ -431,23 +506,25 @@ impl Cube {
     }
     pub fn connect(
         &self,
-        jarvis: String,
-        omni: String,
+        catalog: Arc<Catalog>,
         model: String,
         database: String,
         folder: String,
         chat: String,
     ) -> String {
-        let r = runtime()
-            .block_on(Pool::open(URLS.map(String::from), [jarvis, omni], model))
-            .and_then(|p| Session::init(p, database, folder.into(), chat));
+        let r = (|| -> Result<Session> {
+            let mut pool = catalog
+                .0
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("Load models again"))?;
+            pool.choose(&model)?;
+            Session::init(pool, database, folder.into(), chat)
+        })();
         match r {
             Ok(s) => {
-                let info = format!(
-                    "{} | {}/2 catalogs",
-                    s.pool.model,
-                    s.pool.models.iter().filter(|v| !v.is_empty()).count()
-                );
+                let info = s.pool.connection_info();
                 *self.0.lock().unwrap() = Some(s);
                 info
             }

@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-use cube::{Cube, Sink};
+use cube::{Catalog, Cube, Sink, discover_models};
 use eframe::egui;
 use std::{
     env,
@@ -10,6 +10,7 @@ use std::{
     thread,
 };
 enum Event {
+    Models(Option<Arc<Catalog>>),
     Connection(String),
     Text(String),
     Finished(String),
@@ -26,6 +27,8 @@ struct SignIn {
     jarvis: String,
     omni: String,
     model: String,
+    catalog: Option<Arc<Catalog>>,
+    models: Vec<String>,
     error: String,
 }
 
@@ -33,7 +36,7 @@ impl SignIn {
     fn credentials(&self) -> Option<[String; 2]> {
         let a = self.jarvis.trim();
         let b = self.omni.trim();
-        if a.is_empty() || b.is_empty() || a == b {
+        if a == b {
             return None;
         }
         Some([a.into(), b.into()])
@@ -59,16 +62,21 @@ impl Chat {
             cube: Cube::new(),
             tx,
             rx,
-            sign_in: Some(SignIn {
-                model: var("CUBE_MODEL"),
-                ..Default::default()
-            }),
+            sign_in: Some(SignIn::default()),
             busy: false,
             input: String::new(),
             log: String::new(),
         }
     }
-    fn connect(&mut self, ctx: egui::Context, [jarvis, omni]: [String; 2], model: String) {
+    fn load_models(&mut self, ctx: egui::Context, [jarvis, omni]: [String; 2]) {
+        self.busy = true;
+        let sender = self.tx.clone();
+        thread::spawn(move || {
+            let _ = sender.send(Event::Models(discover_models(jarvis, omni).ok()));
+            ctx.request_repaint();
+        });
+    }
+    fn connect(&mut self, ctx: egui::Context, catalog: Arc<Catalog>, model: String) {
         self.busy = true;
         let client = self.cube.clone();
         let sender = self.tx.clone();
@@ -79,8 +87,7 @@ impl Chat {
                 .map(Into::into)
                 .unwrap_or_else(|_| dir.join("workspace"));
             let result = client.connect(
-                jarvis,
-                omni,
+                catalog,
                 model,
                 dir.join("history.db").display().to_string(),
                 root.display().to_string(),
@@ -92,6 +99,28 @@ impl Chat {
     }
     fn handle(&mut self, event: Event) {
         match event {
+            Event::Models(catalog) => {
+                self.busy = false;
+                if let Some(form) = &mut self.sign_in {
+                    let Some(catalog) = catalog else {
+                        form.error = "No catalog available. Check your key and connection.".into();
+                        return;
+                    };
+                    form.jarvis.clear();
+                    form.omni.clear();
+                    form.models = catalog.models();
+                    let preferred = var("CUBE_MODEL");
+                    form.model = form
+                        .models
+                        .iter()
+                        .find(|id| **id == preferred)
+                        .or_else(|| form.models.first())
+                        .cloned()
+                        .unwrap_or_default();
+                    form.error.clear();
+                    form.catalog = Some(catalog);
+                }
+            }
             Event::Connection(result) => {
                 self.busy = false;
                 if result.starts_with("Error:") {
@@ -116,6 +145,7 @@ impl Chat {
             return;
         };
         let mut request = None;
+        let mut choice = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(24.0);
@@ -123,58 +153,69 @@ impl Chat {
                     ui.set_max_width(396.0);
                     ui.heading(concat!("Cube GPT ", env!("CARGO_PKG_VERSION")));
                     ui.add_space(12.0);
-                    ui.label("Each API key goes only to its provider. Keys are not saved.");
-                    ui.add_space(12.0);
-                    ui.add_enabled_ui(!self.busy, |ui| {
-                        for (label, field) in [
-                            ("JarvisAI API key", &mut form.jarvis),
-                            ("OmniAI API key", &mut form.omni),
-                        ] {
-                            ui.label(label);
-                            ui.add(
-                                egui::TextEdit::singleline(field)
-                                    .password(true)
-                                    .desired_width(f32::INFINITY),
-                            );
-                            ui.add_space(8.0);
+                    if form.catalog.is_some() {
+                        ui.label("Model catalog");
+                        ui.label("Existing chats keep their saved model. This selection applies to new chats.");
+                        egui::ComboBox::from_id_salt("catalog")
+                            .width(ui.available_width()).selected_text(&form.model).show_ui(ui, |ui| {
+                                for id in &form.models {
+                                    ui.selectable_value(&mut form.model, id.clone(), id);
+                                }
+                            });
+                        ui.add_space(10.0);
+                        if ui.button("Connect").clicked() {
+                            choice = form.catalog.take().map(|c| (c, form.model.clone()));
+                        } else if ui.link("Change provider keys").clicked() {
+                            *form = SignIn::default();
                         }
-                        ui.label("Catalog model (optional)");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut form.model)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("Choose automatically"),
-                        );
+                    } else {
+                        ui.label("Enter a JarvisAI or OmniAI key. One is enough. Keys are not saved.");
                         ui.add_space(12.0);
-                        if ui.button("Connect both providers").clicked() {
-                            if let Some(keys) = form.credentials() {
-                                request = Some((keys, form.model.trim().to_owned()));
-                            } else {
-                                form.error = "Enter a different API key for each provider.".into();
+                        ui.add_enabled_ui(!self.busy, |ui| {
+                            for (label, field) in [
+                                ("JarvisAI API key", &mut form.jarvis),
+                                ("OmniAI API key", &mut form.omni),
+                            ] {
+                                ui.label(label);
+                                ui.add(
+                                    egui::TextEdit::singleline(field)
+                                        .password(true)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                ui.add_space(8.0);
                             }
-                        }
-                        if env::var_os("CUBE_JARVIS").is_some()
-                            && env::var_os("CUBE_OMNI").is_some()
-                            && ui
-                                .link("Connect using keys from this process's environment")
-                                .clicked()
-                        {
-                            request = Some((
-                                [var("CUBE_JARVIS"), var("CUBE_OMNI")],
-                                form.model.trim().to_owned(),
-                            ));
-                        }
-                    });
+                            if ui.button("Load models").clicked() {
+                                if let Some(keys) = form.credentials() {
+                                    request = Some(keys);
+                                } else {
+                                    form.error = if form.jarvis.trim().is_empty() {
+                                        "Enter a JarvisAI or OmniAI API key."
+                                    } else {
+                                        "Use a different API key for each provider."
+                                    }.into();
+                                }
+                            }
+                            if (env::var_os("CUBE_JARVIS").is_some()
+                                || env::var_os("CUBE_OMNI").is_some())
+                                && ui.link("Load models using environment credentials").clicked()
+                            {
+                                request = Some([var("CUBE_JARVIS"), var("CUBE_OMNI")]);
+                            }
+                        });
+                    }
                     if self.busy {
                         ui.spinner();
-                        ui.label("Checking both catalogs...");
+                        ui.label("Checking available models...");
                     } else if !form.error.is_empty() {
                         ui.colored_label(ui.visuals().error_fg_color, &form.error);
                     }
                 });
             });
         });
-        if let Some((keys, model)) = request {
-            self.connect(ctx.clone(), keys, model);
+        if let Some(keys) = request {
+            self.load_models(ctx.clone(), keys);
+        } else if let Some((catalog, model)) = choice {
+            self.connect(ctx.clone(), catalog, model);
         }
     }
 }
@@ -244,8 +285,12 @@ mod tests {
         assert!(!app.busy && app.log.is_empty());
         let form = app.sign_in.as_mut().unwrap();
         assert!(form.jarvis.is_empty() && form.omni.is_empty());
-        form.jarvis = " first-fixture ".into();
         assert!(form.credentials().is_none());
+        form.omni = " second-fixture ".into();
+        assert_eq!(form.credentials().unwrap(), ["", "second-fixture"]);
+        form.omni = "  ".into();
+        form.jarvis = " first-fixture ".into();
+        assert_eq!(form.credentials().unwrap(), ["first-fixture", ""]);
         form.omni = "first-fixture".into();
         assert!(form.credentials().is_none());
         form.omni = "second-fixture".into();

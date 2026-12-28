@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-from android_release_smoke import APP, adb, tap
+from android_release_smoke import APP, adb, button, tap
 
 SHOTS = Path('emulator-shots')
 
@@ -80,14 +80,17 @@ def sidebar(nodes):
 
 def check_connect(nodes, invalid=False):
     click(sidebar(nodes), 'Connect')
-    nodes = screen('Connect both providers', 'Import MCP config (optional)')
+    nodes = screen('Choose a provider', 'Import MCP config (optional)')
     keys = [n for n in nodes if n['password'] == 'true' and n['class'] == 'android.widget.EditText']
+    assert button(nodes, 'Load models')['enabled'] == 'true'
+    assert any('One is enough' in node['text'] for node in nodes)
+    assert len([n for n in nodes if n['class'] == 'android.widget.EditText']) == 2, 'Model IDs must come from discovery'
     assert len(keys) == 2 and all(n['text'] in ('', 'JarvisAI API key', 'OmniAI API key') for n in keys)
     if invalid:
         screenshot('04-connect')
-        click(nodes, 'Connect both providers')
-        nodes = screen('Enter a different API key for each provider.')
-        print('PASS: blank masked provider inputs, MCP and local rejection')
+        tap(button(nodes, 'Load models'))
+        nodes = screen('Enter a JarvisAI or OmniAI API key.')
+        print('PASS: either-key setup, no free-text model, blank masked fields, MCP and local rejection')
     click(nodes, 'Back')
     return screen('Open sidebar')
 
@@ -216,7 +219,7 @@ def main(apk, debug_fixture=False):
     nodes = workspace(nodes, 'Codex', 'ChatGPT')
     assert find(nodes, 'Teach me about ') and not find(nodes, 'Example.py')
     click(nodes, 'Send')
-    click(screen('Connect both providers', 'Back'), 'Back')
+    click(screen('Choose a provider', 'Back'), 'Back')
     nodes = screen('Teach me about ')
     print('PASS: independent drafts, disconnected send and workspace switching')
     nodes = workspace(nodes, 'ChatGPT', 'Codex')

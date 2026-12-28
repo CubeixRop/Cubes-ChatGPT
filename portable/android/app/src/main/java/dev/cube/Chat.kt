@@ -118,6 +118,7 @@ class Chat : MobileUi() {
         hideKeyboard()
         drawer.closeDrawer(Gravity.START, false)
         state.error = ""
+        if (state.page == Page.CONNECT && page != Page.CONNECT) state.clearCatalog()
         state.page = page
         draw()
     }

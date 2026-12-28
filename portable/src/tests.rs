@@ -91,9 +91,9 @@ async fn pooled_turns() -> Result<()> {
     Ok(())
 }
 #[tokio::test]
-#[ignore = "requires fresh CUBE_JARVIS and CUBE_OMNI credentials; makes two billable requests"]
+#[ignore = "requires a fresh CUBE_JARVIS or CUBE_OMNI key; makes two billable requests"]
 async fn live_cache() -> Result<()> {
-    let keys = [std::env::var("CUBE_JARVIS")?, std::env::var("CUBE_OMNI")?];
+    let keys = ["CUBE_JARVIS", "CUBE_OMNI"].map(|name| std::env::var(name).unwrap_or_default());
     let p = Pool::open(
         URLS.map(String::from),
         keys,
@@ -101,8 +101,8 @@ async fn live_cache() -> Result<()> {
     )
     .await?;
     ensure!(
-        p.models.iter().all(|m| m.contains(&p.model)),
-        "Select a model present in both catalogs"
+        p.supports(p.pin, &p.model),
+        "Select an available catalog model"
     );
     let mut s = Session::init(p, ":memory:".into(), "no-workspace".into(), "probe".into())?;
     let sink = Output(Mutex::new(String::new()));
@@ -234,12 +234,12 @@ async fn failed_stream_preserves_buffered_text() -> Result<()> {
         http: Client::new(),
         urls: [url, String::new()],
         keys: ["local".into(), String::new()],
-        models: [vec![String::new()], vec![]],
-        model: String::new(),
+        models: [vec!["fixture".into()], vec![]],
+        model: "fixture".into(),
         pin: 0,
     };
     let sink = Output(Mutex::new(String::new()));
-    assert!(p.send(&json!({}), &sink).await.is_err());
+    assert!(p.send(&json!({"model":"fixture"}), &sink).await.is_err());
     fixture.join().unwrap();
     assert_eq!(*sink.0.lock().unwrap(), "first second");
     Ok(())
@@ -471,6 +471,7 @@ async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
 async fn mobile_modes_restore_history_and_isolate_source() -> Result<()> {
     let mut s = local_session(String::new())?;
     let initial = s.pool.model.clone();
+    s.pool.keys[1] = "other-key".into();
     s.pool.models[1] = vec!["other-fixture".into()];
     s.db.execute("INSERT INTO turns(chat,user,answer) VALUES('default','general','hello'),('codex-a','inspect','one'),('codex-a','explain','two')",[])?;
     s.db.execute("INSERT INTO pins VALUES('codex-a',1,'other-fixture')", [])?;
@@ -564,5 +565,144 @@ async fn images_use_selected_catalog_and_no_chat_text() -> Result<()> {
     model.join().unwrap();
     s.switch_chat("codex-a".into(), "src".into())?;
     assert!(s.generate_image("draw a mountain").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn either_provider_alone_uses_only_its_catalog() -> Result<()> {
+    use std::io::{BufRead, BufReader};
+    let unused = TcpListener::bind("127.0.0.1:0")?;
+    let disabled = format!("http://{}", unused.local_addr()?);
+    for active in 0..2 {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let mut urls = [disabled.clone(), disabled.clone()];
+        urls[active] = format!("http://{}", listener.local_addr()?);
+        let mut keys = ["  ".to_owned(), "  ".to_owned()];
+        keys[active] = format!(" key-{active} ");
+        let model = format!("catalog-{active}-{}", listener.local_addr()?.port());
+        let expected = model.clone();
+        let service = thread::spawn(move || {
+            for probe in 0..3 {
+                let (socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut input = BufReader::new(&socket);
+                let mut header = String::new();
+                while !header.ends_with("\r\n\r\n") {
+                    assert!(input.read_line(&mut header).unwrap() > 0);
+                }
+                let lower = header.to_lowercase();
+                assert!(lower.starts_with("get /models "));
+                assert!(lower.contains(&format!("authorization: bearer key-{active}\r\n")));
+                assert_eq!(lower.contains("x-openai-actor-authorization"), active == 0);
+                let catalog = if probe == 0 {
+                    json!({"data":[{"id":" "}, {"id":null}]})
+                } else {
+                    json!({"data":[{"id":expected}]})
+                };
+                reply(socket, "application/json", "", &catalog.to_string());
+            }
+            let (socket, header, body) = receive(&listener);
+            assert!(header.contains(&format!("authorization: bearer key-{active}\r\n")));
+            assert_eq!(body["model"], expected);
+            reply(
+                socket,
+                "text/event-stream",
+                "",
+                r#"data: {"type":"response.completed","response":{"output":[],"usage":{"output_tokens":0}}}
+
+"#,
+            );
+        });
+        assert!(
+            Pool::open(urls.clone(), keys.clone(), String::new())
+                .await
+                .is_err()
+        );
+        assert!(
+            Pool::open(urls.clone(), keys.clone(), "not-in-catalog".into())
+                .await
+                .is_err()
+        );
+        let request = if active == 0 {
+            String::new()
+        } else {
+            model.clone()
+        };
+        let pool = Pool::open(urls, keys, request).await?;
+        assert_eq!(pool.pin, active);
+        assert_eq!(pool.connection_info(), format!("{model} | 1/1 catalog"));
+        assert!(
+            pool.request(active, &json!({"model":"wrong"}))
+                .await
+                .is_err()
+        );
+        let mut session = Session::init(
+            pool,
+            ":memory:".into(),
+            "no-workspace".into(),
+            "default".into(),
+        )?;
+        session.db.execute(
+            "INSERT INTO pins VALUES('codex-only',?,?)",
+            params![active ^ 1, model],
+        )?;
+        session.switch_chat("codex-only".into(), "no-workspace".into())?;
+        assert_eq!(session.pool.pin, active);
+        session
+            .turn("hello".into(), &Output(Mutex::new(String::new())))
+            .await?;
+        service.join().unwrap();
+        eprintln!("PASS: provider {active} only; one matching catalog, pinned route restored");
+    }
+    for keys in [[" ", ""], ["same", " same "]] {
+        assert!(
+            Pool::open(
+                [disabled.clone(), disabled.clone()],
+                keys.map(String::from),
+                String::new()
+            )
+            .await
+            .is_err()
+        );
+    }
+    unused.set_nonblocking(true)?;
+    assert_eq!(
+        unused.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
+fn catalog_picker_only_offers_returned_ids() -> Result<()> {
+    let mut pool = local_session(String::new())?.pool;
+    pool.models = [
+        vec!["6.3 Astra".into(), "6.3 Astra".into()],
+        vec!["6.1 Sol".into()],
+    ];
+    pool.choose("6.3 Astra")?;
+    assert_eq!(pool.catalog_models(), ["6.3 Astra"]);
+    assert!(pool.choose("6.1 Sol").is_err());
+    assert_eq!(pool.model, "6.3 Astra");
+    pool.keys[1] = "enabled".into();
+    pool.models[1] = vec!["6.3 Astra".into(), "second-only".into()];
+    let catalog = Arc::new(Catalog(Mutex::new(Some(pool))));
+    assert_eq!(catalog.models(), ["6.3 Astra", "second-only"]);
+    let client = Cube::new();
+    let info = client.connect(
+        catalog.clone(),
+        "second-only".into(),
+        ":memory:".into(),
+        "no-workspace".into(),
+        "default".into(),
+    );
+    assert_eq!(info, "second-only | 2/2 catalogs");
+    assert_eq!(client.0.lock().unwrap().as_ref().unwrap().pool.pin, 1);
+    assert!(catalog.models().is_empty());
+    eprintln!(
+        "PASS: only 6.3 Astra offered when 6.1 Sol absent; duplicate IDs collapsed; exclusive model routes to second provider"
+    );
     Ok(())
 }

@@ -133,9 +133,34 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
     fun newChat(coding: Boolean = this.coding, project: String? = null) =
         open((if (coding) "codex-" else "chat-") + UUID.randomUUID(), name = project)
 
-    fun connect(jarvis: String, omni: String, preferred: String) {
-        runJob("Could not open the provider catalogs.", {
-            cube.connect(jarvis, omni, preferred, database, folder(chat).apply { mkdirs() }.path, chat)
+    private var catalog: Catalog? = null
+    var availableModels = emptyList<String>()
+        private set
+    fun clearCatalog() {
+        catalog?.close()
+        catalog = null
+        availableModels = emptyList()
+    }
+    fun loadModels(jarvis: String, omni: String) {
+        if (busy || connected) return
+        clearCatalog()
+        runJob("No catalog available. Check your key and connection.", {
+            val discovered = discoverModels(jarvis, omni)
+            discovered to discovered.models()
+        }) { (discovered, models) ->
+            catalog = discovered
+            availableModels = models
+        }
+    }
+    fun connect(selected: String) {
+        if (busy || selected !in availableModels) return
+        val loaded = catalog ?: return
+        catalog = null
+        availableModels = emptyList()
+        runJob("Could not open this conversation. Load the catalog again.", {
+            try {
+                cube.connect(loaded, selected, database, folder(chat).apply { mkdirs() }.path, chat)
+            } finally { loaded.close() }
         }) { result ->
             if (result.startsWith("Error:")) error = result.removePrefix("Error: ")
             else {
@@ -274,6 +299,7 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
     }
     override fun onCleared() {
         closed = true
+        clearCatalog()
         changed = null
         delta = null
         speak = null
