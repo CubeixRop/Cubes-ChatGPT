@@ -1,7 +1,7 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-28)
 
 ## Corpus Check
-- 117 files · ~248,299 words
+- 117 files · ~248,392 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 45 file(s) not represented in the graph (top: .xml 32, (none) 5, .cmd 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `bf150343`
+- Built from commit: `47bb6c3e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 

@@ -204,6 +204,7 @@ def fixture_history():
         db.execute('CREATE TABLE turns(id INTEGER PRIMARY KEY,chat TEXT,user TEXT,answer TEXT,events TEXT DEFAULT "[]")')
         db.executemany('INSERT INTO turns(chat,user,answer) VALUES(?,?,?)', [
             ('default', 'Plan a weekend hike', 'Pack water, a map and a light jacket.'),
+            ('chat-c', 'Plan a picnic', 'Bring sandwiches.'),
             ('chat-b', 'Write a thank-you note', 'Thank you for the trail guide!'),
             ('codex-default', 'Implement cube', 'Here is the function.\n```kotlin\nfun cube(n: Int) = n * n * n\n```'),
         ])
@@ -216,14 +217,22 @@ def fixture_history():
     screenshot('11-transcript')
     click(nodes, 'Save to Library')
     drawer = sidebar(screen('Open sidebar'))
-    assert find(drawer, 'Write a thank-you note') and not find(drawer, 'Implement cube')
+    assert find(drawer, 'Write a thank-you note') and find(drawer, 'Plan a picnic')
+    assert not find(drawer, 'Implement cube')
     screenshot('12-history')
     click(drawer, 'Search chats')
     adb('shell', 'input', 'text', 'thank')
     hide_ime()
     hits = screen('Write a thank-you note', 'thank')
-    assert not find(hits, 'Plan a weekend hike')
-    click(hits, 'Write a thank-you note')
+    # UIAutomator can see the open transcript behind the drawer. Only the matching
+    # history row should remain here; the picnic chat is never in the transcript.
+    assert not find(hits, 'Plan a picnic')
+    search = next(n for n in hits if n['class'] == 'android.widget.EditText' and n['text'] == 'thank')
+    right = int(re.findall(r'\d+', search['bounds'])[2])
+    results = [n for n in hits if int(re.findall(r'\d+', n['bounds'])[2]) <= right
+               and n['text'] in ('Write a thank-you note', 'Plan a weekend hike', 'Plan a picnic')]
+    assert [n['text'] for n in results] == ['Write a thank-you note']
+    click(results, 'Write a thank-you note')
     chat = screen('Thank you for the trail guide!')
     workspace(chat, 'ChatGPT', 'Codex')
     code = screen('Copy code', 'fun cube(n: Int) = n * n * n')
