@@ -1,59 +1,52 @@
-# Cube GPT 1.2.0 portable preview
+# Cube GPT 1.2.0 for Windows and Android
 
 [Windows](#windows) | [Android](#android) | [Try a tool](#on-demand-tools) | [Connect an MCP server](#connect-an-mcp-server) | [Troubleshooting](#troubleshooting)
 
-This preview uses **two different tokens**, one for JarvisAI and one for OmniAI. Each token goes only to its own provider. The preview keeps its own chat history and does not import the [Windows 1.1.9](README.md#windows-119) key library.
+## Download
 
-## Get the preview
+Choose your device below. These are direct downloads from the [public 1.2.0 release](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.0). You do not need a GitHub account or a compiler.
 
-1. Sign in to GitHub and open the [verified 1.2.0 build with on-demand tools](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52271888935).
-2. Under **Artifacts**, download `cube-windows-1.2.0` for Windows x64 or `cube-android-arm64-debug-1.2.0` for Android ARM64. Extract the downloaded ZIP.
-3. Follow the steps for your device. If an artifact has expired, use a [newer successful Portable clients run](https://github.com/CubeixRop/Cubes-ChatGPT/actions?query=branch%3Aportable-shared-core) or the [source build instructions](https://github.com/CubeixRop/Cubes-ChatGPT/blob/portable-shared-core/portable/README.md).
+| Device | Download |
+| --- | --- |
+| Windows x64 | [Cube-GPT-1.2.0-windows-x64.exe](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.0/Cube-GPT-1.2.0-windows-x64.exe) |
+| Android 8.0+ ARM64 | [Cube-GPT-1.2.0-android-arm64.apk](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.0/Cube-GPT-1.2.0-android-arm64.apk) |
+
+The standalone app has its own local chat history. It runs alongside the [managed Windows 1.1.9 app](README.md#windows-119), which uses a separate update channel.
 
 <details>
-<summary>Check the downloaded files (optional)</summary>
+<summary>Verify the download (optional)</summary>
 
-These SHA-256 hashes apply to the **extracted files** from run `52271888935`. In PowerShell, run `Get-FileHash .\desktop.exe` or `Get-FileHash .\app-debug.apk` in the extracted folder.
+Compare the file hash with [SHA256SUMS.txt](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.0/SHA256SUMS.txt). For example, in PowerShell open the download folder and run `Get-FileHash .\Cube-GPT-1.2.0-windows-x64.exe`.
 
 | File | SHA-256 |
 | --- | --- |
-| `desktop.exe` | `9141406adfb4331ff9aa3de9365dca097703352495f7d1a4f7dc94d3fe2cc461` |
-| `app-debug.apk` | `4d08894a82ec537fefa52bd808e3741a86f878d0e661a36b6fe8aa8b65847b87` |
+| Windows EXE | `a154c638cdc176b5493c583161ffece7bfb5dc3d7954bd0a802447258e800de0` |
+| Android APK | `61b0fd24484605ce4fbd2f6e93ba814bf395aa808593ed9c0dc1c56115f90ca5` |
+
+Android release certificate SHA-256: `6e4eb00029b4420b886ec954f9071c186eba2a96dd7d02dd8dea30e78fbce251`.
 
 </details>
 
 ## Windows
 
-1. Open the folder containing `desktop.exe`. Click the address bar, type `powershell`, then press **Enter**.
-2. Paste the block below. Enter each token at its hidden prompt. The script passes tokens to the new app process without putting them in the command text or saving them as permanent Windows environment variables.
+1. Open `Cube-GPT-1.2.0-windows-x64.exe`. Windows may show an unknown publisher because the EXE is not Authenticode signed.
+2. Enter your own **JarvisAI API key** and **OmniAI API key** in the blank, masked fields. Leave **Catalog model (optional)** blank for automatic selection or enter an exact catalog ID.
+3. Click **Connect both providers**. When the model and catalog count appear, type `No tools: reply with the word ready.` and click **Send**.
 
-```powershell
-$start = [System.Diagnostics.ProcessStartInfo]::new()
-$start.FileName = (Resolve-Path .\desktop.exe).Path
-$start.UseShellExecute = $false
-try {
-    foreach ($provider in 'JARVIS', 'OMNI') {
-        $token = Read-Host "$provider token" -AsSecureString
-        $start.EnvironmentVariables["CUBE_$provider"] = [System.Net.NetworkCredential]::new('', $token).Password
-    }
-    [void][System.Diagnostics.Process]::Start($start)
-} finally {
-    Remove-Variable start, token -ErrorAction SilentlyContinue
-}
-```
-
-3. After **Checking both catalogs...**, look for a model ID and a catalog count. `2/2 catalogs` means both providers returned model lists. Type `No tools: reply with the word ready.` and choose **Send**.
-
-For a new conversation, set `$env:CUBE_CHAT = 'second-chat'` before running the block. To request a particular model, also set `CUBE_MODEL` to its exact catalog ID. The default workspace is empty. Set `CUBE_ROOT` only for a source folder whose filenames and selected excerpts you want to share with the model.
+No PowerShell setup is needed. If you already set `CUBE_JARVIS` and `CUBE_OMNI` locally, you can explicitly choose the environment option. Set `CUBE_CHAT` before launching to use a different conversation. The default workspace is empty. Only set `CUBE_ROOT` for a source folder whose filenames and selected excerpts you want to share with the model.
 
 ## Android
 
-1. On an **ARM64 phone running Android 8.0 or later**, open the extracted `app-debug.apk` and follow Android's install prompts. This is a debug build.
-2. Open **Cube GPT**. Enter the JarvisAI and OmniAI tokens in their respective fields. Leave **Catalog model (optional)** blank to let the app choose an available model, or enter a model ID from a provider catalog.
-3. If you have an [MCP config](#connect-an-mcp-server), tap **Import MCP config (optional)** before connecting. You can skip this for ordinary chat.
-4. Tap **Connect both providers**. Once the model and catalog count appear, send `No tools: reply with the word ready.`
+1. Download the APK on your phone. Open it from **Downloads** and tap **Install**. If Android asks, allow the browser or file manager you used to install this APK.
+2. Open **Cube GPT**. Enter your own **JarvisAI API key** and **OmniAI API key**. Leave **Catalog model (optional)** blank to choose automatically, or enter an exact model ID.
+3. If you have an [MCP config](#connect-an-mcp-server), tap **Import MCP config (optional)** before connecting. Skip this for ordinary chat.
+4. Tap **Connect both providers**. Once you see the model and catalog count, send `No tools: reply with the word ready.`
 
-The selected model stays with the conversation. A request can switch providers only if the other catalog lists that same model. Chat history and tool results are stored locally; enter the provider tokens again on the next launch.
+If you have a debug build, its signing key differs from the release key. Save anything you need before uninstalling that build, because uninstalling removes its local data.
+
+## How keys and history work
+
+Each provider receives only its own key. The app stores chat history and tool results locally and asks for keys again on the next launch. `2/2 catalogs` means both providers returned model lists. The selected model stays with the conversation. A request can switch providers only if the other catalog lists the same model.
 
 ## On-demand tools
 
@@ -97,7 +90,7 @@ To disconnect the service, remove `mcp.json` on Windows or use **Remove MCP conf
 
 | Message or symptom | What to check |
 | --- | --- |
-| `Set separate provider credentials` | Both fields must be filled with different tokens. On Windows, launch from the PowerShell block each time. |
+| `Set separate provider credentials` | Use your own two distinct API keys, one for each provider. Both fields start blank on every launch. |
 | `Model absent from catalogs` | Check the exact model ID or leave the optional model blank. |
 | `Saved model unavailable` | Restore access to the saved model. On Windows, a new `CUBE_CHAT` lets you choose a different model. |
 | `MCP ... discovery failed` | Confirm the real server URL, exact tool names and support for unauthenticated Streamable HTTP. Local stdio commands are unsupported. |
