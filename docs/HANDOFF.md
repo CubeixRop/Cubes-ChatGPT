@@ -116,3 +116,9 @@ Based on e2d0ec0 (v1.1.9). New portable/ client and CI, no release version assig
 
 ## 1.2.0 bug-fix build
 The portable-shared-core branch targets 1.2.0 for Windows and Android. Includes stream buffering, chunk tracking and Android setup fixes. Check Actions on the versioned commit for both artifacts. Live cache validation needs fresh local credentials. No publication implied.
+
+## On-demand tools for 1.2.0 (portable-shared-core, c4f86df)
+
+- Desktop and Android share a fixed dispatcher and per-turn menu. The app reads local allowlisted routing hints beside the history database; only matched Streamable HTTP MCP services are initialized. Android can import or remove the optional JSON file. See `portable/README.md` for the schema and limits.
+- Local Windows GNU tests linked with Rust's bundled LLD passed for the shared library and `pc` feature (5 passed each). The loopback test recorded zero MCP requests on ordinary chat or to the unmatched service, one initialization, two list pages and one call. A subsequent selection succeeded offline. The static prefix measured 1,073 tokens; the long two-request fixture used 2,180 + 1,799 input tokens.
+- Historical baseline only: e315894, Actions 52268623319 passed Windows, benchmark and Android jobs including v2 APK signature verification. For the new code verify Actions 52271888935 and both 1.2.0 artifacts. Live cache evidence still requires fresh local provider credentials and the opt-in `live_cache` test; physical Android testing is outstanding. No public release.
