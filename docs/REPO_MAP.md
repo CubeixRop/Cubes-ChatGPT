@@ -143,3 +143,5 @@ The two screenshots/1.1.9-*.png files are actual packaged candidate4 UI captures
 
 ## Portable preview
 portable/README.md covers the Rust session, context and tool modules, Android UniFFI build and Windows desktop. .github/workflows/portable.yml builds the preview without release credentials. This target does not consume broker credentials or signed update metadata.
+
+The 1.2.0 portable clients share `portable/src/instructions.txt` and a stable dispatcher in `portable/src/tools.rs`. `portable/src/mcp.rs` reads a private `mcp.json` beside the database, selects configured operations using only the current message, and manages bounded Streamable HTTP discovery and session reuse. Android `Chat.kt` imports the optional file. `portable/src/tests.rs` exercises provider and MCP isolation, selective loading, dispatch, disabled follow-ups and budgets with loopback fixtures.

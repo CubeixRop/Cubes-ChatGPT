@@ -1,6 +1,6 @@
 # Cube GPT 1.2.0 portable preview
 
-Windows and Android share `src/lib.rs`, `context.rs` and `tools.rs`. This development target is separate from the signed Windows updater. It does not import managed profiles.
+Windows and Android share `src/lib.rs`, `context.rs`, `tools.rs` and `mcp.rs`. This development target is separate from the signed Windows updater. It does not import managed profiles.
 
 ## Windows
 
@@ -11,6 +11,30 @@ The default empty workspace is under `%LOCALAPPDATA%/CubePortable`. Only point `
 ## Android
 
 Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME` and `ANDROID_NDK_HOME`, and run `rustup target add aarch64-linux-android` and `cargo install cargo-ndk --version 4.1.2 --locked`. From Windows run `./android.ps1`. This generates Kotlin bindings, builds the arm64 library and assembles `android/app/build/outputs/apk/debug/app-debug.apk`. Enter separate credentials on device. The debug APK is not a signed distribution release.
+
+## On-demand tools and MCP
+
+The local router reads only the new user message. Ordinary chat has no active tools, does not scan workspace contents and makes no MCP requests. The model sees one fixed `use_tool` dispatcher with `tool_choice: none` until something matches. The input then includes only the selected descriptions and argument schemas (up to three tools, 480 serialized tokens total). Follow-ups disable the dispatcher. Say `no tools` to skip routing, or use an exact built-in name such as `code_search`, `read_lines` or `browser_fetch` if automatic routing misses an intent.
+
+To add Streamable HTTP MCP servers, save `mcp.json` next to the history database (`%LOCALAPPDATA%\CubePortable\mcp.json` on Windows) and reconnect. On Android, use **Import MCP config** before connecting. Example using a placeholder URL; substitute your service's URL and exact tool names:
+
+```json
+{
+  "mcpServers": {
+    "weather": {
+      "url": "https://weather.example/mcp",
+      "tools": {
+        "forecast": ["local weather", "weather forecast"],
+        "alerts": []
+      }
+    }
+  }
+}
+```
+
+`Check local weather in Oslo` selects `forecast`. `@weather/alerts Oslo` selects `alerts`. An empty phrase list means explicit selection only. `@weather` is shorthand for a single-tool server. Explicit mentions override phrase matching across servers. Matching ignores case and punctuation between words. Neither history nor tool results trigger discovery.
+
+Only local routing metadata is read on connect. Cube initializes matching servers on demand, searches up to four `tools/list` pages and caches only selected schemas in the conversation for five minutes. Use HTTPS (loopback HTTP is also supported for local testing). Responses can be JSON or SSE. The client sends no provider authentication headers to MCP servers. This version supports text and structured results from Streamable HTTP servers that do not require client credentials. It does not launch stdio subprocesses. A failed tool call is not replayed.
 
 ## Verification and scope
 

@@ -58,13 +58,13 @@ async fn pooled_turns() -> Result<()> {
     p.pin = 0;
     let mut s = Session::init(p, ":memory:".into(), "no-workspace".into(), "one".into())?;
     let sink = Output(Mutex::new(String::new()));
-    let (body, n) = s.gate(&"你好 🦀".repeat(4000), 2200, 800)?;
+    let (body, n) = s.gate(&"你好 🦀".repeat(4000), &Default::default(), 2200, 800)?;
     assert!(n <= 2200);
     assert_eq!(body["store"], false);
-    let static_tokens = context::count(&format!("{}{}", s.prefix, s.tools));
+    let static_tokens = context::count(&s.prefix);
     eprintln!("static tokens {static_tokens}");
     assert!(static_tokens >= 1024);
-    let (next, m) = s.gate("result", 4000 - n, 600)?;
+    let (next, m) = s.gate("result", &Default::default(), 4000 - n, 600)?;
     assert!(n + m <= 4000);
     assert_eq!(body["instructions"], next["instructions"]);
     assert_eq!(body["tools"], next["tools"]);
@@ -85,7 +85,7 @@ async fn pooled_turns() -> Result<()> {
     );
     let start = std::time::Instant::now();
     for _ in 0..20 {
-        s.gate("short", 2200, 800)?;
+        s.gate("short", &Default::default(), 2200, 800)?;
     }
     eprintln!("warm short gate mean: {:?}", start.elapsed() / 20);
     Ok(())
@@ -110,6 +110,7 @@ async fn live_cache() -> Result<()> {
     for i in 0..2 {
         let (body, n) = s.gate(
             &format!("Reply only with the number {i}. Do not use tools."),
+            &Default::default(),
             2200,
             128,
         )?;
@@ -156,14 +157,16 @@ fn constrained_history() -> Result<()> {
         }
         Ok(ctx)
     };
+    let mut menu = tools::Menu::default();
+    menu.add_builtins(query, &tools::normalize(query));
     let ctx = make_context()?;
     assert!(ctx.contains("User: question 994") && !ctx.contains("User: question 993"));
-    s.gate(&ctx, 2200, 800)?;
+    s.gate(&ctx, &menu, 2200, 800)?;
     let cold = start.elapsed();
     let mut times = Vec::new();
     for _ in 0..25 {
         let t = std::time::Instant::now();
-        let (_, tokens) = s.gate(&make_context()?, 2200, 800)?;
+        let (_, tokens) = s.gate(&make_context()?, &menu, 2200, 800)?;
         ensure!(tokens <= 2200);
         times.push(t.elapsed());
     }
@@ -239,5 +242,228 @@ async fn failed_stream_preserves_buffered_text() -> Result<()> {
     assert!(p.send(&json!({}), &sink).await.is_err());
     fixture.join().unwrap();
     assert_eq!(*sink.0.lock().unwrap(), "first second");
+    Ok(())
+}
+fn local_session(url: String) -> Result<Session> {
+    let p = Pool {
+        http: Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()?,
+        urls: [url, String::new()],
+        keys: ["local".into(), String::new()],
+        models: [vec!["fixture".into()], vec![]],
+        model: "fixture".into(),
+        pin: 0,
+    };
+    Session::init(p, ":memory:".into(), "src".into(), "tools".into())
+}
+fn tool_call(name: &str, args: V) -> V {
+    json!({"type":"function_call","name":"use_tool","arguments":json!({"name":name,"arguments":args}).to_string()})
+}
+#[tokio::test]
+async fn lazy_builtin_menu_and_budget() -> Result<()> {
+    let mut s = local_session(String::new())?;
+    let chat = s.select_tools("Hi, how are you?").await?;
+    assert!(
+        s.select_tools("Write a poem in four lines")
+            .await?
+            .is_empty()
+    );
+    let code = s.select_tools("Where is tool routing defined?").await?;
+    assert!(code.render().contains("code_search"));
+    let web = s.select_tools("Read https://example.org/").await?;
+    let read = s.select_tools("Read lines 1 to 10 of lib.rs").await?;
+    assert!(chat.is_empty() && !web.needs_workspace() && read.needs_workspace());
+    assert!(web.render().contains("browser_fetch") && !web.render().contains("code_search"));
+    assert!(read.render().contains("read_lines") && !read.render().contains("browser_fetch"));
+    let call = tool_call("read_lines", json!({"path":"lib.rs","start":1,"end":2}));
+    assert!(chat.resolve(&call).is_err() && web.resolve(&call).is_err());
+    assert!(
+        read.resolve(&tool_call("read_lines", json!({"path":"lib.rs"})))
+            .is_err()
+    );
+    let (name, args) = read.resolve(&call)?;
+    assert!(s.dispatch(name, &args).await?.contains("use anyhow"));
+    let (a, plain) = s.gate("hello", &chat, 2200, 800)?;
+    let (b, with_tools) = s.gate("hello", &web, 2200, 800)?;
+    let (c, n) = s.gate(&"long input ".repeat(3000), &read, 2200, 800)?;
+    let (d, m) = s.gate(&"tool result ".repeat(3000), &chat, 4000 - n, 500)?;
+    assert_eq!(a["tool_choice"], "none");
+    assert_eq!(b["tool_choice"], "auto");
+    assert_eq!(d["tool_choice"], "none");
+    for body in [&b, &c, &d] {
+        assert_eq!(body["tools"], a["tools"]);
+        assert_eq!(body["instructions"], a["instructions"]);
+    }
+    assert!(plain < with_tools && n + m <= 4000 && n <= 2200);
+    assert!(c["input"].as_str().unwrap().starts_with(&read.render()));
+    eprintln!("plain={plain} fetch={with_tools} max_turn={}+{}", n, m);
+    Ok(())
+}
+
+// Read all bytes, including bodies that arrive separately from the HTTP headers.
+fn receive(server: &TcpListener) -> (std::net::TcpStream, String, V) {
+    use std::io::{BufRead, BufReader};
+    let (socket, _) = server.accept().unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut input = BufReader::new(&socket);
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        assert!(input.read_line(&mut headers).unwrap() > 0);
+    }
+    let headers = headers.to_ascii_lowercase();
+    let n = headers
+        .lines()
+        .find_map(|s| s.strip_prefix("content-length: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut bytes = vec![0; n];
+    input.read_exact(&mut bytes).unwrap();
+    (socket, headers, serde_json::from_slice(&bytes).unwrap())
+}
+fn reply(mut socket: std::net::TcpStream, kind: &str, extra: &str, body: &str) {
+    let status = if body.is_empty() {
+        "202 Accepted"
+    } else {
+        "200 OK"
+    };
+    write!(socket,"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {kind}\r\n{extra}Content-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+}
+#[tokio::test]
+async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
+    let mcp = TcpListener::bind("127.0.0.1:0")?;
+    let other = TcpListener::bind("127.0.0.1:0")?;
+    let provider = TcpListener::bind("127.0.0.1:0")?;
+    let mut s = local_session(format!("http://{}", provider.local_addr()?))?;
+    let config = json!({"mcpServers":{
+        "weather":{"url":format!("http://{}/mcp",mcp.local_addr()?),"tools":{"forecast":["local weather"],"alerts":[]}},
+        "other":{"url":format!("http://{}/mcp",other.local_addr()?),"tools":{"unused":["other service"]}}
+    }});
+    s.mcp = mcp::Registry::parse(config.to_string().as_bytes())?;
+    let sink = Output(Mutex::new(String::new()));
+    let model = thread::spawn(move || {
+        let mut requests = Vec::new();
+        for i in 0..4 {
+            let (socket, headers, body) = receive(&provider);
+            assert!(headers.contains("authorization: bearer local"));
+            assert!(!headers.contains("mcp-session-id"));
+            let input = body["input"].as_str().unwrap();
+            assert!(
+                !input.contains("127.0.0.1")
+                    && !input.contains("alerts")
+                    && !input.contains("unused")
+            );
+            let result = if i == 1 {
+                assert!(input.starts_with("Tool menu: ") && input.contains("mcp/weather/forecast"));
+                json!({"usage":{"output_tokens":90},"output":[tool_call("mcp/weather/forecast",json!({"city":"Oslo"}))]})
+            } else {
+                assert_eq!(body["tool_choice"], "none");
+                assert!(!input.starts_with("Tool menu: "));
+                if i == 2 {
+                    assert!(input.contains("sunny"));
+                    assert_eq!(body["max_output_tokens"], 710);
+                }
+                json!({"usage":{"output_tokens":2},"output":[]})
+            };
+            requests.push(body);
+            let event = json!({"type":"response.completed","response":result});
+            reply(
+                socket,
+                "text/event-stream",
+                "",
+                &format!("data: {event}\n\n"),
+            );
+        }
+        assert_eq!(requests[0]["instructions"], requests[1]["instructions"]);
+        assert_eq!(requests[0]["tools"], requests[1]["tools"]);
+        assert!(
+            context::count(&requests[1].to_string()) + context::count(&requests[2].to_string())
+                <= 4000
+        );
+    });
+    s.turn("Tell me a joke".into(), &sink).await?;
+    assert!(s.select_tools("No tools: local weather").await?.is_empty());
+    mcp.set_nonblocking(true)?;
+    assert_eq!(
+        mcp.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    mcp.set_nonblocking(false)?;
+    let service = thread::spawn(move || {
+        for method in [
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "tools/list",
+            "tools/call",
+        ] {
+            let (socket, headers, msg) = receive(&mcp);
+            assert_eq!(msg["method"], method);
+            assert!(!headers.contains("authorization"));
+            if method != "initialize" {
+                assert!(
+                    headers.contains("mcp-session-id: fixture-id")
+                        && headers.contains("mcp-protocol-version: 2025-06-18")
+                );
+            }
+            let result = match method {
+                "initialize" => json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}),
+                "notifications/initialized" => {
+                    assert!(msg.get("id").is_none());
+                    reply(socket, "application/json", "", "");
+                    continue;
+                }
+                "tools/list" if msg["params"]["cursor"].is_null() => {
+                    json!({"tools":[{"name":"alerts","inputSchema":{"type":"object"}}],"nextCursor":"page2"})
+                }
+                "tools/list" => {
+                    assert_eq!(msg["params"]["cursor"], "page2");
+                    json!({"tools":[{"name":"forecast","description":"Weather","inputSchema":{"type":"object","required":["city"],"properties":{"city":{"type":"string"}}}}]})
+                }
+                _ => {
+                    assert_eq!(
+                        msg["params"],
+                        json!({"name":"forecast","arguments":{"city":"Oslo"}})
+                    );
+                    json!({"content":[{"type":"text","text":"sunny"}]})
+                }
+            };
+            let rpc = json!({"jsonrpc":"2.0","id":msg["id"],"result":result});
+            if method == "tools/call" {
+                reply(socket, "text/event-stream", "", &format!("data: {rpc}\n\n"));
+            } else {
+                reply(
+                    socket,
+                    "application/json",
+                    "Mcp-Session-Id: fixture-id\r\n",
+                    &rpc.to_string(),
+                );
+            }
+        }
+    });
+    s.turn("Check local weather in Oslo".into(), &sink).await?;
+    service.join().unwrap();
+    // The fixture has shut down: rediscovering this tool would now fail.
+    let cached = s
+        .select_tools("@weather/forecast Oslo instead of other service")
+        .await?;
+    assert!(cached.render().contains("mcp/weather/forecast"));
+    assert!(
+        cached
+            .resolve(&tool_call("mcp/weather/alerts", json!({})))
+            .is_err()
+    );
+    s.turn("Thanks".into(), &sink).await?;
+    model.join().unwrap();
+    other.set_nonblocking(true)?;
+    assert_eq!(
+        other.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    eprintln!("MCP: plain=0, other=0, initialize=1, pages=2, calls=1, cached selection=1");
     Ok(())
 }

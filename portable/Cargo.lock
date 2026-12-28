@@ -744,6 +744,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "scraper",
+ "serde",
  "serde_json",
  "tiktoken-rs",
  "tokio",

@@ -2,68 +2,272 @@ use super::*;
 use reqwest::Url;
 use scraper::{Html, Selector};
 use std::process::Command;
-pub fn definitions() -> V {
-    let mut list = vec![];
-    for (name, desc, fields) in [
-        (
-            "code_search",
-            "Find matching source snippets by file glob and regex in a single pass. Use this for unfamiliar symbols and cross-file references.",
-            "pattern query",
-        ),
-        (
-            "fs_glob",
-            "List relative source paths matching a workspace glob. Use ** for recursive matches and narrow the extension where possible.",
-            "pattern",
-        ),
-        (
-            "read_lines",
-            "Read a small inclusive range of numbered lines from one indexed source path. Lines are one-based. Maximum 80 lines.",
-            "path start end",
-        ),
-        (
-            "grep_regex",
-            "Find a regular expression in indexed text. Returns at most fifty matches with one line before and after each hit.",
-            "query",
-        ),
-        (
-            "diff_summary",
-            "Summarize tracked non-whitespace edits by path, changed hunk and enclosing symbol. No patch bodies are returned.",
-            "",
-        ),
-        (
-            "run_lint_test",
-            "Run the configured workspace checks and return exit status plus at most twenty diagnostic lines. Only use when requested.",
-            "",
-        ),
-        (
-            "browser_search",
-            "Find five public web addresses matching a short public query. Do not include private user details or source snippets.",
-            "query",
-        ),
-        (
-            "browser_fetch",
-            "Read public HTTPS content as compact markdown with numbered links. Prefer this method to browser automation.",
-            "url",
-        ),
-        (
-            "browser_click",
-            "Click one CSS selector only when static retrieval indicates a JavaScript-only page. Return updated visible text.",
-            "url selector",
-        ),
-        (
-            "browser_type",
-            "Enter public search text into a CSS selected field on a JavaScript-only page. Do not enter sensitive information.",
-            "url selector text",
-        ),
-    ] {
-        let mut props = json!({});
-        let keys: Vec<_> = fields.split_whitespace().collect();
-        for k in &keys {
-            props[*k] = json!({"type":if matches!(*k,"start"|"end"){"integer"}else{"string"}})
-        }
-        list.push(json!({"type":"function","name":name,"description":desc,"parameters":{"type":"object","properties":props,"required":keys,"additionalProperties":false}}))
+// One stable wire schema. Tool-specific parameters live in the bounded dynamic input.
+pub fn dispatcher() -> &'static V {
+    static WIRE: OnceLock<V> = OnceLock::new();
+    WIRE.get_or_init(|| json!([{
+        "type":"function", "name":"use_tool", "strict":false,
+        "description":"Call one entry from this request's Tool menu.",
+        "parameters":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},
+                      "required":["name","arguments"],"additionalProperties":false}
+    }]))
+}
+
+const BUILTINS: &[(&str, &str, &str)] = &[
+    (
+        "code_search",
+        "Find matching source snippets by file glob and regex in a single pass. Use this for unfamiliar symbols and cross-file references.",
+        "pattern query",
+    ),
+    (
+        "fs_glob",
+        "List relative source paths matching a workspace glob. Use ** for recursive matches and narrow the extension where possible.",
+        "pattern",
+    ),
+    (
+        "read_lines",
+        "Read a small inclusive range of numbered lines from one indexed source path. Lines are one-based. Maximum 80 lines.",
+        "path start end",
+    ),
+    (
+        "grep_regex",
+        "Find a regular expression in indexed text. Returns at most fifty matches with one line before and after each hit.",
+        "query",
+    ),
+    (
+        "diff_summary",
+        "Summarize tracked non-whitespace edits by path, changed hunk and enclosing symbol. No patch bodies are returned.",
+        "",
+    ),
+    (
+        "run_lint_test",
+        "Run the configured workspace checks and return exit status plus at most twenty diagnostic lines. Only use when requested.",
+        "",
+    ),
+    (
+        "browser_search",
+        "Find five public web addresses matching a short public query. Do not include private user details or source snippets.",
+        "query",
+    ),
+    (
+        "browser_fetch",
+        "Read public HTTPS content as compact markdown with numbered links. Prefer this method to browser automation.",
+        "url",
+    ),
+    (
+        "browser_click",
+        "Click one CSS selector only when static retrieval indicates a JavaScript-only page. Return updated visible text.",
+        "url selector",
+    ),
+    (
+        "browser_type",
+        "Enter public search text into a CSS selected field on a JavaScript-only page. Do not enter sensitive information.",
+        "url selector text",
+    ),
+];
+
+#[derive(Default)]
+pub struct Menu(Vec<V>);
+impl Menu {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
-    V::Array(list)
+    pub fn full(&self) -> bool {
+        self.0.len() >= 3
+    }
+    pub fn render(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        format!("Tool menu: {}\n", serde_json::to_string(&self.0).unwrap())
+    }
+    pub fn needs_workspace(&self) -> bool {
+        self.0.iter().any(|v| {
+            matches!(
+                v["name"].as_str(),
+                Some(
+                    "code_search"
+                        | "grep_regex"
+                        | "fs_glob"
+                        | "read_lines"
+                        | "diff_summary"
+                        | "run_lint_test"
+                )
+            )
+        })
+    }
+    pub fn add(&mut self, name: &str, description: &str, parameters: V) -> Result<()> {
+        ensure!(
+            !self.full() && parameters["type"] == "object",
+            "Invalid tool menu"
+        );
+        self.0
+            .push(json!({"name":name,"description":description,"parameters":parameters}));
+        // Count JSON escaping too. Never clip a parameter schema midway through a field.
+        if context::count(&V::String(self.render()).to_string()) > 480 {
+            self.0.pop();
+            bail!("Tool menu too large; narrow the request");
+        }
+        Ok(())
+    }
+    pub fn resolve(&self, item: &V) -> Result<(&str, V)> {
+        ensure!(item["name"] == "use_tool", "Unknown dispatcher");
+        let mut call: V = serde_json::from_str(item["arguments"].as_str().unwrap_or_default())?;
+        let spec = self
+            .0
+            .iter()
+            .find(|v| v["name"] == call["name"])
+            .ok_or_else(|| anyhow::anyhow!("Tool not selected for this turn"))?;
+        let args = call["arguments"].take();
+        let params = &spec["parameters"];
+        let fields = args
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("Expected tool arguments"))?;
+        for key in params["required"].as_array().into_iter().flatten() {
+            ensure!(
+                fields.contains_key(key.as_str().unwrap_or_default()),
+                "Missing tool argument"
+            );
+        }
+        for (key, value) in fields {
+            let field = &params["properties"][key];
+            ensure!(
+                !field.is_null() || params["additionalProperties"] != false,
+                "Unexpected tool argument"
+            );
+            let correct_type = match field["type"].as_str() {
+                Some("integer") => value.is_i64() || value.is_u64(),
+                Some("string") => value.is_string(),
+                Some("boolean") => value.is_boolean(),
+                Some("number") => value.is_number(),
+                Some("array") => value.is_array(),
+                Some("object") => value.is_object(),
+                _ => true,
+            };
+            ensure!(correct_type, "Wrong tool argument type");
+        }
+        Ok((spec["name"].as_str().unwrap(), args))
+    }
+
+    pub fn add_builtins(&mut self, query: &str, words: &str) {
+        let has = |choices: &str| {
+            choices
+                .split('|')
+                .any(|term| words.contains(&format!(" {term} ")))
+        };
+        let url = query.contains("https://");
+        let source = has(
+            "workspace|repository|repo|codebase|source|function|symbol|class|implementation|defined|definition|code search|code|bug|bugs|references",
+        );
+        let path = query.split_whitespace().any(|s| {
+            s.trim_end_matches(['.', ',', ':'])
+                .rsplit_once('.')
+                .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+        });
+        let read = has("read file|show file|open file|read lines|show lines")
+            || (has("read|open|show|lines") && path);
+        let glob = has("files|glob|directories|paths") && has("find|list|show|glob|which|matching");
+        let grep = has("grep|regexp|regex") && has("search|find|match|grep|run");
+        let interact = cfg!(feature = "pc") && url && has("click|type|fill");
+        for &(name, desc, fields) in BUILTINS {
+            if self.full() {
+                break;
+            }
+            let explicit = has(name);
+            let enabled = match name {
+                "code_search" => {
+                    explicit
+                        || (!glob
+                            && !grep
+                            && !read
+                            && source
+                            && has(
+                                "where|find|search|locate|inspect|review|trace|fix|implement|defined|references|code search",
+                            ))
+                }
+                "fs_glob" => explicit || glob,
+                "read_lines" => explicit || (read && !url),
+                "grep_regex" => explicit || grep,
+                "diff_summary" => {
+                    !cfg!(target_os = "android")
+                        && (explicit
+                            || has(
+                                "diff|what changed|review changes|local changes|uncommitted changes",
+                            ))
+                }
+                "run_lint_test" => {
+                    !cfg!(target_os = "android")
+                        && std::env::var("CUBE_TRUST_CHECKS").as_deref() == Ok("1")
+                        && (explicit
+                            || has(
+                                "run tests|run the tests|run checks|cargo test|cargo clippy|run lint",
+                            ))
+                }
+                "browser_search" => {
+                    explicit
+                        || has(
+                            "web search|search the web|search online|look up|search web|find online|latest news|browse the web",
+                        )
+                }
+                "browser_fetch" => explicit || (url && !interact),
+                "browser_click" => cfg!(feature = "pc") && (explicit || interact && has("click")),
+                "browser_type" => {
+                    cfg!(feature = "pc") && (explicit || interact && has("type|fill"))
+                }
+                _ => false,
+            };
+            if !enabled {
+                continue;
+            }
+            let mut props = json!({});
+            let keys: Vec<_> = fields.split_whitespace().collect();
+            for k in &keys {
+                props[*k] = json!({"type":if matches!(*k,"start"|"end"){"integer"}else{"string"}});
+            }
+            let params = json!({"type":"object","properties":props,"required":keys,"additionalProperties":false});
+            if self.add(name, desc, params).is_err() {
+                break;
+            }
+        }
+    }
+}
+
+pub fn normalize(text: &str) -> String {
+    let words = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(" {} ", words.to_lowercase())
+}
+impl Session {
+    pub async fn select_tools(&mut self, user: &str) -> Result<Menu> {
+        let mut menu = Menu::default();
+        let query = normalize(user);
+        if [
+            " no tools ",
+            " without tools ",
+            " do not use tools ",
+            " don t use tools ",
+        ]
+        .iter()
+        .any(|s| query.contains(s))
+        {
+            return Ok(menu);
+        }
+        self.mcp
+            .select(&self.pool.http, user, &query, &mut menu)
+            .await?;
+        menu.add_builtins(user, &query);
+        Ok(menu)
+    }
+    pub async fn dispatch(&mut self, name: &str, args: &V) -> Result<String> {
+        if let Some(remote) = name.strip_prefix("mcp/") {
+            let text = self.mcp.call(&self.pool.http, remote, args).await?;
+            return Ok(compact(&text, 2000));
+        }
+        self.run(name, args).await
+    }
 }
 fn compact(s: &str, n: usize) -> String {
     let id = blake3::hash(s.as_bytes()).to_hex();

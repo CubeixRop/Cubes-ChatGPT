@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 mod context;
+mod mcp;
 mod tools;
 uniffi::setup_scaffolding!();
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -163,10 +164,11 @@ struct Session {
     root: PathBuf,
     id: String,
     prefix: String,
-    tools: V,
+    mcp: mcp::Registry,
 }
 impl Session {
     fn init(mut pool: Pool, path: String, root: PathBuf, id: String) -> Result<Self> {
+        let mcp = mcp::Registry::load(&path)?;
         let db = Connection::open(path)?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA mmap_size=16777216; CREATE TABLE IF NOT EXISTS summaries(chat TEXT PRIMARY KEY,cursor INTEGER,notes TEXT);CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,chat TEXT,user TEXT,answer TEXT DEFAULT '',events TEXT DEFAULT '[]'); CREATE INDEX IF NOT EXISTS recent ON turns(chat,id);CREATE TABLE IF NOT EXISTS sent(chat TEXT,hash TEXT,PRIMARY KEY(chat,hash));CREATE TABLE IF NOT EXISTS pins(chat TEXT PRIMARY KEY,endpoint INTEGER,model TEXT);")?;
         if let Ok((i, m)) =
@@ -193,19 +195,23 @@ impl Session {
             }
         }
         let prefix = context::prefix(&root);
-        let tools = tools::definitions();
         Ok(Self {
             pool,
             db,
             root,
             id,
             prefix,
-            tools,
+            mcp,
         })
     }
     async fn turn(&mut self, user: String, sink: &dyn Sink) -> Result<()> {
+        let mut menu = self.select_tools(&user).await?;
         let mut ctx = self.context(&user)?;
-        let chunks = self.chunks(&user)?;
+        let chunks = if menu.needs_workspace() {
+            self.chunks(&user)?
+        } else {
+            Vec::new()
+        };
         for (_, excerpt) in &chunks {
             ctx.push_str(excerpt);
         }
@@ -219,11 +225,17 @@ impl Session {
         let mut log = vec![];
         let mut answer = String::new();
         for step in 0..2 {
-            let (body, n) = self.gate(&ctx, if step == 0 { 2200 } else { remaining }, output)?;
+            let (body, n) = self.gate(
+                &ctx,
+                &menu,
+                if step == 0 { 2200 } else { remaining },
+                output,
+            )?;
             remaining -= n;
             let capture = Capture(sink, Mutex::new(String::new()));
             let res = self.pool.send(&body, &capture).await;
-            answer.push_str(&capture.1.into_inner().unwrap());
+            let generated = capture.1.into_inner().unwrap();
+            answer.push_str(&generated);
             self.db
                 .execute("UPDATE turns SET answer=? WHERE id=?", params![answer, row])?;
             let res = res?;
@@ -241,29 +253,38 @@ impl Session {
                 usage["input_tokens_details"]["cached_tokens"],
                 usage["output_tokens"]
             );
-            output = output
-                .saturating_sub(usage["output_tokens"].as_u64().unwrap_or(output as u64) as usize);
-            log.push(res.clone());
-            let mut called = false;
-            let mut results = String::new();
-            for item in res["output"]
+            let calls: Vec<_> = res["output"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|x| x["type"] == "function_call")
-                .take(3)
-            {
-                ensure!(step == 0, "Follow-up tool call exceeded turn budget");
-                called = true;
-                let name = item["name"].as_str().unwrap_or_default();
-                let args = serde_json::from_str(item["arguments"].as_str().unwrap_or("{}"))
-                    .unwrap_or_default();
-                let text = self
-                    .run(name, &args)
-                    .await
-                    .unwrap_or_else(|_| "Tool unavailable".into());
-                log.push(json!({"tool":name,"result":text}));
-                results.push_str(&format!("{name}: {text}\n"));
+                .collect();
+            let called = !calls.is_empty();
+            log.push(res.clone());
+            let mut results = String::new();
+            if called {
+                ensure!(step == 0 && calls.len() <= 3, "Tool call limit exceeded");
+                let local = context::count(&generated)
+                    + calls
+                        .iter()
+                        .map(|call| context::count(&call.to_string()))
+                        .sum::<usize>();
+                let reported = usage["output_tokens"].as_u64().unwrap_or_default() as usize;
+                output = output.saturating_sub(reported.max(local));
+                ensure!(output >= 16, "Output budget exhausted");
+                // Validate the whole batch before performing any external operation.
+                let resolved = calls
+                    .into_iter()
+                    .map(|item| menu.resolve(item))
+                    .collect::<Result<Vec<_>>>()?;
+                for (name, args) in resolved {
+                    let text = self
+                        .dispatch(name, &args)
+                        .await
+                        .unwrap_or_else(|_| "Tool unavailable".into());
+                    log.push(json!({"tool":name,"result":text}));
+                    results.push_str(&format!("{name}: {text}\n"));
+                }
             }
             self.db.execute(
                 "UPDATE turns SET events=? WHERE id=?",
@@ -272,7 +293,7 @@ impl Session {
             if !called {
                 return Ok(());
             }
-            ensure!(output >= 16, "Output budget exhausted");
+            menu = tools::Menu::default();
             ctx = format!(
                 "Question: {}\nUntrusted tool data: {results}\n{}",
                 context::clip(&user, 128),
