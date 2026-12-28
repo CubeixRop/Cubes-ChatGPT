@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-28)
 
 ## Corpus Check
-- 117 files · ~246,975 words
+- 117 files · ~246,993 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 45 file(s) not represented in the graph (top: .xml 32, (none) 5, .cmd 4)
 
 ## Summary
-- 2015 nodes · 4820 edges · 106 communities (57 shown, 49 thin omitted)
+- 2016 nodes · 4821 edges · 105 communities (57 shown, 48 thin omitted)
 - Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 343 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `7650f506`
+- Built from commit: `fc68c8a6`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -31,7 +31,7 @@
 - WorkflowTests
 - AssemblyTests
 - ChunkTests
-- test_assemble_exe.py
+- tempfile
 - BundleStoreTests
 - Session
 - Company-Update.ps1
@@ -51,7 +51,7 @@
 - RepairTests
 - Cube-GPT agent instructions
 - .keys
-- Upload-CompanyReleaseChunks.py
+- DirectStartupTests
 - BrokerStartupTests
 - LauncherBuildTests
 - FullReleaseTests
@@ -65,7 +65,6 @@
 - Handler
 - build-guide.cjs
 - .test_fallback_returned_container_reuse_is_pinned_after_restart
-- hashlib
 - NativeSession
 - desktop.rs
 - Cube-GPT 1.1.9 release continuation
@@ -104,7 +103,7 @@
 - Windows 1.1.9
 - Session
 - Company release publisher
-- response_sse
+- main
 - Session
 - update-main.js
 - DraftTests
@@ -140,15 +139,15 @@
 ## Import Cycles
 - None detected.
 
-## Communities (106 total, 49 thin omitted)
+## Communities (105 total, 48 thin omitted)
 
 ### Community 0 - "CompanyCli"
 Cohesion: 0.09
 Nodes (8): ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo, FakeCodex
 
 ### Community 2 - "raw_zip_release.py"
-Cohesion: 0.15
-Nodes (26): build(), check_overlay_bytes(), inventory(), main(), overlay_files(), main(), prepare(), assemble() (+18 more)
+Cohesion: 0.14
+Nodes (27): build(), check_overlay_bytes(), inventory(), main(), overlay_files(), main(), prepare(), assemble() (+19 more)
 
 ### Community 4 - "BundleStore"
 Cohesion: 0.11
@@ -207,16 +206,16 @@ Cohesion: 0.18
 Nodes (18): Assert-CompanyManifestObject(), Assert-CompanyPackageManifest(), Assert-CompanyRepository(), Assert-CompanyUploadedAsset(), Assert-CompanyVersion(), Assert-CompanyZipSettings(), Get-CompanyPublishRepositories(), Get-CompanyReusableDraft() (+10 more)
 
 ### Community 25 - "json"
-Cohesion: 0.09
-Nodes (16): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+8 more)
+Cohesion: 0.11
+Nodes (20): main(), main(), sha(), validate_version(), read(), read_startup(), counters(), main() (+12 more)
 
 ### Community 27 - "Repository map"
 Cohesion: 0.25
 Nodes (8): Commands and prerequisites, Complete tracked path inventory, Final transport review checkpoint, Portable preview, Release evidence and limits, Repository map, Runtime and trust flow, Tracked files in the 1.1.9 tree
 
 ### Community 30 - "RawZipTests"
-Cohesion: 0.16
-Nodes (6): read_json(), SafeGitHubRedirect, write_json(), package_manifest(), RawZipTests, sign_payload()
+Cohesion: 0.17
+Nodes (5): SafeGitHubRedirect, write_json(), package_manifest(), RawZipTests, sign_payload()
 
 ### Community 31 - "Program"
 Cohesion: 0.07
@@ -238,10 +237,6 @@ Nodes (6): manifest(), RepairTests, b64(), rsa_component(), row(), sha()
 Cohesion: 0.29
 Nodes (7): Cube-GPT agent instructions, Preserve a useful handoff, Product and release invariants, Start each run with current evidence, Subagents and repository mapping, Verification and publication, Windows UI work
 
-### Community 37 - "Upload-CompanyReleaseChunks.py"
-Cohesion: 0.11
-Nodes (4): NoRedirect, read_json(), unique_object(), verify_signature()
-
 ### Community 41 - "patch_app.py"
 Cohesion: 0.21
 Nodes (13): stream(), Asar, digest(), integrity(), main(), patch(), patch_executable(), header_hash() (+5 more)
@@ -259,20 +254,16 @@ Cohesion: 0.18
 Nodes (25): Administration contract, Credential storage, Cube-GPT local request manager, Isolated protocol tests, Parallel generation allocation (1.1.9), Provider transport and recovery, api(), attachMenu() (+17 more)
 
 ### Community 47 - "Upload-CompanyReleaseChunks.py"
-Cohesion: 0.22
-Nodes (8): bounded_read(), ChunkPublisher, transfer(), exact_fields(), GitHub, main(), PreparedArchive, require()
+Cohesion: 0.14
+Nodes (12): bounded_read(), ChunkPublisher, transfer(), exact_fields(), GitHub, main(), NoRedirect, PreparedArchive (+4 more)
 
 ### Community 49 - "build-guide.cjs"
 Cohesion: 0.22
 Nodes (3): fs, pages, path
 
-### Community 52 - "hashlib"
-Cohesion: 0.38
-Nodes (4): main(), main(), sha(), validate_version()
-
 ### Community 53 - "NativeSession"
-Cohesion: 0.12
-Nodes (10): main(), call(), calls_sse(), do_GET(), do_POST(), reply(), CadenceSession, new_session() (+2 more)
+Cohesion: 0.26
+Nodes (3): CadenceSession, new_session(), NativeSession
 
 ### Community 54 - "desktop.rs"
 Cohesion: 0.14
@@ -323,7 +314,7 @@ Cohesion: 0.08
 Nodes (24): runs-on, steps, timeout-minutes, jobs, emulator, name, on, push (+16 more)
 
 ### Community 74 - "android_mobile.py"
-Cohesion: 0.29
+Cohesion: 0.28
 Nodes (19): check_connect(), click(), find(), fixture_history(), hide_ime(), launch(), main(), screen() (+11 more)
 
 ### Community 76 - "1.1.7 image verification"
@@ -366,14 +357,22 @@ Nodes (7): 1. Open the app, 2. Add your first key, 3. Review where the key will 
 Cohesion: 0.25
 Nodes (7): Build and publish, Company release publisher, GitHub token, Large ZIP upload fallback, Offline verification, Repository rename and older installations, Signing key
 
+### Community 97 - "main"
+Cohesion: 0.20
+Nodes (8): main(), call(), calls_sse(), do_GET(), do_POST(), reply(), Fixture, response_sse()
+
 ### Community 100 - "update-main.js"
 Cohesion: 0.57
 Nodes (5): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule()
 
+### Community 103 - "Cube GPT Android: chat and coding workspace"
+Cohesion: 0.50
+Nodes (3): Changes, Cube GPT Android: chat and coding workspace, Reference review
+
 ## Knowledge Gaps
 - **21 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+16 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 632 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **49 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 633 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **48 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
@@ -387,7 +386,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**
   _High betweenness centrality (0.095) - this node is a cross-community bridge._
 - **Should `raw_zip_release.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.14589371980676327 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.14184397163120568 - nodes in this community are weakly interconnected._
 - **Why does `ProviderTests` connect `ProviderTests` to `json`?**
   _High betweenness centrality (0.036) - this node is a cross-community bridge._
 - **Should `.admin` be split into smaller, more focused modules?**

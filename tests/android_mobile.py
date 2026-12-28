@@ -92,62 +92,45 @@ def check_connect(nodes, invalid=False):
 
 
 def source(nodes):
+    # Use the primary storage provider, not the virtual Downloads collection. On Android 11
+    # an adb-pushed Downloads row can be highlighted without a readable document grant.
     with tempfile.TemporaryDirectory() as work:
         file = Path(work, 'Example.py')
         file.write_text('def cube(n): return n ** 3\n', encoding='utf-8')
-        adb('push', str(file), '/sdcard/Download/Example.py')
-    adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d',
-        'file:///sdcard/Download/Example.py')
+        adb('shell', 'mkdir', '-p', '/sdcard/Documents')
+        adb('push', str(file), '/sdcard/Documents/Example.py')
     click(nodes, 'Add project files')
     click(screen('Choose source file'), 'Choose source file')
-    picker = ui()
-    if not find(picker, 'Example.py', None):
-        roots = next((n for n in picker if n['content-desc'] in ('Show roots', 'Open navigation drawer', 'Navigate up')), None)
-        if roots:
-            tap(roots)
-            picker = ui()
-        if find(picker, 'Downloads', None):
-            click(picker, 'Downloads', None)
-    # DocumentsUI's grid title isn't the file action. Choose the actual row in list mode.
+    picker = screen('Show roots', package=None)
+    click(picker, 'Show roots', None)
+    roots = ui()
+    primary = next((n for n in roots if n['text'].lower() in ('internal storage', 'internal shared storage')
+                    or 'sdk_gphone' in n['text'].lower() or 'sdk built for' in n['text'].lower()
+                    or 'pixel' in n['text'].lower() or 'android sdk' in n['text'].lower()), None)
+    if primary is None:
+        # Some DocumentsUI versions name the device after the product model.
+        model = adb('shell', 'getprop', 'ro.product.model')
+        primary = find(roots, model, None)
+    assert primary, [n['text'] for n in roots if n['text']]
+    print('DocumentsUI primary storage:', primary['text'])
+    tap(primary)
+    picker = screen('Documents', package=None)
+    # Click the directory, not a file-type filter in the toolbar.
+    documents = [n for n in picker if n['text'] == 'Documents']
+    tap(max(documents, key=lambda n: int(re.findall(r'[0-9]+', n['bounds'])[1])))
     picker = screen('Example.py', package=None)
-    switch = find(picker, 'List view', None)
-    if switch:
-        tap(switch)
-        picker = screen('Example.py', 'Grid view', package=None)
-    # On some API 30 emulator images the first tap only highlights a file.
-    # Exercise full touch gestures and keyboard activation, checking the foreground each time.
-    for action in ('touch', 'double tap', 'center', 'select', 'open'):
-        name = find(picker, 'Example.py', None)
-        if not name or name['package'] == APP:
-            break
-        x1, y1, x2, y2 = map(int, re.findall(r'[0-9]+', name['bounds']))
-        x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
-        print('DocumentsUI:', action, name['bounds'], name['enabled'])
-        if action == 'touch':
-            adb('shell', 'input', 'touchscreen', 'swipe', x, y, x, y, '120')
-        elif action == 'double tap':
-            # Issue both taps on the emulator, without a host UI dump in between.
-            adb('shell', 'input', 'touchscreen', 'tap', x, y)
-            adb('shell', 'input', 'touchscreen', 'tap', x, y)
-        elif action == 'center':
-            adb('shell', 'input', 'keyevent', 'KEYCODE_DPAD_CENTER')
-        elif action == 'select':
-            adb('shell', 'input', 'touchscreen', 'swipe', x, y, x, y, '850')
-        else:
-            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
-        picker = ui()
-        if find(picker, 'Review these files'):
-            break
-        confirm = next((n for n in picker if n['package'] == name['package'] and
-                        n['text'].casefold() in ('open', 'select') and n['enabled'] == 'true'), None)
+    screenshot('document-picker')
+    click(picker, 'Example.py', None)
+    picker = ui()
+    if not find(picker, 'Review these files'):
+        # In selection mode the system sheet has a separate confirmation action.
+        confirm = next((n for n in picker if n['text'].casefold() in ('open', 'select')
+                        and n['package'] != APP and n['enabled'] == 'true'), None)
         if confirm:
             tap(confirm)
-            break
-    try:
-        nodes = screen('Remove Example.py', 'Review these files')
-    except AssertionError:
-        print(adb('logcat', '-d', '-t', '200', '-s', 'DocumentsUI', 'DocumentsActivity', 'Files', 'ActivityTaskManager', 'AndroidRuntime')[-3000:])
-        raise
+        elif find(picker, 'Example.py', None):
+            click(picker, 'Example.py', None)
+    nodes = screen('Remove Example.py', 'Review these files')
     screenshot('06-codex-source')
     click(nodes, 'Back')
     print('PASS: Android document picker imported a real Python source file')
@@ -180,7 +163,7 @@ def fixture_history():
     click(drawer, 'Search chats')
     adb('shell', 'input', 'text', 'thank')
     hide_ime()
-    hits = screen('Write a thank-you note')
+    hits = screen('Write a thank-you note', 'thank')
     assert not find(hits, 'Plan a weekend hike')
     click(hits, 'Write a thank-you note')
     chat = screen('Thank you for the trail guide!')
