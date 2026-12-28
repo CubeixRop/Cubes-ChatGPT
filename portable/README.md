@@ -14,13 +14,14 @@ Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME
 
 ### Android release APK
 
-The release file is a standalone `Cube-GPT-1.2.0-android-arm64.apk` for Android 8.0 or later. On the signing machine, download the **unsigned** candidate from a successful build, verify the extracted SHA-256 against that run and use Android SDK Build Tools 35.0.0. Use the same private Android release keystore and alias for every upgrade. Keep the keystore outside the repository. `apksigner` prompts for passwords interactively.
+The release file is a standalone `Cube-GPT-1.2.0-android-arm64.apk` for Android 8.0 or later. On the signing machine, download the **unsigned** candidate from a successful build, verify the extracted SHA-256 against that run and use Android SDK Build Tools 35.0.0. Use the same private Android release keystore and alias for every upgrade. Keep the keystore outside the repository. The original Windows signing account can use its DPAPI-protected password file. For a recovered keystore, omit `-PasswordFile` and enter the recovery password at the `apksigner` prompt.
 
 ```powershell
-./sign-android.ps1 -Apk .\app-release-unsigned.apk -Keystore $env:CUBE_ANDROID_KEYSTORE -KeyAlias $env:CUBE_ANDROID_ALIAS
+$publisher = Join-Path $env:LOCALAPPDATA 'CubePortable-Publisher'
+./sign-android.ps1 -Apk .\app-release-unsigned.apk -Keystore "$publisher\release.p12" -KeyAlias cube-gpt-android -PasswordFile "$publisher\release-password.dpapi"
 ```
 
-Compare the printed signing certificate SHA-256 with the publisher record before distribution. The debug APK uses a different identity; it cannot update a release install. Use an isolated test device for debug builds.
+The script verifies the Android signing certificate SHA-256 (`6e4eb00029b4420b886ec954f9071c186eba2a96dd7d02dd8dea30e78fbce251`) before saving the APK. Keep a separate encrypted recovery copy of the keystore. The Windows-protected password file alone will not work on a new PC. The debug APK uses a different identity; it cannot update a release install. Use an isolated test device for debug builds.
 
 ## On-demand tools and MCP
 

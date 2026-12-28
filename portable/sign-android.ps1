@@ -1,12 +1,14 @@
-# Offline signing only. Passwords are entered directly into the Android SDK tool.
+# Offline signing only. Use a protected local password file or the Android SDK prompt.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Apk,
     [Parameter(Mandatory)][string]$Keystore,
     [Parameter(Mandatory)][string]$KeyAlias,
+    [string]$PasswordFile,
     [string]$SdkRoot = $env:ANDROID_HOME
 )
 $ErrorActionPreference = 'Stop'
+$certificatePin = '6e4eb00029b4420b886ec954f9071c186eba2a96dd7d02dd8dea30e78fbce251'
 if (!$SdkRoot) { throw 'Set ANDROID_HOME to your Android SDK.' }
 $tools = Join-Path $SdkRoot 'build-tools\35.0.0'
 $aapt = Join-Path $tools 'aapt.exe'
@@ -28,10 +30,25 @@ try {
     $signed = Join-Path $tmp.FullName 'signed.apk'
     & $align -P 16 4 $inputApk $aligned
     if ($LASTEXITCODE) { throw 'Alignment failed.' }
-    & $signer sign --ks $Keystore --ks-key-alias $KeyAlias --out $signed $aligned
+    $signArgs = @('sign', '--ks', $Keystore, '--ks-key-alias', $KeyAlias, '--out', $signed)
+    if ($PasswordFile) {
+        # Only the signer reads the password from stdin. Never pass it as a command argument.
+        $secret = ConvertTo-SecureString (Get-Content -LiteralPath $PasswordFile -Raw)
+        try {
+            [Net.NetworkCredential]::new('', $secret).Password | & $signer @signArgs --ks-pass stdin $aligned
+        } finally {
+            $secret.Dispose()
+        }
+    } else {
+        & $signer @signArgs $aligned
+    }
     if ($LASTEXITCODE) { throw 'Signing failed.' }
     $verified = & $signer verify --verbose --print-certs $signed
     if ($LASTEXITCODE -or !($verified -match 'Verified using v2 scheme .*: true') -or ($verified -match 'CN=Android Debug')) { throw 'Release signature verification failed.' }
+    $certificates = @($verified -match '^Signer #\d+ certificate SHA-256 digest:')
+    if ($certificates.Count -ne 1 -or $certificates[0].Trim() -ine "Signer #1 certificate SHA-256 digest: $certificatePin") {
+        throw 'Wrong Android signing certificate. The APK would not update existing installations.'
+    }
     $verified | Select-String 'certificate SHA-256 digest|Verified using v2'
     & $align -c -P 16 4 $signed
     if ($LASTEXITCODE) { throw 'Signed APK alignment failed.' }
