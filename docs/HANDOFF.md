@@ -1,3 +1,7 @@
+## Standalone v1.2.0 published - December 28, 2026
+
+The public v1.2.0 release targets 92b3ffe on portable-shared-core. The compiled sources match Actions run 52276393879 (6335b4f). The release has a Windows x64 EXE, a release-signed ARM64 APK and SHA256SUMS.txt. Use the versioned links in `docs/portable-1.2.0.md`. The Latest pointer stays on managed v1.1.9 because installed Windows clients resolve company-update.json from that endpoint. The following preview and pre-publication notes are historical. Keep test credentials out of all downloads and repository files.
+
 ## Tutorial update - December 28, 2026
 
 GitHub lists v1.1.9 as the published Windows release. The earlier pre-publication notes below are historical. Actions 52271888935 passed Windows, Android and benchmark jobs on c4f86df. The Windows x64 GUI header and Android ARM64 contents were checked; the APK passed v2 signature verification. Extracted hashes are in `docs/portable-1.2.0.md`. The tutorial update starts at main e2d0ec0 and is shared with portable-shared-core (preview implementation c4f86df). Start at `docs/README.md`; verify preview steps against the portable branch and successful Actions builds. For later updates, confirm release and artifact names, check links and keep the illustrated setup matched to the relevant version.

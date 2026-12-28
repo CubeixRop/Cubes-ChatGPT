@@ -1,14 +1,14 @@
 # Cube-GPT setup guide
 
-Choose the guide that matches the file you downloaded.
+[Download 1.2.0](portable-1.2.0.md#download) or choose the guide that matches your file.
 
 | File | Start here |
 | --- | --- |
 | `Cube-GPT-1.1.9-win-x64.exe` or the full installation ZIP | [Windows 1.1.9](#windows-119) |
-| `desktop.exe` | [Windows 1.2.0 preview](portable-1.2.0.md#windows) |
-| `app-debug.apk` | [Android 1.2.0 preview](portable-1.2.0.md#android) |
+| `Cube-GPT-1.2.0-windows-x64.exe` | [Windows 1.2.0](portable-1.2.0.md#windows) |
+| `Cube-GPT-1.2.0-android-arm64.apk` | [Android 1.2.0](portable-1.2.0.md#android) |
 
-Already connected to the preview? [Try a built-in tool or connect an MCP server](portable-1.2.0.md#on-demand-tools).
+Already connected to 1.2.0? [Try a built-in tool or connect an MCP server](portable-1.2.0.md#on-demand-tools).
 
 ## Windows 1.1.9
 
