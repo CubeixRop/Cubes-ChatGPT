@@ -98,7 +98,7 @@ impl eframe::App for Chat {
             ui.add_space(10.);
         });
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Cube GPT");
+            ui.heading(concat!("Cube GPT ", env!("CARGO_PKG_VERSION")));
             ui.separator();
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)

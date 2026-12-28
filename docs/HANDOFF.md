@@ -113,3 +113,6 @@ No publication action remains for 1.1.8 after this verification. New work should
 
 ## Portable preview on portable-shared-core
 Based on e2d0ec0 (v1.1.9). New portable/ client and CI, no release version assigned. See portable/README.md for setup, test commands and limitations. Check Actions and run real device and cache validation before distribution.
+
+## 1.2.0 bug-fix build
+The portable-shared-core branch targets 1.2.0 for Windows and Android. Includes stream buffering, chunk tracking and Android setup fixes. Check Actions on the versioned commit for both artifacts. Live cache validation needs fresh local credentials. No publication implied.

@@ -14,8 +14,8 @@ android {
         applicationId = "dev.cube.portable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 10200
+        versionName = "1.2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 }

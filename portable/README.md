@@ -1,4 +1,4 @@
-# Cube GPT portable preview
+# Cube GPT 1.2.0 portable preview
 
 Windows and Android share `src/lib.rs`, `context.rs` and `tools.rs`. This development target is separate from the signed Windows updater. It does not import managed profiles.
 
