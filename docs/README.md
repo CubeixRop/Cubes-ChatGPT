@@ -1,8 +1,44 @@
-# Cube-GPT picture guide
+# Cube-GPT setup guide
 
-Start with [the illustrated 1.1.8 guide to Astra, Persistent and API keys](../README.md#set-up-astra-and-your-api-key). Its five images were captured from the packaged desktop app using an isolated profile and an empty credential library.
+Choose the guide that matches the file you downloaded.
 
-The seven companion pages below show the 1.1.7 interface. In 1.1.8 you can open the installed app directly and choose either 6.1 Sol or 6.3 Astra on the default connection.
+| File | Start here |
+| --- | --- |
+| `Cube-GPT-1.1.9-win-x64.exe` or the full installation ZIP | [Windows 1.1.9](#windows-119) |
+| `desktop.exe` | [Windows 1.2.0 preview](portable-1.2.0.md#windows) |
+| `app-debug.apk` | [Android 1.2.0 preview](portable-1.2.0.md#android) |
+
+Already connected to the preview? [Try a built-in tool or connect an MCP server](portable-1.2.0.md#on-demand-tools).
+
+## Windows 1.1.9
+
+### 1. Open the app
+
+Download the [Windows x64 release](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.1.9). Open the EXE, or extract the **full ZIP** and run `app/ChatGPT.exe`. The repair ZIP is for an existing unmodified 1.1.6 ZIP installation only.
+
+### 2. Add your first key
+
+Choose **Manage API keys...** and then **Add API key**. An empty model list is normal before the first key is saved.
+
+![Empty key manager in the packaged Windows 1.1.9 app](screenshots/1.1.9-empty-manager.png)
+
+### 3. Review where the key will go
+
+Enter a name and your key. The managed setup checks the **same key** against all three model catalogs: [Xingchi](https://api.xingchiapi.com/v1/models), [JarvisAI](https://jarvisai.to/v1/models) and [OmniAI](https://sub.omniai.cc/v1/models). Review the destinations, check the consent box if you agree, then choose **Add key**.
+
+![Windows 1.1.9 key editor with the provider consent box unchecked and both fields empty](screenshots/1.1.9-provider-consent.png)
+
+The key is saved when one provider returns a valid catalog and the other two reject authentication. If detection times out or the result is ambiguous, check the status in the editor before trying again. Existing saved keys are preserved.
+
+### 4. Choose a model and send a message
+
+Reopen the app. Pick a model from the returned list and check that it has an enabled **Primary** key. Add and order **Fallback** keys if needed. Open a new chat and send `Reply with the word ready.`
+
+If the model is missing, use **Check models** for the saved key and reopen the app. A listed model can still require separate access to generate responses. See [routing and fallback](../README.md#primary-fallback-and-parallel-requests) for more detail.
+
+## Earlier Windows controls
+
+These images show 1.1.7 with demonstration data. Use the steps above for current provider consent and catalog selection.
 
 1. [Start and open the model menu](Cube-GPT-Guide-1.png)
 2. [Add Primary and Fallback API keys](Cube-GPT-Guide-2.png)
@@ -12,8 +48,11 @@ The seven companion pages below show the 1.1.7 interface. In 1.1.8 you can open 
 6. [Access, images, updates, and compaction](Cube-GPT-Guide-6.png)
 7. [Follow the update warning and automatic restart](Cube-GPT-Guide-7.png)
 
-Open the [complete HTML guide](Cube-GPT-Guide.html) for selectable text. The release description includes a short API-key setup tutorial and links here; guide files remain in the repository and are not release assets.
+[HTML guide](Cube-GPT-Guide.html) | [Capture notes](tutorial-1.1.7/README.md)
 
-The capture notes in [tutorial-1.1.7/README.md](tutorial-1.1.7/README.md) explain which screens use the actual app and which provider states use synthetic local data. The guide does not claim that live image creation or Xingchi capacity fallback succeeded.
+<details>
+<summary>Regenerate the historical picture guide</summary>
 
 To regenerate the HTML, run `node docs/build-guide.cjs`. To render PNG pages, make Playwright available to Node, then run `node docs/build-guide.cjs --render`. The renderer uses the installed Microsoft Edge browser. If Playwright is in a separate installation, set `CUBE_GUIDE_PLAYWRIGHT` to its package directory before running the renderer.
+
+</details>

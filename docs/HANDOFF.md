@@ -1,3 +1,7 @@
+## Tutorial update - December 28, 2026
+
+GitHub lists v1.1.9 as the published Windows release. The earlier pre-publication notes below are historical. Actions 52271888935 passed Windows, Android and benchmark jobs on c4f86df. The Windows x64 GUI header and Android ARM64 contents were checked; the APK passed v2 signature verification. Extracted hashes are in `docs/portable-1.2.0.md`. The tutorial update starts at main e2d0ec0 and is shared with portable-shared-core (preview implementation c4f86df). Start at `docs/README.md`; verify preview steps against the portable branch and successful Actions builds. For later updates, confirm release and artifact names, check links and keep the illustrated setup matched to the relevant version.
+
 # Cube-GPT 1.1.9 release continuation
 
 Updated December 23, 2026. The reviewed final package is candidate8; its final repair and replacement checks passed. Publication is the next action. Branch release/1.1.9-parallel-agents starts at c622c1bebbce624f386a4ce17c5630e0f981ce0f. Revalidate current Git and public release state before any publication operation.

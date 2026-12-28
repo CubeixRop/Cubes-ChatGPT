@@ -4,6 +4,8 @@ Cube-GPT is a Windows company distribution with an in-app API key manager, signe
 
 **Version 1.1.9** adds catalog-based provider setup and startup/update repairs. [Release downloads and verification notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.1.9).
 
+**Setup tutorials:** [Windows 1.1.9 with screenshots](docs/README.md) | [1.2.0 portable preview for Windows and Android](docs/portable-1.2.0.md) | [On-demand tools and MCP](docs/portable-1.2.0.md#on-demand-tools)
+
 For development, read [AGENTS.md](AGENTS.md), the [repository map](docs/REPO_MAP.md), and the [handoff](docs/HANDOFF.md).
 
 ## First launch
@@ -89,13 +91,9 @@ The exact released 1.1.6 managed OpenAI-provider mistake is corrected to Xingchi
 
 ## Picture tutorial
 
-The [seven-picture guide](docs/Cube-GPT-Guide.html) and captures below show the earlier model-menu, assignment and update controls. They use synthetic demonstration data. **These historical pictures predate 1.1.9 provider consent and catalog-only selection; follow the current setup steps above for those operations.** Guides stay in the repository, outside release assets.
+Start with the [illustrated Windows setup](docs/README.md#windows-119) for **Manage API keys**, provider consent and model selection. The [seven earlier walkthroughs](docs/README.md#earlier-windows-controls) cover assignments, fallback and update controls.
 
-![Earlier model-menu API key manager](docs/Cube-GPT-Guide-1.png)
-
-![Earlier Primary and ordered Fallback controls](docs/Cube-GPT-Guide-2.png)
-
-![Earlier update circle and automatic restart](docs/Cube-GPT-Guide-7.png)
+Using `desktop.exe` or `app-debug.apk`? Follow the [portable preview tutorial](docs/portable-1.2.0.md). It uses separate JarvisAI and OmniAI tokens and has its own local history.
 
 ## Privacy and integrity
 
