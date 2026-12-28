@@ -120,13 +120,24 @@ def source(nodes):
     print('DocumentsUI primary storage:', model)
     click(roots, model, None)
     picker = screen('Alarms', package=None)
-    if not find(picker, 'Example.py', None):
-        # A file sorts below the system directories on small displays.
-        view = next(n for n in picker if n['scrollable'] == 'true' and 'RecyclerView' in n['class'])
-        left, top, right, bottom = map(int, re.findall(r'\d+', view['bounds']))
-        x = str((left + right) // 2)
-        adb('shell', 'input', 'swipe', x, str(bottom - 80), x, str(top + 80), '400')
-        picker = screen('Example.py', package=None)
+    # In grid view Android can expose a filename underneath the navigation bar.
+    # Use a list row and scroll it into the middle of the usable display before tapping.
+    if find(picker, 'List view', None):
+        click(picker, 'List view', None)
+        picker = screen('Grid view', package=None)
+    width, height = map(int, re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1])
+    for _ in range(5):
+        row = find(picker, 'Example.py', None)
+        if row:
+            print('DocumentsUI file bounds:', row['bounds'], 'display:', width, height)
+            _, y1, _, y2 = map(int, re.findall(r'\d+', row['bounds']))
+            if 0 < y1 < y2 < height * 0.92:
+                break
+        x = str(width // 2)
+        adb('shell', 'input', 'swipe', x, str(int(height * 0.81)), x, str(int(height * 0.39)), '400')
+        picker = ui()
+    else:
+        raise AssertionError('Could not bring Example.py above the Android navigation bar')
     screenshot('document-picker')
     for _ in range(3):
         if find(picker, 'Choose source file'):
