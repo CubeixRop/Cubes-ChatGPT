@@ -93,15 +93,15 @@ def check_connect(nodes, invalid=False):
 
 def source(nodes):
     with tempfile.TemporaryDirectory() as work:
-        file = Path(work, 'Example.kt')
-        file.write_text('fun cube(n: Int) = n * n * n\n', encoding='utf-8')
-        adb('push', str(file), '/sdcard/Download/Example.kt')
+        file = Path(work, 'Example.py')
+        file.write_text('def cube(n): return n ** 3\n', encoding='utf-8')
+        adb('push', str(file), '/sdcard/Download/Example.py')
     adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d',
-        'file:///sdcard/Download/Example.kt')
+        'file:///sdcard/Download/Example.py')
     click(nodes, 'Add project files')
     click(screen('Choose source file'), 'Choose source file')
     picker = ui()
-    if not find(picker, 'Example.kt', None):
+    if not find(picker, 'Example.py', None):
         roots = next((n for n in picker if n['content-desc'] in ('Show roots', 'Open navigation drawer', 'Navigate up')), None)
         if roots:
             tap(roots)
@@ -109,27 +109,32 @@ def source(nodes):
         if find(picker, 'Downloads', None):
             click(picker, 'Downloads', None)
     # DocumentsUI's grid title isn't the file action. Choose the actual row in list mode.
-    picker = screen('Example.kt', package=None)
+    picker = screen('Example.py', package=None)
     switch = find(picker, 'List view', None)
     if switch:
         tap(switch)
-        picker = screen('Example.kt', 'Grid view', package=None)
-    for attempt in range(3):
-        name = find(picker, 'Example.kt', None)
+        picker = screen('Example.py', 'Grid view', package=None)
+    # On some API 30 emulator images the first tap only highlights a file.
+    # Exercise full touch gestures and keyboard activation, checking the foreground each time.
+    for action in ('touch', 'double tap', 'center', 'select', 'open'):
+        name = find(picker, 'Example.py', None)
         if not name or name['package'] == APP:
             break
-        def bounds(n):
-            return tuple(map(int, re.findall(r'[0-9]+', n['bounds'])))
-        x1, y1, x2, y2 = bounds(name)
-        rows = [n for n in picker if n['package'] == name['package'] and n['clickable'] == 'true'
-                and bounds(n)[0] <= x1 and bounds(n)[1] <= y1
-                and bounds(n)[2] >= x2 and bounds(n)[3] >= y2]
-        row = min(rows, key=lambda n: bounds(n)[3] - bounds(n)[1], default=name)
-        print('Selecting document', row['class'], row['bounds'])
-        if attempt == 2:
-            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+        x1, y1, x2, y2 = map(int, re.findall(r'[0-9]+', name['bounds']))
+        x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
+        print('DocumentsUI:', action, name['bounds'], name['enabled'])
+        if action == 'touch':
+            adb('shell', 'input', 'touchscreen', 'swipe', x, y, x, y, '120')
+        elif action == 'double tap':
+            # Issue both taps on the emulator, without a host UI dump in between.
+            adb('shell', 'input', 'touchscreen', 'tap', x, y)
+            adb('shell', 'input', 'touchscreen', 'tap', x, y)
+        elif action == 'center':
+            adb('shell', 'input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+        elif action == 'select':
+            adb('shell', 'input', 'touchscreen', 'swipe', x, y, x, y, '850')
         else:
-            tap(row if attempt == 0 else name)
+            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
         picker = ui()
         if find(picker, 'Review these files'):
             break
@@ -138,10 +143,14 @@ def source(nodes):
         if confirm:
             tap(confirm)
             break
-    nodes = screen('Remove Example.kt', 'Review these files')
+    try:
+        nodes = screen('Remove Example.py', 'Review these files')
+    except AssertionError:
+        print(adb('logcat', '-d', '-t', '200', '-s', 'DocumentsUI', 'DocumentsActivity', 'Files', 'ActivityTaskManager', 'AndroidRuntime')[-3000:])
+        raise
     screenshot('06-codex-source')
     click(nodes, 'Back')
-    print('PASS: Android document picker imported a real Kotlin source file')
+    print('PASS: Android document picker imported a real Python source file')
     return screen('Project files (1)')
 
 
@@ -232,7 +241,7 @@ def main(apk, debug_fixture=False):
     screenshot('codex')
     nodes = source(nodes)
     nodes = workspace(nodes, 'Codex', 'ChatGPT')
-    assert find(nodes, 'Teach me about ') and not find(nodes, 'Example.kt')
+    assert find(nodes, 'Teach me about ') and not find(nodes, 'Example.py')
     click(nodes, 'Send')
     click(screen('Connect both providers', 'Back'), 'Back')
     nodes = screen('Teach me about ')
@@ -240,9 +249,9 @@ def main(apk, debug_fixture=False):
     nodes = workspace(nodes, 'ChatGPT', 'Codex')
     click(nodes, 'New chat')
     nodes = screen('Add project files')
-    assert not find(nodes, 'Example.kt')
+    assert not find(nodes, 'Example.py')
     click(sidebar(nodes), 'Projects')
-    click(screen('Example.kt'), 'Example.kt')
+    click(screen('Example.py'), 'Example.py')
     nodes = screen('Project files (1)')
     adb('shell', 'cmd', 'uimode', 'night', 'yes')
     nodes = launch('Project files (1)')
@@ -262,9 +271,9 @@ def main(apk, debug_fixture=False):
     nodes = launch('Ask ChatGPT')
     nodes = workspace(nodes, 'ChatGPT', 'Codex')
     click(nodes, 'Project files (1)')
-    click(screen('Remove Example.kt'), 'Remove Example.kt')
+    click(screen('Remove Example.py'), 'Remove Example.py')
     nodes = screen('Choose source file')
-    assert not find(nodes, 'Remove Example.kt')
+    assert not find(nodes, 'Remove Example.py')
     click(nodes, 'Back')
     workspace(screen('Add project files'), 'Codex', 'ChatGPT')
     print('PASS: reinstall kept the project, removed its private file copy')

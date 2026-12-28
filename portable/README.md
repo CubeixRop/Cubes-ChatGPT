@@ -1,6 +1,6 @@
-# Cube GPT 1.2.2 bug-fix test builds
+# Cube GPT 1.2.2 standalone clients
 
-For the public release, see the [1.2.0 download and setup guide](../docs/portable-1.2.0.md).
+[Android and Windows setup](../docs/portable-1.2.2.md) | [Previous 1.2.0 guide](../docs/portable-1.2.0.md)
 
 Windows and Android share `src/lib.rs`, `context.rs`, `tools.rs` and `mcp.rs`. This development target is separate from the signed Windows updater. It does not import managed profiles.
 
@@ -12,7 +12,7 @@ The default empty workspace is under `%LOCALAPPDATA%/CubePortable`. Only point `
 
 ## Android
 
-For the **1.2.2 test build**, see the [mobile walkthrough](../docs/portable-1.2.2.md). The first screen is the chat. Use the workspace name at the top to switch between **ChatGPT Work** and **Codex**. Use **+ → Connect** to supply keys. The drawer shows local chats before connecting.
+See the [mobile walkthrough](../docs/portable-1.2.2.md#android). The first screen is the chat. Use the workspace name at the top to switch between **ChatGPT Work** and **Codex**. Use **+ → Connect** to supply keys. The drawer shows local chats before connecting.
 
 ### Build from source
 
