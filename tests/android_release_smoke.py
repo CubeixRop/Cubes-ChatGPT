@@ -30,10 +30,17 @@ def tap(node):
 
 
 def launch():
-    result = adb('shell', 'am', 'start', '-W', '-n', APP + '/dev.cube.Chat')
+    adb('shell', 'am', 'force-stop', APP)
+    result = adb('shell', 'am', 'start', '-n', APP + '/dev.cube.Chat')
     print(result)
-    assert 'Status: ok' in result and 'Error:' not in result
-    nodes = ui()
+    assert 'Error:' not in result
+    # Validate the foreground UI itself; am start -W can hang after an in-place reinstall.
+    nodes = []
+    for _ in range(4):
+        nodes = ui()
+        if nodes:
+            break
+    assert nodes, 'No visible Cube window'
     keys = [n for n in nodes if n['password'] == 'true' and n['class'] == 'android.widget.EditText']
     assert len(keys) == 2, 'Expected two masked provider inputs'
     for field, label in zip(keys, ['JarvisAI API key', 'OmniAI API key']):
@@ -45,7 +52,7 @@ def launch():
     return nodes
 
 
-def main(apk):
+def main(apk, version, code):
     assert adb('shell', 'getprop', 'ro.kernel.qemu') == '1', 'Requires a disposable emulator'
     abis = adb('shell', 'getprop', 'ro.product.cpu.abilist')
     print('Emulator ABIs:', abis)
@@ -54,9 +61,9 @@ def main(apk):
     adb('logcat', '-b', 'crash', '-c')
     assert 'Success' in adb('install', apk)
     info = adb('shell', 'dumpsys', 'package', APP)
-    assert 'versionName=1.2.0' in info and 'versionCode=10200 ' in info
+    assert f'versionName={version}' in info and f'versionCode={code} ' in info
     assert 'primaryCpuAbi=arm64-v8a' in info
-    print('PASS: fresh install dev.cube.portable 1.2.0 (10200) arm64-v8a')
+    print(f'PASS: fresh install {APP} {version} ({code}) arm64-v8a')
     nodes = launch()
     tap(button(nodes, 'Connect both providers'))
     assert any('Enter a different API key for each provider.' in n['text'] for n in ui())
@@ -72,7 +79,7 @@ def main(apk):
 
 if __name__ == '__main__':
     try:
-        main(sys.argv[1])
+        main(*sys.argv[1:])
     except Exception:
         print(adb('logcat', '-b', 'crash', '-d', '-t', '65'))
         raise

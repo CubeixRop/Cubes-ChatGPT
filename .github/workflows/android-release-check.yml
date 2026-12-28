@@ -36,4 +36,4 @@ jobs:
           target: google_apis
           profile: pixel_3a
           disable-animations: true
-          script: python3 -u tests/android_release_smoke.py "$RUNNER_TEMP/cube.apk"
+          script: python3 -u tests/android_release_smoke.py "$RUNNER_TEMP/cube.apk" 1.2.0 10200
