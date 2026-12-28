@@ -6,6 +6,13 @@ on:
 permissions:
   contents: read
 jobs:
+  benchmark:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Single-core context benchmark
+        shell: pwsh
+        run: ./portable/bench.ps1
   build:
     runs-on: windows-latest
     defaults:
@@ -47,3 +54,4 @@ jobs:
           name: cube-android-arm64-debug
           path: portable/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+

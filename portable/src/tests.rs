@@ -90,3 +90,80 @@ async fn pooled_turns() -> Result<()> {
     eprintln!("warm short gate mean: {:?}", start.elapsed() / 20);
     Ok(())
 }
+#[tokio::test]
+#[ignore = "requires fresh CUBE_JARVIS and CUBE_OMNI credentials; makes two billable requests"]
+async fn live_cache() -> Result<()> {
+    let keys = [std::env::var("CUBE_JARVIS")?, std::env::var("CUBE_OMNI")?];
+    let p = Pool::open(
+        URLS.map(String::from),
+        keys,
+        std::env::var("CUBE_MODEL").unwrap_or_default(),
+    )
+    .await?;
+    ensure!(
+        p.models.iter().all(|m| m.contains(&p.model)),
+        "Select a model present in both catalogs"
+    );
+    let mut s = Session::init(p, ":memory:".into(), "no-workspace".into(), "probe".into())?;
+    let sink = Output(Mutex::new(String::new()));
+    let mut route = None;
+    for i in 0..2 {
+        let (body, n) = s.gate(
+            &format!("Reply only with the number {i}. Do not use tools."),
+            2200,
+            128,
+        )?;
+        let response = s.pool.send(&body, &sink).await?;
+        let usage = &response["usage"];
+        let cached = usage["input_tokens_details"]["cached_tokens"].as_u64();
+        eprintln!(
+            "probe={i} endpoint={} local={n} input={} cached_tokens={cached:?}",
+            s.pool.pin, usage["input_tokens"]
+        );
+        if let Some(previous) = route {
+            ensure!(previous == s.pool.pin, "route changed during probe");
+            ensure!(cached.unwrap_or_default() > 0, "no confirmed cache hit");
+        }
+        route = Some(s.pool.pin);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "run with one CPU via the performance script"]
+fn constrained_history() -> Result<()> {
+    let p = Pool {
+        http: Client::new(),
+        urls: URLS.map(String::from),
+        keys: Default::default(),
+        models: Default::default(),
+        model: String::new(),
+        pin: 0,
+    };
+    let s = Session::init(p, ":memory:".into(), "src".into(), "bench".into())?;
+    for i in 0..1000 {
+        s.db.execute(
+            "INSERT INTO turns(chat,user,answer) VALUES('bench',?,?)",
+            params![format!("question {i}"), "answer ".repeat(64)],
+        )?;
+    }
+    let start = std::time::Instant::now();
+    let query = "Where is tool routing defined?";
+    let ctx = s.context(query)?;
+    assert!(ctx.contains("User: question 994") && !ctx.contains("User: question 993"));
+    s.gate(&ctx, 2200, 800)?;
+    let cold = start.elapsed();
+    let mut times = Vec::new();
+    for _ in 0..25 {
+        let t = std::time::Instant::now();
+        let (_, tokens) = s.gate(&s.context(query)?, 2200, 800)?;
+        ensure!(tokens <= 2200);
+        times.push(t.elapsed());
+    }
+    times.sort();
+    eprintln!(
+        "1000 turns, context + gate: cold={cold:?} p50={:?} p95={:?}",
+        times[12], times[23]
+    );
+    Ok(())
+}

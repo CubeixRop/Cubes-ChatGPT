@@ -14,6 +14,7 @@ Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME
 
 ## Verification and scope
 
-`cargo test --locked --features pc --lib -- --nocapture` uses loopback fixture catalogs and Responses streams. Add `--include-ignored` after `--` for a headless JavaScript fixture. GitHub Actions defines Windows and Android artifact builds. No provider credentials are required in CI.
+`cargo test --locked --features pc --lib -- --nocapture` uses loopback fixture catalogs and Responses streams. Run `cargo test --locked --features pc --lib javascript -- --ignored` for the headless JavaScript fixture. For live cache verification, explicitly run `cargo test --locked --lib live_cache -- --ignored --nocapture` with new local provider credentials. It sends two small synthetic prompts and requires a positive cached token count on the second response. For a one-core context benchmark run `./bench.ps1`. GitHub Actions defines Windows and Android artifact builds. No provider credentials are required in CI.
 
 The gate uses local o200k token estimates over JSON. A maximum of two generations share 4000 input and 800 output tokens, with space reserved for a tool result. Actual provider tokenization and cache eligibility may differ. Check `usage.input_tokens_details.cached_tokens` in stored events. A retry can incur additional provider usage. Older notes are rolling extracts. Workspace search uses sparse term vectors over a bounded sample, not neural embeddings. Diff summaries use Git hunk headers. Static HTML extraction prefers the largest main/article. Android has no provisioned Chromium, Git or Cargo runtime. Image input, image generation and live-provider validation are outstanding.
+
