@@ -9,17 +9,42 @@ use std::{
     },
     thread,
 };
-struct Stream(Sender<(String, bool)>, egui::Context);
+enum Event {
+    Connection(String),
+    Text(String),
+    Finished(String),
+}
+struct Stream(Sender<Event>, egui::Context);
 impl Sink for Stream {
     fn push(&self, text: String) {
-        let _ = self.0.send((text, false));
+        let _ = self.0.send(Event::Text(text));
         self.1.request_repaint()
     }
 }
+#[derive(Default)]
+struct SignIn {
+    jarvis: String,
+    omni: String,
+    model: String,
+    error: String,
+}
+
+impl SignIn {
+    fn credentials(&self) -> Option<[String; 2]> {
+        let a = self.jarvis.trim();
+        let b = self.omni.trim();
+        if a.is_empty() || b.is_empty() || a == b {
+            return None;
+        }
+        Some([a.into(), b.into()])
+    }
+}
+
 struct Chat {
     cube: Arc<Cube>,
-    tx: Sender<(String, bool)>,
-    rx: Receiver<(String, bool)>,
+    tx: Sender<Event>,
+    rx: Receiver<Event>,
+    sign_in: Option<SignIn>,
     busy: bool,
     input: String,
     log: String,
@@ -28,11 +53,25 @@ fn var(name: &str) -> String {
     env::var(name).unwrap_or_default()
 }
 impl Chat {
-    fn new(ctx: egui::Context) -> Self {
+    fn new() -> Self {
         let (tx, rx) = mpsc::channel();
-        let cube = Cube::new();
-        let client = cube.clone();
-        let sender = tx.clone();
+        Self {
+            cube: Cube::new(),
+            tx,
+            rx,
+            sign_in: Some(SignIn {
+                model: var("CUBE_MODEL"),
+                ..Default::default()
+            }),
+            busy: false,
+            input: String::new(),
+            log: String::new(),
+        }
+    }
+    fn connect(&mut self, ctx: egui::Context, [jarvis, omni]: [String; 2], model: String) {
+        self.busy = true;
+        let client = self.cube.clone();
+        let sender = self.tx.clone();
         thread::spawn(move || {
             let dir = std::path::PathBuf::from(var("LOCALAPPDATA")).join("CubePortable");
             let _ = std::fs::create_dir_all(dir.join("workspace"));
@@ -40,33 +79,113 @@ impl Chat {
                 .map(Into::into)
                 .unwrap_or_else(|_| dir.join("workspace"));
             let result = client.connect(
-                var("CUBE_JARVIS"),
-                var("CUBE_OMNI"),
-                var("CUBE_MODEL"),
+                jarvis,
+                omni,
+                model,
                 dir.join("history.db").display().to_string(),
                 root.display().to_string(),
                 env::var("CUBE_CHAT").unwrap_or_else(|_| "default".into()),
             );
-            let _ = sender.send((format!("{result}\n"), true));
+            let _ = sender.send(Event::Connection(result));
             ctx.request_repaint();
         });
-        Self {
-            cube,
-            tx,
-            rx,
-            busy: true,
-            input: String::new(),
-            log: "Checking both catalogs...\n".into(),
+    }
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Connection(result) => {
+                self.busy = false;
+                if result.starts_with("Error:") {
+                    if let Some(form) = &mut self.sign_in {
+                        form.error = result;
+                    }
+                } else {
+                    self.sign_in = None;
+                    self.log = format!("{result}\n");
+                }
+            }
+            Event::Text(text) => self.log.push_str(&text),
+            Event::Finished(status) => {
+                self.log.push_str(&status);
+                self.log.push('\n');
+                self.busy = false;
+            }
+        }
+    }
+    fn login_panel(&mut self, ctx: &egui::Context) {
+        let Some(form) = &mut self.sign_in else {
+            return;
+        };
+        let mut request = None;
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.set_max_width(396.0);
+                    ui.heading(concat!("Cube GPT ", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(12.0);
+                    ui.label("Each API key goes only to its provider. Keys are not saved.");
+                    ui.add_space(12.0);
+                    ui.add_enabled_ui(!self.busy, |ui| {
+                        for (label, field) in [
+                            ("JarvisAI API key", &mut form.jarvis),
+                            ("OmniAI API key", &mut form.omni),
+                        ] {
+                            ui.label(label);
+                            ui.add(
+                                egui::TextEdit::singleline(field)
+                                    .password(true)
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.add_space(8.0);
+                        }
+                        ui.label("Catalog model (optional)");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut form.model)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Choose automatically"),
+                        );
+                        ui.add_space(12.0);
+                        if ui.button("Connect both providers").clicked() {
+                            if let Some(keys) = form.credentials() {
+                                request = Some((keys, form.model.trim().to_owned()));
+                            } else {
+                                form.error = "Enter a different API key for each provider.".into();
+                            }
+                        }
+                        if env::var_os("CUBE_JARVIS").is_some()
+                            && env::var_os("CUBE_OMNI").is_some()
+                            && ui
+                                .link("Connect using keys from this process's environment")
+                                .clicked()
+                        {
+                            request = Some((
+                                [var("CUBE_JARVIS"), var("CUBE_OMNI")],
+                                form.model.trim().to_owned(),
+                            ));
+                        }
+                    });
+                    if self.busy {
+                        ui.spinner();
+                        ui.label("Checking both catalogs...");
+                    } else if !form.error.is_empty() {
+                        ui.colored_label(ui.visuals().error_fg_color, &form.error);
+                    }
+                });
+            });
+        });
+        if let Some((keys, model)) = request {
+            self.connect(ctx.clone(), keys, model);
         }
     }
 }
 impl eframe::App for Chat {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        while let Ok((text, done)) = self.rx.try_recv() {
-            self.log.push_str(&text);
-            if done {
-                self.busy = false
-            }
+        while let Ok(event) = self.rx.try_recv() {
+            self.handle(event);
+        }
+        if self.sign_in.is_some() {
+            self.login_panel(ctx);
+            return;
         }
         egui::TopBottomPanel::bottom("compose").show(ctx, |ui| {
             ui.add_space(10.);
@@ -89,7 +208,7 @@ impl eframe::App for Chat {
                     let ctx = ctx.clone();
                     thread::spawn(move || {
                         let result = client.ask(message, Box::new(Stream(tx.clone(), ctx.clone())));
-                        let _ = tx.send((format!("{result}\n"), true));
+                        let _ = tx.send(Event::Finished(result));
                         ctx.request_repaint()
                     });
                     field.request_focus();
@@ -112,6 +231,36 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Cube GPT",
         Default::default(),
-        Box::new(|cc| Ok(Box::new(Chat::new(cc.egui_ctx.clone())))),
+        Box::new(|_| Ok(Box::new(Chat::new()))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn credentials_stay_in_the_form_until_connected() {
+        let mut app = Chat::new();
+        assert!(!app.busy && app.log.is_empty());
+        let form = app.sign_in.as_mut().unwrap();
+        assert!(form.jarvis.is_empty() && form.omni.is_empty());
+        form.jarvis = " first-fixture ".into();
+        assert!(form.credentials().is_none());
+        form.omni = "first-fixture".into();
+        assert!(form.credentials().is_none());
+        form.omni = "second-fixture".into();
+        assert_eq!(
+            form.credentials().unwrap(),
+            ["first-fixture", "second-fixture"]
+        );
+        let ctx = egui::Context::default();
+        let frame = ctx.run(Default::default(), |ctx| app.login_panel(ctx));
+        let rendered = format!("{:?}", frame.shapes);
+        assert!(!rendered.contains("first-fixture") && !rendered.contains("second-fixture"));
+        app.handle(Event::Connection("Error: No catalog available".into()));
+        assert!(app.sign_in.is_some() && app.log.is_empty() && !app.busy);
+        app.handle(Event::Connection("model | 2/2 catalogs".into()));
+        assert!(app.sign_in.is_none());
+        assert_eq!(app.log, "model | 2/2 catalogs\n");
+    }
 }

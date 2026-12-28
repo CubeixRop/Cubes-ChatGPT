@@ -25,6 +25,8 @@ jobs:
         run: |
           cargo test --locked --features pc --lib -- --nocapture
           if ($LASTEXITCODE) { exit 1 }
+          cargo test --locked --features pc --bin desktop
+          if ($LASTEXITCODE) { exit 1 }
           $env:CUBE_CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           cargo test --locked --features pc --lib javascript -- --ignored
       - name: Build Windows app
@@ -62,7 +64,7 @@ jobs:
           cargo build --locked --lib --bin bindings --features bindings
           target/debug/bindings generate --library target/debug/libcube.so --language kotlin --out-dir android/app/src/main/java --no-format
           cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build --locked --release --lib
-          gradle -p android assembleDebug --stacktrace
+          gradle -p android assembleDebug assembleRelease --stacktrace
       - name: Verify APK signature, contents and architecture
         run: |
           apk=android/app/build/outputs/apk/debug/app-debug.apk
@@ -77,4 +79,19 @@ jobs:
           name: cube-android-arm64-debug-1.2.0
           path: portable/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-
+      - name: Check unsigned release build before offline signing
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/release-info.txt"
+          grep -F "package: name='dev.cube.portable' versionCode='10200' versionName='1.2.0'" "$RUNNER_TEMP/release-info.txt"
+          if grep -q 'application-debuggable' "$RUNNER_TEMP/release-info.txt"; then exit 1; fi
+          unzip -p "$apk" lib/arm64-v8a/libcube.so > "$RUNNER_TEMP/release-libcube.so"
+          readelf -h "$RUNNER_TEMP/release-libcube.so" | grep AArch64
+          unzip -Z1 "$apk" | grep -Fx lib/arm64-v8a/libjnidispatch.so
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-android-arm64-unsigned-1.2.0
+          path: portable/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error

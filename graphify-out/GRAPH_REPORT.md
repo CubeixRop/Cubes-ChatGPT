@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-28)
 
 ## Corpus Check
-- 103 files · ~234,528 words
+- 105 files · ~237,102 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 14 file(s) not represented in the graph (top: (none) 5, .cmd 4, .xml 2)
 
 ## Summary
-- 1725 nodes · 4093 edges · 97 communities (52 shown, 45 thin omitted)
+- 1754 nodes · 4144 edges · 100 communities (53 shown, 47 thin omitted)
 - Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 169 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e3158945`
+- Built from commit: `554cf8ba`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -23,7 +23,7 @@
 - BundleStore
 - env
 - env
-- Cube
+- .turn
 - DraftTests
 - steps
 - steps
@@ -31,12 +31,12 @@
 - WorkflowTests
 - AssemblyTests
 - ChunkTests
-- pathlib
+- hashlib
 - BundleStoreTests
 - Session
 - Company-Update.ps1
 - test_update_spawn.cjs
-- CompanyBroker.cs
+- LauncherForm
 - Small uploads for root-only company updates
 - Publisher.Common.ps1
 - json
@@ -85,7 +85,7 @@
 - .test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed
 - tools.rs
 - tests.rs
-- Pool
+- Menu
 - Provider
 - app
 - 1.1.7 image verification
@@ -95,15 +95,17 @@
 - .turn
 - Fixture
 - NativeLauncherTests
-- Response
+- Cube GPT 1.2.0 portable preview
 - .onCreate
 - Registry
 - re
 - Cube GPT portable preview
 - cube
-- Menu
-- hashlib
+- Windows 1.1.9
+- CredentialStore
 - mcp.rs
+- Fixture
+- Response
 
 ## God Nodes (most connected - your core abstractions)
 1. `BrokerTests` - 120 edges
@@ -132,11 +134,11 @@
 ## Import Cycles
 - None detected.
 
-## Communities (97 total, 45 thin omitted)
+## Communities (100 total, 47 thin omitted)
 
 ### Community 0 - "CompanyCli"
-Cohesion: 0.09
-Nodes (8): ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo, FakeCodex
+Cohesion: 0.06
+Nodes (9): CubeGpt, ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo (+1 more)
 
 ### Community 2 - "raw_zip_release.py"
 Cohesion: 0.15
@@ -154,9 +156,9 @@ Nodes (44): env, runs-on, steps, timeout-minutes, description, required, type, c
 Cohesion: 0.04
 Nodes (44): env, runs-on, steps, timeout-minutes, description, required, type, concurrency (+36 more)
 
-### Community 8 - "Cube"
-Cohesion: 0.32
-Nodes (3): Cube, runtime(), Session
+### Community 8 - ".turn"
+Cohesion: 0.24
+Nodes (3): Capture, Pool, Sink
 
 ### Community 10 - "steps"
 Cohesion: 0.06
@@ -167,8 +169,12 @@ Cohesion: 0.06
 Nodes (32): if, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, COMPANY_RELEASE_ID (+24 more)
 
 ### Community 12 - "assemble_exe.py"
-Cohesion: 0.20
+Cohesion: 0.21
 Nodes (21): anonymous_download_target(), api_headers(), api_json(), assemble(), AssemblyError, check_file(), cloud(), download_asset() (+13 more)
+
+### Community 16 - "hashlib"
+Cohesion: 0.07
+Nodes (6): main(), main(), sha(), validate_version(), sha(), test_key()
 
 ### Community 17 - "BundleStoreTests"
 Cohesion: 0.27
@@ -182,9 +188,9 @@ Nodes (21): Assert-CompanyBundle(), Assert-CompanyObject(), Assert-CompanyRelati
 Cohesion: 0.20
 Nodes (6): assert, fs, os, path, { spawn, spawnSync }, bootstrapDirectLaunch()
 
-### Community 21 - "CompanyBroker.cs"
-Cohesion: 0.06
-Nodes (10): CapacityRule, CubeGpt, CubeGpt.Broker, CredentialStore, CompanyProcess, LauncherForm, ProfileCredentials, Program (+2 more)
+### Community 21 - "LauncherForm"
+Cohesion: 0.12
+Nodes (6): CompanyProcess, LauncherForm, ProfileCredentials, Program, SettingsFailure, StartupException
 
 ### Community 22 - "Small uploads for root-only company updates"
 Cohesion: 0.40
@@ -195,8 +201,8 @@ Cohesion: 0.18
 Nodes (18): Assert-CompanyManifestObject(), Assert-CompanyPackageManifest(), Assert-CompanyRepository(), Assert-CompanyUploadedAsset(), Assert-CompanyVersion(), Assert-CompanyZipSettings(), Get-CompanyPublishRepositories(), Get-CompanyReusableDraft() (+10 more)
 
 ### Community 25 - "json"
-Cohesion: 0.09
-Nodes (18): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+10 more)
+Cohesion: 0.11
+Nodes (17): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+9 more)
 
 ### Community 27 - "Repository map"
 Cohesion: 0.25
@@ -208,7 +214,7 @@ Nodes (5): SafeGitHubRedirect, write_json(), package_manifest(), RawZipTests, si
 
 ### Community 31 - "Program"
 Cohesion: 0.06
-Nodes (14): Assignment, BrokerError, CatalogProbe, KeyRecord, Library, ObjectOwnerRecord, Pending, PendingOpaqueContext (+6 more)
+Nodes (16): Assignment, BrokerError, CapacityRule, CatalogProbe, KeyRecord, Library, ObjectOwnerRecord, Pending (+8 more)
 
 ### Community 32 - "test_dom.cjs"
 Cohesion: 0.14
@@ -231,8 +237,8 @@ Cohesion: 0.21
 Nodes (13): stream(), Asar, digest(), integrity(), main(), patch(), patch_executable(), header_hash() (+5 more)
 
 ### Community 42 - "Cube-GPT 1.1.8 handoff"
-Cohesion: 0.25
-Nodes (8): 1.1.9 audit continuation (December 17, 2026), 1.2.0 bug-fix build, Changes, Cube-GPT 1.1.8 handoff, Portable preview on portable-shared-core, Provider and publication checks, Storage cleanup and next run, Verified package
+Cohesion: 0.20
+Nodes (10): 1.1.9 audit continuation (December 17, 2026), 1.2.0 bug-fix build, Changes, Cube-GPT 1.1.8 handoff, On-demand tools for 1.2.0 (portable-shared-core, c4f86df), Portable 1.2.0 release preparation (portable-shared-core, after 554cf8b), Portable preview on portable-shared-core, Provider and publication checks (+2 more)
 
 ### Community 43 - "test_bridge.cjs"
 Cohesion: 0.20
@@ -259,16 +265,12 @@ Cohesion: 0.12
 Nodes (10): main(), call(), calls_sse(), do_GET(), do_POST(), reply(), CadenceSession, new_session() (+2 more)
 
 ### Community 54 - "desktop.rs"
-Cohesion: 0.16
-Nodes (4): Chat, main(), Stream, var()
+Cohesion: 0.14
+Nodes (10): Chat, credentials_stay_in_the_form_until_connected(), Event, Connection, Finished, Text, main(), SignIn (+2 more)
 
 ### Community 55 - "Cube-GPT 1.1.9 release continuation"
 Cohesion: 0.33
 Nodes (6): Cube-GPT 1.1.9 release continuation, Final candidate8 artifacts, Implementation, Publication and exact limits, Regression campaign, Verification scope
-
-### Community 56 - "docs/README.md"
-Cohesion: 0.33
-Nodes (3): Cube-GPT picture guide, Cube-GPT 1.1.7 real UI tutorial, Model-menu key management
 
 ### Community 61 - "Start-Company.ps1"
 Cohesion: 0.18
@@ -302,9 +304,9 @@ Nodes (7): BUILTINS, compact(), extract(), js(), page(), public(), Session
 Cohesion: 0.15
 Nodes (12): constrained_history(), endpoint(), failed_stream_preserves_buffered_text(), lazy_builtin_menu_and_budget(), lazy_mcp_discovery_reuse_and_dispatch(), live_cache(), local_session(), Output (+4 more)
 
-### Community 73 - "Pool"
-Cohesion: 0.22
-Nodes (3): Capture, Pool, Sink
+### Community 73 - "Menu"
+Cohesion: 0.30
+Nodes (3): dispatcher(), Menu, normalize()
 
 ### Community 76 - "1.1.7 image verification"
 Cohesion: 0.50
@@ -318,25 +320,29 @@ Nodes (34): defaults, runs-on, steps, runs-on, steps, defaults, runs-on, steps (
 Cohesion: 0.25
 Nodes (7): Build and publish, Company release publisher, GitHub token, Large ZIP upload fallback, Offline verification, Repository rename and older installations, Signing key
 
+### Community 80 - "lib.rs"
+Cohesion: 0.11
+Nodes (5): Cube, NEXT, runtime(), Session, URLS
+
 ### Community 81 - ".turn"
-Cohesion: 0.18
+Cohesion: 0.17
 Nodes (6): clip(), count(), embed(), files(), prefix(), Session
+
+### Community 84 - "Cube GPT 1.2.0 portable preview"
+Cohesion: 0.29
+Nodes (7): Android, Connect an MCP server, Cube GPT 1.2.0 portable preview, Get the preview, On-demand tools, Troubleshooting, Windows
 
 ### Community 86 - "Registry"
 Cohesion: 0.25
 Nodes (4): read_reply(), Registry, Server, SessionState
 
 ### Community 88 - "Cube GPT portable preview"
-Cohesion: 0.33
-Nodes (5): Android, Cube GPT 1.2.0 portable preview, On-demand tools and MCP, Verification and scope, Windows
+Cohesion: 0.29
+Nodes (6): Android, Android release APK, Cube GPT 1.2.0 portable preview, On-demand tools and MCP, Verification and scope, Windows
 
-### Community 94 - "Menu"
-Cohesion: 0.30
-Nodes (3): dispatcher(), Menu, normalize()
-
-### Community 95 - "hashlib"
-Cohesion: 0.33
-Nodes (5): main(), main(), sha(), validate_version(), sha()
+### Community 94 - "Windows 1.1.9"
+Cohesion: 0.29
+Nodes (7): 1. Open the app, 2. Add your first key, 3. Review where the key will go, 4. Choose a model and send a message, Cube-GPT setup guide, Earlier Windows controls, Windows 1.1.9
 
 ### Community 96 - "mcp.rs"
 Cohesion: 0.20
@@ -344,23 +350,23 @@ Nodes (3): CACHE_TTL, MAX_REPLY, PROTOCOL
 
 ## Knowledge Gaps
 - **7 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+2 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 522 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **45 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 535 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **47 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Program` connect `Program` to `CompanyCli`, `json`, `CompanyBroker.cs`?**
-  _High betweenness centrality (0.194) - this node is a cross-community bridge._
+- **Why does `Program` connect `Program` to `CompanyCli`, `json`?**
+  _High betweenness centrality (0.202) - this node is a cross-community bridge._
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _7 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
-  _Cohesion score 0.08908780903665814 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.06108442004118051 - nodes in this community are weakly interconnected._
 - **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**
-  _High betweenness centrality (0.104) - this node is a cross-community bridge._
+  _High betweenness centrality (0.106) - this node is a cross-community bridge._
+- **Should `raw_zip_release.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.14879227053140096 - nodes in this community are weakly interconnected._
+- **Why does `CompanyCli` connect `CompanyCli` to `Program`?**
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `.admin` be split into smaller, more focused modules?**
   _Cohesion score 0.0967741935483871 - nodes in this community are weakly interconnected._
-- **Why does `AssemblyTests` connect `AssemblyTests` to `pathlib`?**
-  _High betweenness centrality (0.031) - this node is a cross-community bridge._
-- **Should `BundleStore` be split into smaller, more focused modules?**
-  _Cohesion score 0.11008325624421832 - nodes in this community are weakly interconnected._

@@ -57,8 +57,13 @@ class Chat : Activity() {
             isSingleLine = true
             panel.addView(this)
         }
-        val jarvis = entry("JarvisAI token").apply { inputType = 129 }
-        val omni = entry("OmniAI token").apply { inputType = 129 }
+        fun apiKey(label: String) = entry(label).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        val jarvis = apiKey("JarvisAI API key")
+        val omni = apiKey("OmniAI API key")
         val model = entry("Catalog model (optional)")
         mcp = Button(this).apply {
             setOnClickListener {
@@ -85,6 +90,10 @@ class Chat : Activity() {
         panel.addView(send)
         connect.setOnClickListener {
             val keys = listOf(jarvis, omni, model).map { it.text.toString().trim() }
+            if (keys[0].isEmpty() || keys[1].isEmpty() || keys[0] == keys[1]) {
+                status.text = "Enter a different API key for each provider."
+                return@setOnClickListener
+            }
             connect.isEnabled = false
             mcp.isEnabled = false
             status.text = "Checking catalogs..."
@@ -96,6 +105,8 @@ class Chat : Activity() {
                     connect.isEnabled = true
                     mcp.isEnabled = true
                     if (!result.startsWith("Error:")) {
+                        jarvis.text.clear()
+                        omni.text.clear()
                         listOf(jarvis, omni, model, mcp, connect).forEach { panel.removeView(it) }
                         send.isEnabled = true
                     }

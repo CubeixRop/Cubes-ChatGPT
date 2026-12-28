@@ -4,13 +4,23 @@ Windows and Android share `src/lib.rs`, `context.rs`, `tools.rs` and `mcp.rs`. T
 
 ## Windows
 
-Use stable Rust with the Windows C++ build tools. Set separate `CUBE_JARVIS` and `CUBE_OMNI` environment variables locally. Optionally set `CUBE_MODEL` to an exact catalog ID and `CUBE_CHAT` to a new conversation ID. Run `cargo run --locked --release --features pc --bin desktop`. The selected model persists per conversation. If only one catalog lists it, only that endpoint is eligible. Failover stops once text is delivered.
+Use stable Rust with the Windows C++ build tools. On startup, enter separate JarvisAI and OmniAI API keys in the blank masked fields, then click **Connect both providers**. If `CUBE_JARVIS` and `CUBE_OMNI` are set for this process, you can explicitly connect using those values instead. No provider is contacted until you choose to connect. Optionally set `CUBE_MODEL` to an exact catalog ID and `CUBE_CHAT` to a new conversation ID. Run `cargo run --locked --release --features pc --bin desktop`. The selected model persists per conversation. If only one catalog lists it, only that endpoint is eligible. Failover stops once text is delivered.
 
 The default empty workspace is under `%LOCALAPPDATA%/CubePortable`. Only point `CUBE_ROOT` at a trusted, shareable source folder: filenames and matching snippets can go to either provider. `CUBE_TRUST_CHECKS=1` enables executable Cargo checks in that folder. Do not enable for untrusted repositories. Browser interactions require Chromium (`CUBE_CHROME` can specify the executable). History is stored in local SQLite, including tool results. Keys are not saved by this client.
 
 ## Android
 
-Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME` and `ANDROID_NDK_HOME`, and run `rustup target add aarch64-linux-android` and `cargo install cargo-ndk --version 4.1.2 --locked`. From Windows run `./android.ps1`. This generates Kotlin bindings, builds the arm64 library and assembles `android/app/build/outputs/apk/debug/app-debug.apk`. Enter separate credentials on device. The debug APK is not a signed distribution release.
+Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME` and `ANDROID_NDK_HOME`, and run `rustup target add aarch64-linux-android` and `cargo install cargo-ndk --version 4.1.2 --locked`. From Windows run `./android.ps1`. This generates Kotlin bindings, builds the arm64 library and assembles `android/app/build/outputs/apk/debug/app-debug.apk`. Enter separate API keys on device. The installable debug APK is for testing. The CI artifact `cube-android-arm64-unsigned-1.2.0` is the non-debug release build for offline signing. Do not install or distribute that unsigned file.
+
+### Android release APK
+
+The release file is a standalone `Cube-GPT-1.2.0-android-arm64.apk` for Android 8.0 or later. On the signing machine, download the **unsigned** candidate from a successful build, verify the extracted SHA-256 against that run and use Android SDK Build Tools 35.0.0. Use the same private Android release keystore and alias for every upgrade. Keep the keystore outside the repository. `apksigner` prompts for passwords interactively.
+
+```powershell
+./sign-android.ps1 -Apk .\app-release-unsigned.apk -Keystore $env:CUBE_ANDROID_KEYSTORE -KeyAlias $env:CUBE_ANDROID_ALIAS
+```
+
+Compare the printed signing certificate SHA-256 with the publisher record before distribution. The debug APK uses a different identity; it cannot update a release install. Use an isolated test device for debug builds.
 
 ## On-demand tools and MCP
 
