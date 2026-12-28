@@ -97,7 +97,7 @@ fn embed(s: &str) -> HashSet<u64> {
         .collect()
 }
 impl Session {
-    fn chunks(&self, q: &str) -> Result<String> {
+    pub fn chunks(&self, q: &str) -> Result<Vec<(String, String)>> {
         let query = embed(q);
         let mut best: Vec<(usize, String, String)> = vec![];
         let mut bytes = 0;
@@ -124,7 +124,8 @@ impl Session {
                 }
             }
         }
-        let mut out = String::new();
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
         for (_, file, s) in best {
             let hash = blake3::hash(
                 s.split_whitespace()
@@ -139,10 +140,11 @@ impl Session {
                 params![self.id, hash],
                 |r| r.get(0),
             )?;
-            out += &format!(
-                "\n{file} [{hash}] {}",
-                if known { String::new() } else { clip(&s, 145) }
-            );
+            if !seen.insert(hash.clone()) {
+                continue;
+            }
+            let excerpt = if known { String::new() } else { clip(&s, 145) };
+            out.push((hash.clone(), format!("\n{file} [{hash}] {excerpt}")));
         }
         Ok(out)
     }
@@ -188,11 +190,24 @@ impl Session {
                 params![self.id, next, older],
             )?;
         }
-        let chunks = self.chunks(user)?;
+
         Ok(format!(
-            "Current user: {user}\nRecent (newest first):{recent}\nOlder notes: {}\nWorkspace:{chunks}",
+            "Current user: {user}\nRecent (newest first):{recent}\nOlder notes: {}\nWorkspace:",
             clip(&older, 500)
         ))
+    }
+    // Record only complete, locally selected excerpts present in the accepted request.
+    pub fn remember(&self, body: &V, chunks: &[(String, String)]) -> Result<()> {
+        let input = body["input"].as_str().unwrap_or_default();
+        for (hash, excerpt) in chunks {
+            if input.contains(excerpt) {
+                self.db.execute(
+                    "INSERT OR IGNORE INTO sent VALUES(?,?)",
+                    params![self.id, hash],
+                )?;
+            }
+        }
+        Ok(())
     }
     pub fn gate(&self, ctx: &str, remaining: usize, output: usize) -> Result<(V, usize)> {
         let mut body = json!({"model":self.pool.model,"instructions":self.prefix,"tools":self.tools,"stream":true,"store":false,"max_output_tokens":output,"input":""});

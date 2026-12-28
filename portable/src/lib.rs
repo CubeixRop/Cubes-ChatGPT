@@ -114,7 +114,12 @@ impl Pool {
                 if event.data == "[DONE]" {
                     break;
                 }
-                let v: V = serde_json::from_str(&event.data)?;
+                let Ok(v) = serde_json::from_str::<V>(&event.data) else {
+                    if !pending.is_empty() {
+                        emit.push(pending);
+                    }
+                    bail!("Invalid stream event");
+                };
                 match v["type"].as_str() {
                     Some("response.output_text.delta") => {
                         pending.push_str(v["delta"].as_str().unwrap_or_default());
@@ -131,7 +136,12 @@ impl Pool {
                         self.pin = i;
                         return Ok(v["response"].clone());
                     }
-                    Some("error" | "response.failed") => bail!("Generation failed"),
+                    Some("error" | "response.failed") => {
+                        if !pending.is_empty() {
+                            emit.push(pending);
+                        }
+                        bail!("Generation failed")
+                    }
                     _ => (),
                 }
             }
@@ -169,10 +179,17 @@ impl Session {
                 "Saved model unavailable"
             );
             pool.model = m;
-            pool.pin = if pool.models[i].contains(&pool.model) {
+            pool.pin = if pool
+                .models
+                .get(i)
+                .is_some_and(|catalog| catalog.contains(&pool.model))
+            {
                 i
             } else {
-                i ^ 1
+                pool.models
+                    .iter()
+                    .position(|catalog| catalog.contains(&pool.model))
+                    .unwrap_or(pool.pin)
             }
         }
         let prefix = context::prefix(&root);
@@ -188,6 +205,10 @@ impl Session {
     }
     async fn turn(&mut self, user: String, sink: &dyn Sink) -> Result<()> {
         let mut ctx = self.context(&user)?;
+        let chunks = self.chunks(&user)?;
+        for (_, excerpt) in &chunks {
+            ctx.push_str(excerpt);
+        }
         self.db.execute(
             "INSERT INTO turns(chat,user) VALUES(?,?)",
             params![self.id, user],
@@ -206,13 +227,8 @@ impl Session {
             self.db
                 .execute("UPDATE turns SET answer=? WHERE id=?", params![answer, row])?;
             let res = res?;
-            for hash in regex::Regex::new(r"\[([a-f0-9]{64})\]")?
-                .captures_iter(body["input"].as_str().unwrap_or_default())
-            {
-                self.db.execute(
-                    "INSERT OR IGNORE INTO sent VALUES(?,?)",
-                    params![self.id, &hash[1]],
-                )?;
+            if step == 0 {
+                self.remember(&body, &chunks)?;
             }
             self.db.execute(
                 "INSERT OR REPLACE INTO pins VALUES(?,?,?)",
