@@ -140,3 +140,6 @@ Current transport changes preserve explicit native catalogs through a dedicated 
 1.1.9 direct startup uses a canonical process profile argument, explicit UTF-8 bootstrap bytes and a cache-only authenticated newer-version handoff before broker creation. Existing recognized default-profile shortcuts migrate only after both package inventories and public-key identity are verified; unrelated and custom-profile shortcuts remain unchanged. `tests/test_direct_startup.py` exercises actual PS5.1 output under code page 437 and real Windows shortcut migration using isolated synthetic files. These helper checks do not replace actual packaged-app relaunch checks.
 
 The two screenshots/1.1.9-*.png files are actual packaged candidate4 UI captures from an isolated empty synthetic profile: empty manager and unchecked provider-consent editor. No key was entered. The app ASAR/UI bytes are unchanged in the later startup-script-only rebuild; source and screenshot provenance are recorded in the release handoff.
+
+## Portable preview
+portable/README.md covers the Rust session, context and tool modules, Android UniFFI build and Windows desktop. .github/workflows/portable.yml builds the preview without release credentials. This target does not consume broker credentials or signed update metadata.

@@ -110,3 +110,6 @@ No publication action remains for 1.1.8 after this verification. New work should
 - Offline checks: broker suite 98 passed before the final container-ID fix; focused arbitrary-container ownership test passed after it. Startup suite 11 passed (one bundled-runtime test skipped without COMPANY_RUNTIME_UNDER_TEST), UI bridge 23 passed, update controller 17 passed, parallel-agent config 5 passed, packaging/repair suite 73 passed after correcting the stale fixture to pass target_version=1.1.8, and headless DOM integration passed with Edge.
 - Regression fix: broker/CompanyBroker.cs now records any nonempty tools[].container identifier instead of assuming a cntr_ prefix; broker/test_broker.py covers container_fallback_fixture across restart and fallback ownership.
 - Remaining gates: independent reproduction/replay/adjudication records are incomplete; live-provider and packaged-runtime checks remain unverified; no 1.1.9 artifacts, signatures, or public release have been produced in this continuation.
+
+## Portable preview on portable-shared-core
+Based on e2d0ec0 (v1.1.9). New portable/ client and CI, no release version assigned. See portable/README.md for setup, test commands and limitations. Check Actions and run real device and cache validation before distribution.

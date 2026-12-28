@@ -1,0 +1,49 @@
+name: Portable clients
+on:
+  workflow_dispatch:
+  push:
+    paths: ['portable/**', '.github/workflows/portable.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: portable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Test shared core and browser
+        run: |
+          cargo test --locked --features pc --lib
+          if ($LASTEXITCODE) { exit 1 }
+          $env:CUBE_CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          cargo test --locked --features pc --lib javascript -- --ignored
+      - name: Build Windows app
+        run: cargo build --locked --release --features pc --bin desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-windows
+          path: portable/target/release/desktop.exe
+          if-no-files-found: error
+      - name: Prepare Android toolchain
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          sdkmanager 'platforms;android-35' 'ndk;27.3.13750724'
+          "ANDROID_NDK_HOME=$env:ANDROID_HOME\ndk\27.3.13750724" >> $env:GITHUB_ENV
+      - name: Build APK
+        run: ./android.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-android-arm64-debug
+          path: portable/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
