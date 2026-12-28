@@ -1,5 +1,6 @@
 """Pixel 3a API 30 acceptance for the 1.2.2 mobile UI. Never supplies a real key."""
 import argparse
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -107,7 +108,36 @@ def source(nodes):
             picker = ui()
         if find(picker, 'Downloads', None):
             click(picker, 'Downloads', None)
-    click(screen('Example.kt', package=None), 'Example.kt', None)
+    # DocumentsUI's grid title isn't the file action. Choose the actual row in list mode.
+    picker = screen('Example.kt', package=None)
+    switch = find(picker, 'List view', None)
+    if switch:
+        tap(switch)
+        picker = screen('Example.kt', 'Grid view', package=None)
+    for attempt in range(3):
+        name = find(picker, 'Example.kt', None)
+        if not name or name['package'] == APP:
+            break
+        def bounds(n):
+            return tuple(map(int, re.findall(r'[0-9]+', n['bounds'])))
+        x1, y1, x2, y2 = bounds(name)
+        rows = [n for n in picker if n['package'] == name['package'] and n['clickable'] == 'true'
+                and bounds(n)[0] <= x1 and bounds(n)[1] <= y1
+                and bounds(n)[2] >= x2 and bounds(n)[3] >= y2]
+        row = min(rows, key=lambda n: bounds(n)[3] - bounds(n)[1], default=name)
+        print('Selecting document', row['class'], row['bounds'])
+        if attempt == 2:
+            adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+        else:
+            tap(row if attempt == 0 else name)
+        picker = ui()
+        if find(picker, 'Review these files'):
+            break
+        confirm = next((n for n in picker if n['package'] == name['package'] and
+                        n['text'].casefold() in ('open', 'select') and n['enabled'] == 'true'), None)
+        if confirm:
+            tap(confirm)
+            break
     nodes = screen('Remove Example.kt', 'Review these files')
     screenshot('06-codex-source')
     click(nodes, 'Back')
@@ -129,8 +159,9 @@ def fixture_history():
         ])
         db.commit()
         db.close()
-        subprocess.run(['adb', 'exec-in', 'run-as', APP, 'tee', 'files/chat.db'], input=path.read_bytes(),
+        subprocess.run(['adb', 'shell', '-T', 'run-as', APP, 'tee', 'files/chat.db'], input=path.read_bytes(),
                        stdout=subprocess.DEVNULL, timeout=30, check=True)
+        assert subprocess.check_output(['adb', 'exec-out', 'run-as', APP, 'cat', 'files/chat.db'], timeout=30) == path.read_bytes()
     nodes = launch('Plan a weekend hike', 'Save to Library')
     screenshot('11-transcript')
     click(nodes, 'Save to Library')
@@ -161,7 +192,7 @@ def main(apk, debug_fixture=False):
     assert 'arm64-v8a' in adb('shell', 'getprop', 'ro.product.cpu.abilist')
     adb('shell', 'wm', 'dismiss-keyguard')
     adb('logcat', '-b', 'crash', '-c')
-    assert 'Success' in adb('install', apk)
+    assert 'Success' in adb('install', '-r', apk)
     info = adb('shell', 'dumpsys', 'package', APP)
     assert 'versionName=1.2.2' in info and 'versionCode=10202 ' in info and 'primaryCpuAbi=arm64-v8a' in info
     print('PASS: installed ARM64 1.2.2 (10202)')
