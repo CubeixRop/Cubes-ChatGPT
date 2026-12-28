@@ -1,0 +1,37 @@
+name: Signed Android release check
+on:
+  workflow_dispatch:
+  push:
+    branches: [portable-shared-core]
+    paths: ['.github/workflows/android-release-check.yml', 'tests/android_release_smoke.py']
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download published ARM64 APK and verify bytes and signer
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/cube.apk" 'https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.0/Cube-GPT-1.2.0-android-arm64.apk'
+          echo "61b0fd24484605ce4fbd2f6e93ba814bf395aa808593ed9c0dc1c56115f90ca5  $RUNNER_TEMP/cube.apk" | sha256sum --check
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose --print-certs "$RUNNER_TEMP/cube.apk" | tee "$RUNNER_TEMP/verified.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 6e4eb00029b4420b886ec954f9071c186eba2a96dd7d02dd8dea30e78fbce251' "$RUNNER_TEMP/verified.txt"
+      - name: Enable hardware acceleration
+        run: |
+          sudo chown "$USER" /dev/kvm
+          test -w /dev/kvm
+      - name: Exercise the published APK on Android 11 with ARM translation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          profile: pixel_3a
+          disable-animations: true
+          script: python3 -u tests/android_release_smoke.py "$RUNNER_TEMP/cube.apk"
