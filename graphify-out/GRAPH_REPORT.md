@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-28)
 
 ## Corpus Check
-- 117 files · ~248,392 words
+- 117 files · ~248,485 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 45 file(s) not represented in the graph (top: .xml 32, (none) 5, .cmd 4)
 
 ## Summary
-- 2034 nodes · 4873 edges · 108 communities (60 shown, 48 thin omitted)
+- 2040 nodes · 4879 edges · 108 communities (58 shown, 50 thin omitted)
 - Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 345 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `47bb6c3e`
+- Built from commit: `327af5ca`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -65,7 +65,7 @@
 - Handler
 - build-guide.cjs
 - .test_fallback_returned_container_reuse_is_pinned_after_restart
-- mcp.rs
+- Fixture
 - NativeSession
 - desktop.rs
 - Cube-GPT 1.1.9 release continuation
@@ -142,15 +142,15 @@
 ## Import Cycles
 - None detected.
 
-## Communities (108 total, 48 thin omitted)
+## Communities (108 total, 50 thin omitted)
 
 ### Community 0 - "CompanyCli"
 Cohesion: 0.06
 Nodes (9): CubeGpt, ChatCounter, CompactionProof, CompactOperation, CompanyCli, CounterFile, LiveChat, RequestInfo (+1 more)
 
 ### Community 2 - "raw_zip_release.py"
-Cohesion: 0.17
-Nodes (24): inventory(), overlay_files(), main(), prepare(), assemble(), check_file(), cloud(), copy_span() (+16 more)
+Cohesion: 0.22
+Nodes (19): assemble(), check_file(), cloud(), copy_span(), download(), duplicate_free_object(), get_draft(), github_json() (+11 more)
 
 ### Community 4 - "BundleStore"
 Cohesion: 0.11
@@ -181,12 +181,8 @@ Cohesion: 0.06
 Nodes (32): if, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, COMPANY_RELEASE_ID (+24 more)
 
 ### Community 12 - "assemble_exe.py"
-Cohesion: 0.21
+Cohesion: 0.20
 Nodes (21): anonymous_download_target(), api_headers(), api_json(), assemble(), AssemblyError, check_file(), cloud(), download_asset() (+13 more)
-
-### Community 16 - "tempfile"
-Cohesion: 0.07
-Nodes (6): main(), main(), sha(), validate_version(), sha(), test_key()
 
 ### Community 17 - "BundleStoreTests"
 Cohesion: 0.27
@@ -213,8 +209,8 @@ Cohesion: 0.18
 Nodes (18): Assert-CompanyManifestObject(), Assert-CompanyPackageManifest(), Assert-CompanyRepository(), Assert-CompanyUploadedAsset(), Assert-CompanyVersion(), Assert-CompanyZipSettings(), Get-CompanyPublishRepositories(), Get-CompanyReusableDraft() (+10 more)
 
 ### Community 25 - "json"
-Cohesion: 0.11
-Nodes (16): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+8 more)
+Cohesion: 0.10
+Nodes (21): main(), main(), sha(), validate_version(), read(), read_startup(), counters(), main() (+13 more)
 
 ### Community 27 - "Repository map"
 Cohesion: 0.25
@@ -249,8 +245,8 @@ Cohesion: 0.20
 Nodes (7): assert, { EventEmitter }, fs, NONCE, path, source, vm
 
 ### Community 40 - "FullReleaseTests"
-Cohesion: 0.18
-Nodes (5): build(), check_overlay_bytes(), main(), sha256_file(), FullReleaseTests
+Cohesion: 0.13
+Nodes (10): build(), check_overlay_bytes(), inventory(), main(), overlay_files(), main(), prepare(), sha256_file() (+2 more)
 
 ### Community 41 - "patch_app.py"
 Cohesion: 0.21
@@ -261,28 +257,24 @@ Cohesion: 0.18
 Nodes (11): 1.1.9 audit continuation (December 17, 2026), 1.2.0 bug-fix build, Android signing identity - portable-shared-core after 6335b4f, Changes, Cube-GPT 1.1.8 handoff, On-demand tools for 1.2.0 (portable-shared-core, c4f86df), Portable 1.2.0 release preparation (portable-shared-core, after 554cf8b), Portable preview on portable-shared-core (+3 more)
 
 ### Community 43 - "Registry"
-Cohesion: 0.25
-Nodes (4): read_reply(), Registry, Server, SessionState
+Cohesion: 0.14
+Nodes (7): CACHE_TTL, MAX_REPLY, PROTOCOL, read_reply(), Registry, Server, SessionState
 
 ### Community 44 - "keys-preload.js"
 Cohesion: 0.18
 Nodes (25): Administration contract, Credential storage, Cube-GPT local request manager, Isolated protocol tests, Parallel generation allocation (1.1.9), Provider transport and recovery, api(), attachMenu() (+17 more)
 
 ### Community 47 - "Upload-CompanyReleaseChunks.py"
-Cohesion: 0.14
+Cohesion: 0.15
 Nodes (12): bounded_read(), ChunkPublisher, transfer(), exact_fields(), GitHub, main(), NoRedirect, PreparedArchive (+4 more)
 
 ### Community 49 - "build-guide.cjs"
 Cohesion: 0.22
 Nodes (3): fs, pages, path
 
-### Community 52 - "mcp.rs"
-Cohesion: 0.15
-Nodes (3): CACHE_TTL, MAX_REPLY, PROTOCOL
-
 ### Community 53 - "NativeSession"
-Cohesion: 0.09
-Nodes (12): main(), call(), calls_sse(), do_GET(), do_POST(), reply(), CadenceSession, new_session() (+4 more)
+Cohesion: 0.12
+Nodes (10): main(), call(), calls_sse(), do_GET(), do_POST(), reply(), CadenceSession, new_session() (+2 more)
 
 ### Community 54 - "desktop.rs"
 Cohesion: 0.12
@@ -329,8 +321,8 @@ Cohesion: 0.13
 Nodes (16): catalog_picker_only_offers_returned_ids(), constrained_history(), either_provider_alone_uses_only_its_catalog(), endpoint(), failed_stream_preserves_buffered_text(), images_use_selected_catalog_and_no_chat_text(), lazy_builtin_menu_and_budget(), lazy_mcp_discovery_reuse_and_dispatch() (+8 more)
 
 ### Community 73 - "with"
-Cohesion: 0.08
-Nodes (24): runs-on, steps, timeout-minutes, jobs, emulator, name, on, push (+16 more)
+Cohesion: 0.06
+Nodes (30): runs-on, steps, timeout-minutes, GH_TOKEN, jobs, emulator, name, on (+22 more)
 
 ### Community 74 - "android_mobile.py"
 Cohesion: 0.26
@@ -349,7 +341,7 @@ Cohesion: 0.11
 Nodes (5): Catalog, discover_models(), NEXT, runtime(), URLS
 
 ### Community 81 - ".turn"
-Cohesion: 0.17
+Cohesion: 0.13
 Nodes (6): clip(), count(), embed(), files(), prefix(), Session
 
 ### Community 82 - "Cube GPT 1.2.2 · Android test build"
@@ -386,8 +378,8 @@ Nodes (5): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule(
 
 ## Knowledge Gaps
 - **22 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+17 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 638 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **48 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 643 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **50 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
@@ -398,11 +390,11 @@ _Questions this graph is uniquely positioned to answer:_
   _22 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
   _Cohesion score 0.06108442004118051 - nodes in this community are weakly interconnected._
-- **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**
-  _High betweenness centrality (0.095) - this node is a cross-community bridge._
+- **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `tempfile`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `.test_parallel_compaction_stays_on_ordered_primary`?**
+  _High betweenness centrality (0.097) - this node is a cross-community bridge._
 - **Should `.admin` be split into smaller, more focused modules?**
   _Cohesion score 0.0967741935483871 - nodes in this community are weakly interconnected._
-- **Why does `ProviderTests` connect `ProviderTests` to `json`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
 - **Should `BundleStore` be split into smaller, more focused modules?**
   _Cohesion score 0.11008325624421832 - nodes in this community are weakly interconnected._
+- **Should `env` be split into smaller, more focused modules?**
+  _Cohesion score 0.044444444444444446 - nodes in this community are weakly interconnected._
