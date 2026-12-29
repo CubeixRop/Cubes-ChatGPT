@@ -6,7 +6,7 @@ Windows and Android share `src/lib.rs`, `context.rs`, `tools.rs`, `mcp.rs` and `
 
 ## Windows
 
-Use stable Rust with the Windows C++ build tools. On startup, enter a JarvisAI **or** OmniAI API key in its matching field and click **Load models**. Pick an ID from **Model catalog**, then click **Connect**. A second, distinct key is optional. Only configured providers are queried, and only models from their returned catalogs can be used. If `CUBE_JARVIS` or `CUBE_OMNI` is set, you can explicitly connect using environment credentials. Catalog requests start when you choose to load models. Optionally set `CUBE_MODEL` to preselect an ID only if the catalog returns it and `CUBE_CHAT` to a new conversation ID. Run `cargo run --locked --release --features pc --bin desktop`. The selected model persists per conversation. If only one catalog lists it, only that endpoint is eligible. Failover stops once text is delivered.
+Use stable Rust with the Windows C++ build tools. At sign-in, click **Add API key**, choose JarvisAI **or** OmniAI, enter your key and confirm **Add API key**. Click **Load models**, pick an ID from **Model catalog**, then click **Connect**. A second, distinct key is optional. Only configured providers are queried, and only models from their returned catalogs can be used. If `CUBE_JARVIS` or `CUBE_OMNI` is set, you can explicitly connect using environment credentials. Catalog requests start when you choose to load models. Optionally set `CUBE_MODEL` to preselect an ID only if the catalog returns it and `CUBE_CHAT` to a new conversation ID. Run `cargo run --locked --release --features pc --bin desktop`. The selected model persists per conversation. If only one catalog lists it, only that endpoint is eligible. Failover stops once text is delivered.
 
 The default empty workspace is under `%LOCALAPPDATA%/CubePortable`. Only point `CUBE_ROOT` at a trusted, shareable source folder: filenames and matching snippets can go to either provider. `CUBE_TRUST_CHECKS=1` enables executable Cargo checks in that folder. Do not enable for untrusted repositories. Browser interactions require Chromium (`CUBE_CHROME` can specify the executable). History is stored in local SQLite, including tool results. Keys are not saved by this client.
 
@@ -39,7 +39,7 @@ The script verifies the Android signing certificate SHA-256 (`6e4eb00029b4420b88
 
 ## Images
 
-Open **Images** in Android or Windows. If an OmniAI key is connected, this screen sends the prompt to OmniAI's `/v1/images/generations` with `openai/gpt-image-2.6-flare`, independently of the conversation model. With JarvisAI alone, it requests the Responses image-generation tool using the selected catalog model. Provider image access is required. Android saves the result in its local Library; Windows shows the result in the Images tab. Image prompts do not include chat history or project files.
+Open **Images** in Android or Windows. When the selected provider is OmniAI, the shared core sends the prompt to OmniAI's `/v1/images/generations` with `openai/gpt-image-2.6-flare`, independently of the conversation model. A conversation assigned to JarvisAI uses the Responses image-generation tool of the selected catalog model even if an OmniAI key is present. Provider image access is required. Android saves the result in its local Library; Windows shows the result in the Images tab. Image prompts do not include chat history or project files.
 
 ## On-demand tools and MCP
 

@@ -1,18 +1,37 @@
-## Standalone Android 1.2.4 and Windows setup
+## Standalone Android and Windows 1.2.4 — published December 29, 2026
 
-Current release candidate: `6bc940f3998bfd82a977ac4184d3cb051f8ad5e4` on `portable-shared-core`. It keeps the existing ChatGPT Work/Codex navigation and adds the **Add API key** entry point to the existing Android connection screen and Windows sign-in screen; it does not replace either client with a new harness shell. The two OmniAI image tests retain the selected Omni provider pin (`1`), matching the selected-provider routing behavior. Portable clients CI run `52538799648` is the final-source verification run; publication remains blocked until all required jobs and final artifact checks pass. The earlier final-source run `52534362103` passed all five jobs before this UI integration.
+[Release v1.2.4](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.4) went public at `2026-12-29T15:23:33Z` as a stable release. The tag points to [`6bc940f3998bfd82a977ac4184d3cb051f8ad5e4`](https://github.com/CubeixRop/Cubes-ChatGPT/commit/6bc940f3998bfd82a977ac4184d3cb051f8ad5e4) on `portable-shared-core`. The intervening commit `87f1f70` changed only this handoff. All five jobs in [Portable clients run 52538799648](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52538799648) passed: benchmark, build, android, android-update and android-emulator. Use that run for the native test results; the local `link.exe` resolved to a GNU utility instead of the MSVC linker.
 
-The local Rust formatter check and `python -m py_compile tests/android_mobile.py` passed. Local Rust tests remain unavailable because this machine resolves the MSVC `link.exe` name to the unrelated GNU linker shipped in the desktop bundle; CI is the authoritative native build/test environment for this candidate. No `v1.2.4` GitHub release exists yet. Managed Windows Latest remains v1.1.9.
+### Public downloads
 
-Required next steps after a green run: download and hash the run-matched Windows EXE and unsigned ARM64 APK, sign the APK with the existing certificate, verify package contents and upgrade continuity, inspect the isolated Windows executable, publish `v1.2.4`, refresh `docs/android-updates.json`, and anonymously verify the public release assets. Live OmniAI image generation remains unverified because no live OmniAI/JarvisAI credential is available in this environment.
+At `2026-12-29T15:26:32Z` anonymous HTTPS GETs returned HTTP 200 for the release page and all three assets. Each download matched the staged file byte for byte and matched GitHub’s size and SHA-256. The checksum file lists both binaries. [GitHub Latest](https://github.com/CubeixRop/Cubes-ChatGPT/releases/latest) still resolved to managed Windows `v1.1.9`. All 13 earlier release IDs and publication times and all 41 earlier asset IDs, names, sizes, digests and update times matched the prepublication inventory.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Cube-GPT-1.2.4-android-arm64.apk](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-android-arm64.apk) | 21616722 | `aa1b591e3874276b97741becafd2735c971bea014899069ee9bca15cb5c1a69c` |
+| [Cube-GPT-1.2.4-windows-x64.exe](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-windows-x64.exe) | 26077184 | `b96b5aba2c0ddb787620e5deaa47bf5af1b13ec8126de5fbe0cc7c43862b803b` |
+| [SHA256SUMS.txt](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/SHA256SUMS.txt) | 196 | `7e21de700b309e7635c5aae9b257679cd5c64a283c6702bfa4f544f9081d2236` |
+
+### Packaged clients and update discovery
+
+- **Android:** Kept the existing signed `dev.cube.portable` APK (1.2.4, version code 10204). All 154 payload entries matched the unsigned CI APK (`a1ec96bcbff797d875991d7b4350a24a71944b504e7f97cf0f6f304ac2c43241`). Verified v2/v3, one signer, and the same certificate SHA-256 as 1.2.2 and 1.2.3: `6e4eb00029b4420b886ec954f9071c186eba2a96dd7d02dd8dea30e78fbce251`. The release is non-debug, ARM64 only, with 16 KiB aligned native segments. Package checks included an inventory for private material.
+- **Upgrade:** On a fresh Android 11 emulator with ARM64 translation, installed signed 1.2.2 → 1.2.3 → 1.2.4 in place. UID, first installation time, Codex project `Example.py` and Medium effort survived the final upgrade. A synthetic value entered via **Add API key** populated only the selected provider’s masked field. Leaving the form cleared the unsubmitted values.
+- **Discovery:** After publication, [commit 0e08ab2](https://github.com/CubeixRop/Cubes-ChatGPT/commit/0e08ab20116fd80fb1c8e0dd78e883cf92cc26b6) updated the [Android fallback feed](https://raw.githubusercontent.com/CubeixRop/Cubes-ChatGPT/portable-shared-core/docs/android-updates.json). Both branch and commit URLs returned HTTP 200 anonymously and matched the committed bytes and public APK fields. With the emulator using the host HTTPS proxy, the signed app’s startup and manual checks each showed “You’re up to date.” after publication. The CI installer test uses a fixture; the signed upgrade used the actual APKs. Versions before 1.2.4 require a manual update.
+- **Windows:** The x64 EXE matched the CI executable byte for byte. Standalone 1.2.2, 1.2.4 and a cold 1.2.4 relaunch each opened a visible 640 × 480 window on an isolated desktop, exited with code 0 and preserved the synthetic offline history byte for byte. The EXE has no Authenticode signature. Standalone upgrades are manual.
+
+### UI scope and remaining live tests
+
+The [illustrated setup guide](portable-1.2.4.md) follows the standalone interfaces. Android retains the ChatGPT Work/Codex switcher, drawer, composer, effort and update controls; **+ → Connect → Add API key** opens the provider dialog. Windows keeps sign-in, **Add API key**, the model catalog and composer, with **Images** beside **Chat**. Keys are session-only. The managed 1.1.8 model-menu key library (named keys, endpoint display, Primary/Fallback controls and Automatic fallback) remains specific to managed Windows. The Windows illustration is a setup diagram.
+
+The selected OmniAI route uses `openai/gpt-image-2.6-flare` at `/v1/images/generations`. A JarvisAI conversation uses the selected model’s Responses image-generation tool even when an OmniAI key is also present. Live image generation with both providers remains unverified: no usable provider credentials were available. Local fixtures and packaged checks cannot confirm account access, permission, billing, capacity or image entitlement. If live validation is authorized, use a separate test conversation for each provider and record the result without keys or private diagnostics.
 
 ## Standalone Android 1.2.3 and Windows setup
 
 [Android 1.2.3](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.3) uses `07937193aba40bedca59c8320a12176463876a3f` on `portable-shared-core`. [All four jobs](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52449600640) passed. The signed APK (`dev.cube.portable`, version code 10203) has SHA-256 `94e18ed775f6fddfe14b6ca78c7571916ac5ff59e4e9347bf2d20e09952c781c`. Its 153 payload entries match the unsigned CI artifact, and v2/v3 signatures match the 1.2.2 certificate. A separate local Android 11 emulator installed signed 1.2.2, imported `Example.py` in Codex and upgraded in place to signed 1.2.3. The install identity and project survived. Effort routing, same-model retries and either-provider setup used local fixtures. Live provider effort, images and caching were not checked.
 
-[The new walkthrough](portable-1.2.3.md) covers Android 1.2.3 and the existing Windows x64 1.2.2 download. Android 1.2.3 upgrades manually. Keep managed Windows Latest at v1.1.9. The launch updater belongs to the separate 1.2.4 development work.
+[The 1.2.3 walkthrough](portable-1.2.3.md) covers Android 1.2.3 and Windows x64 1.2.2. Android 1.2.3 upgrades manually. Launch checks began in 1.2.4.
 
-Published 2026-12-29T06:12:20Z. The anonymous APK and checksum downloads were byte-identical to the signed local delivery. The Android fallback now mirrors that stable GitHub asset. [Public tutorial commit](https://github.com/CubeixRop/Cubes-ChatGPT/commit/c495a5237cd34917f810ed756607b89a456f5250) includes the four new illustrations.
+Published 2026-12-29T06:12:20Z. The anonymous APK and checksum downloads were byte-identical to the signed local delivery. The Android fallback mirrored that stable GitHub asset until 1.2.4. [Public tutorial commit](https://github.com/CubeixRop/Cubes-ChatGPT/commit/c495a5237cd34917f810ed756607b89a456f5250) includes the four illustrations.
 
 ## Standalone v1.2.2 - Android and Windows
 
@@ -158,8 +177,3 @@ The Windows app now waits for explicit connection with blank, masked key fields;
 ## Android signing identity - portable-shared-core after 6335b4f
 
 A persistent Android release identity now exists for `dev.cube.portable`. The private keystore and its Windows user-protected password stay outside the repository on the publisher machine. `portable/sign-android.ps1` pins the public certificate SHA-256, supports the local Windows password file and rejects debug builds. The local challenge/verification and temporary encrypted recovery round-trip passed; the temporary copy was removed. Make a separate owner-controlled encrypted backup with the local `Backup-AndroidKey.ps1` before migrating machines. Never replace the identity for an app update. See `portable/README.md` for the signing invocation. This is separate from Windows update signing and end-user provider credentials.
-## Standalone Android and Windows 1.2.4 candidate
-
-`portable-shared-core`, based on `f447d77`, adds shared OmniAI image routing to `openai/gpt-image-2.6-flare` and a Windows Images tab. Android's installer smoke test opens the app through the real Android installation success dialog before checking retained state. The tagged setup guide will be `docs/portable-1.2.4.md`.
-
-Before publication: complete Portable clients CI, audit the Windows EXE and unsigned APK against CI hashes, sign with the existing Android identity, verify an in-place upgrade with the exact signed APK and exercise the exact Windows EXE. Verify the OmniAI route with a fresh local OmniAI key that has access to the requested image model; no live credential was available in the build environment. Keep managed Windows v1.1.9 as GitHub Latest. After publication, re-download both public assets and refresh `docs/android-updates.json` with the verified APK digest.

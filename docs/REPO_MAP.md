@@ -2,11 +2,19 @@
 
 Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 tree extends the read-only repository map with the new catalog, renderer patch, two current 1.1.9 desktop captures and five historical 1.1.8 captures. Check the current branch and inventory with `git ls-files` before using a path.
 
-The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.2.md) covers the standalone Windows and Android 1.2.2 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
+Start with the [setup index](README.md), [standalone 1.2.4 guide](portable-1.2.4.md) or [MCP configuration](portable-1.2.2.md#connect-an-mcp-server). The detailed managed Windows inventory below describes the 1.1.9 release tree.
+
+## Standalone 1.2.4 on portable-shared-core
+
+[Release v1.2.4](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.4) uses `6bc940f` for both binaries. [Run 52538799648](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52538799648) ran `.github/workflows/portable.yml`. See [the handoff](HANDOFF.md) for signed upgrade, Windows relaunch, CI and anonymous download evidence.
+
+- `portable/src/bin/desktop.rs` and Android `Workspaces.kt` provide **Add API key** during standalone sign-in or connection. `Chat.kt` owns the mobile workspace switcher, drawer and composer. `ChatModel.generate` and desktop **Images** use `portable/src/images.rs`: only the selected OmniAI provider uses `openai/gpt-image-2.6-flare`. JarvisAI uses the Responses image tool. The managed Windows model-menu key library is separate.
+- `AndroidUpdates.kt` checks stable GitHub releases, using [android-updates.json](android-updates.json) on this branch when rate-limited. It verifies size, digest, package, increasing version and signing certificate. `UpdateUi.kt` handles **Customize** and Android installation confirmation. `tests/android_updates.py` exercises package replacement on a disposable emulator. `portable/sign-android.ps1` signs the release APK offline. Keep GitHub Latest on managed Windows 1.1.9.
+- `docs/mobile-1.2.4/` contains signed Android connection captures, a workspace and Images walkthrough from CI with the signed app’s post-publication update panel, and a Windows setup diagram. These illustrations accompany the repository guide.
+
+At the 1.2.4 guide update, `git ls-files` lists 235 files: root 4, `.github/` 4, `broker/` 11, `client/` 14, `docs/` 63, `graphify-out/` 3, `launcher/` 10, `portable/` 68, `publisher/` 18, `tests/` 19, `tools/` 10 and `ui/` 11. The three graph outputs are the JSON graph, HTML viewer and report. The 44 PNGs comprise 32 managed guide images and captures, four 1.2.2, five 1.2.3 and three 1.2.4 illustrations.
 
 ## Android 1.2.3 and PC tutorial
-
-On `portable-shared-core`, 1.2.4 uses the same `portable/src/images.rs` route for Android's `ChatModel.generate` and the Windows `desktop` Images tab through `Cube.create_image`. The shared core selects the OmniAI image model independently of the saved chat model. `.github/workflows/portable.yml` builds and tests both clients; `tests/android_updates.py` exercises Android package replacement on a disposable emulator; `portable/sign-android.ps1` signs the unsigned release APK offline with the existing Android identity.
 
 [Android and PC setup](portable-1.2.3.md) covers the signed Android 1.2.3 APK and standalone Windows 1.2.2 EXE. `mobile-1.2.3/` contains annotated Android connection, model effort and Codex captures from run 52449600640, plus a Windows setup diagram. The 1.2.3 release tag identifies the Android build source. The PC executable comes from the versioned 1.2.2 release.
 
