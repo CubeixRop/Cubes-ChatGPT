@@ -321,7 +321,7 @@ internal class ChatModel(private val app: Application, private val savedState: S
     fun generate() {
         val prompt = imageDraft.trim()
         if (prompt.isEmpty() || !connected || coding) return
-        runJob("Could not create an image. Check your connection and the selected model’s image support.", {
+        runJob("Could not create an image. Check your connection and your provider’s image access.", {
             save(prompt, cube.createImage(prompt))
         }) { saved = it; imageDraft = ""; page = Page.LIBRARY }
     }

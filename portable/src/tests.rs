@@ -582,6 +582,76 @@ async fn images_use_selected_catalog_and_no_chat_text() -> Result<()> {
 }
 
 #[tokio::test]
+async fn omni_images_use_dedicated_model_and_leave_chat_pinned() -> Result<()> {
+    let jarvis = TcpListener::bind("127.0.0.1:0")?;
+    let omni = TcpListener::bind("127.0.0.1:0")?;
+    let mut s = local_session(format!("http://{}/v1", jarvis.local_addr()?))?;
+    s.pool.urls[1] = format!("http://{}/v1", omni.local_addr()?);
+    s.pool.keys[1] = "omni-fixture".into();
+    s.pool.models[1] = vec!["different-chat-model".into()];
+    let server = thread::spawn(move || {
+        let (socket, headers, body) = receive(&omni);
+        assert!(headers.starts_with("post /v1/images/generations "));
+        assert!(headers.contains("authorization: bearer omni-fixture"));
+        assert!(!headers.contains("x-openai-actor-authorization"));
+        assert_eq!(
+            body,
+            json!({"model":"openai/gpt-image-2.6-flare","prompt":"draw a mountain"})
+        );
+        reply(
+            socket,
+            "application/json",
+            "",
+            r#"{"data":[{"b64_json":"YWJj"}]}"#,
+        );
+
+        let (mut socket, _, _) = receive(&omni);
+        write!(
+            socket,
+            "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+    });
+    assert_eq!(s.generate_image("draw a mountain").await?, b"abc");
+    assert!(s.generate_image("draw a mountain").await.is_err());
+    assert_eq!(s.pool.model, "fixture");
+    assert_eq!(s.pool.pin, 0);
+    jarvis.set_nonblocking(true)?;
+    assert_eq!(
+        jarvis.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    server.join().unwrap();
+    Ok(())
+}
+
+#[tokio::test]
+async fn omni_image_http_failures_do_not_fall_back_or_send_to_jarvis() -> Result<()> {
+    let jarvis = TcpListener::bind("127.0.0.1:0")?;
+    jarvis.set_nonblocking(true)?;
+    let omni = TcpListener::bind("127.0.0.1:0")?;
+    let mut s = local_session(format!("http://{}", jarvis.local_addr()?))?;
+    s.pool.urls[1] = format!("http://{}", omni.local_addr()?);
+    s.pool.keys[1] = "omni-fixture".into();
+    s.pool.models[1] = vec!["another-model".into()];
+    let server = thread::spawn(move || {
+        let (socket, headers, body) = receive(&omni);
+        assert!(headers.contains("authorization: bearer omni-fixture"));
+        assert_eq!(body["model"], "openai/gpt-image-2.6-flare");
+        reply(socket, "application/json", "", r#"{"error":"no access"}"#);
+    });
+    assert!(s.generate_image("draw a mountain").await.is_err());
+    assert_eq!(s.pool.pin, 0);
+    assert_eq!(s.pool.model, "fixture");
+    server.join().unwrap();
+    assert_eq!(
+        jarvis.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn either_provider_alone_uses_only_its_catalog() -> Result<()> {
     use std::io::{BufRead, BufReader};
     let unused = TcpListener::bind("127.0.0.1:0")?;

@@ -1,12 +1,12 @@
 [package]
 name="cube"
-version="1.2.2"
+version="1.2.4"
 edition="2024"
 [lib]
 crate-type=["cdylib","rlib"]
 [features]
 bindings=["uniffi/cli"]
-pc=["dep:eframe","dep:chromiumoxide"]
+pc=["dep:eframe","dep:chromiumoxide","dep:image"]
 [[bin]]
 name="bindings"
 required-features=["bindings"]
@@ -35,5 +35,6 @@ scraper="0.24"
 htmd="0.3"
 chromiumoxide={version="0.8",optional=true,default-features=false,features=["tokio-runtime"]}
 eframe={version="0.32",optional=true,default-features=false,features=["default_fonts","glow"]}
+image={version="0.25",optional=true,default-features=false,features=["png"]}
 [profile.dev]
 debug=0

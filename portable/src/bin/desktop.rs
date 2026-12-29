@@ -14,6 +14,7 @@ enum Event {
     Connection(String),
     Text(String),
     Finished(String),
+    Image(Result<egui::ColorImage, String>),
 }
 struct Stream(Sender<Event>, egui::Context);
 impl Sink for Stream {
@@ -51,6 +52,10 @@ struct Chat {
     busy: bool,
     input: String,
     log: String,
+    images: bool,
+    image_prompt: String,
+    image: Option<egui::TextureHandle>,
+    image_error: String,
 }
 fn var(name: &str) -> String {
     env::var(name).unwrap_or_default()
@@ -66,6 +71,10 @@ impl Chat {
             busy: false,
             input: String::new(),
             log: String::new(),
+            images: false,
+            image_prompt: String::new(),
+            image: None,
+            image_error: String::new(),
         }
     }
     fn load_models(&mut self, ctx: egui::Context, [jarvis, omni]: [String; 2]) {
@@ -97,7 +106,32 @@ impl Chat {
             ctx.request_repaint();
         });
     }
-    fn handle(&mut self, event: Event) {
+    fn generate_image(&mut self, ctx: egui::Context) {
+        self.busy = true;
+        self.image_error.clear();
+        let prompt = self.image_prompt.trim().to_owned();
+        let client = self.cube.clone();
+        let sender = self.tx.clone();
+        thread::spawn(move || {
+            let result = client
+                .create_image(prompt)
+                .map_err(|_| "Could not create an image. Check your connection and your provider’s image access.".to_owned())
+                .and_then(|bytes| {
+                    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+                    reader.set_format(image::ImageFormat::Png);
+                    let mut limits = image::Limits::default();
+                    limits.max_image_width = Some(4096);
+                    limits.max_image_height = Some(4096);
+                    reader.limits(limits);
+                    let rgba = reader.decode().map_err(|_| "Could not display the generated image.".to_owned())?.into_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    Ok(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
+                });
+            let _ = sender.send(Event::Image(result));
+            ctx.request_repaint();
+        });
+    }
+    fn handle(&mut self, ctx: &egui::Context, event: Event) {
         match event {
             Event::Models(catalog) => {
                 self.busy = false;
@@ -138,7 +172,49 @@ impl Chat {
                 self.log.push('\n');
                 self.busy = false;
             }
+            Event::Image(result) => {
+                self.busy = false;
+                match result {
+                    Ok(image) => {
+                        self.image =
+                            Some(ctx.load_texture("generated-image", image, Default::default()));
+                        self.image_prompt.clear();
+                    }
+                    Err(message) => self.image_error = message,
+                }
+            }
         }
+    }
+    fn image_panel(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Images");
+            ui.add_enabled(
+                !self.busy,
+                egui::TextEdit::multiline(&mut self.image_prompt)
+                    .hint_text("Describe the image to create")
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(3),
+            );
+            if ui
+                .add_enabled(
+                    !self.busy && !self.image_prompt.trim().is_empty(),
+                    egui::Button::new("Generate image"),
+                )
+                .clicked()
+            {
+                self.generate_image(ctx.clone());
+            }
+            if self.busy {
+                ui.spinner();
+            }
+            if !self.image_error.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, &self.image_error);
+            }
+            if let Some(image) = &self.image {
+                let available = ui.available_size();
+                ui.add(egui::Image::from_texture(image).max_size(available));
+            }
+        });
     }
     fn login_panel(&mut self, ctx: &egui::Context) {
         let Some(form) = &mut self.sign_in else {
@@ -222,10 +298,22 @@ impl Chat {
 impl eframe::App for Chat {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(event) = self.rx.try_recv() {
-            self.handle(event);
+            self.handle(ctx, event);
         }
         if self.sign_in.is_some() {
             self.login_panel(ctx);
+            return;
+        }
+        egui::TopBottomPanel::top("workspace").show(ctx, |ui| {
+            ui.add_enabled_ui(!self.busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.images, false, "Chat");
+                    ui.selectable_value(&mut self.images, true, "Images");
+                });
+            });
+        });
+        if self.images {
+            self.image_panel(ctx);
             return;
         }
         egui::TopBottomPanel::bottom("compose").show(ctx, |ui| {
@@ -302,10 +390,28 @@ mod tests {
         let frame = ctx.run(Default::default(), |ctx| app.login_panel(ctx));
         let rendered = format!("{:?}", frame.shapes);
         assert!(!rendered.contains("first-fixture") && !rendered.contains("second-fixture"));
-        app.handle(Event::Connection("Error: No catalog available".into()));
+        app.handle(
+            &ctx,
+            Event::Connection("Error: No catalog available".into()),
+        );
         assert!(app.sign_in.is_some() && app.log.is_empty() && !app.busy);
-        app.handle(Event::Connection("model | 2/2 catalogs".into()));
+        app.handle(&ctx, Event::Connection("model | 2/2 catalogs".into()));
         assert!(app.sign_in.is_none());
         assert_eq!(app.log, "model | 2/2 catalogs\n");
+    }
+
+    #[test]
+    fn windows_image_page_is_explicit_and_keeps_the_prompt_local() {
+        let mut app = Chat::new();
+        app.sign_in = None;
+        app.images = true;
+        app.image_prompt = "fixture image prompt".into();
+        let ctx = egui::Context::default();
+        let frame = ctx.run(Default::default(), |ctx| app.image_panel(ctx));
+        let rendered = format!("{:?}", frame.shapes);
+        assert!(rendered.contains("Images"));
+        assert!(rendered.contains("Generate image"));
+        assert!(rendered.contains("fixture image prompt"));
+        assert!(app.log.is_empty() && app.image.is_none());
     }
 }

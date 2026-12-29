@@ -36,7 +36,7 @@ jobs:
           (Get-FileHash -Algorithm SHA256 target/release/desktop.exe).Hash
       - uses: actions/upload-artifact@v4
         with:
-          name: cube-windows-1.2.2
+          name: cube-windows-1.2.4
           path: portable/target/release/desktop.exe
           if-no-files-found: error
   android:

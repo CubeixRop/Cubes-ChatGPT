@@ -1,8 +1,8 @@
 # Cube GPT standalone clients
 
-[Android and Windows setup](../docs/portable-1.2.2.md) | [Previous 1.2.0 guide](../docs/portable-1.2.0.md)
+[Android and Windows setup](../docs/portable-1.2.4.md) | [Previous 1.2.3 guide](../docs/portable-1.2.3.md)
 
-Windows and Android share `src/lib.rs`, `context.rs`, `tools.rs` and `mcp.rs`. This development target is separate from the signed Windows updater. It does not import managed profiles.
+Windows and Android share `src/lib.rs`, `context.rs`, `tools.rs`, `mcp.rs` and `images.rs`. This development target is separate from the signed Windows updater. It does not import managed profiles.
 
 ## Windows
 
@@ -37,6 +37,10 @@ $publisher = Join-Path $env:LOCALAPPDATA 'CubePortable-Publisher'
 
 The script verifies the Android signing certificate SHA-256 (`6e4eb00029b4420b886ec954f9071c186eba2a96dd7d02dd8dea30e78fbce251`) before saving the APK. Keep a separate encrypted recovery copy of the keystore. The Windows-protected password file alone will not work on a new PC. The debug APK uses a different identity; it cannot update a release install. Use an isolated test device for debug builds.
 
+## Images
+
+Open **Images** in Android or Windows. If an OmniAI key is connected, this screen sends the prompt to OmniAI's `/v1/images/generations` with `openai/gpt-image-2.6-flare`, independently of the conversation model. With JarvisAI alone, it requests the Responses image-generation tool using the selected catalog model. Provider image access is required. Android saves the result in its local Library; Windows shows the result in the Images tab. Image prompts do not include chat history or project files.
+
 ## On-demand tools and MCP
 
 The local router reads only the new user message. Ordinary chat has no active tools, does not scan workspace contents and makes no MCP requests. The model sees one fixed `use_tool` dispatcher with `tool_choice: none` until something matches. The input then includes only the selected descriptions and argument schemas (up to three tools, 480 serialized tokens total). Follow-ups disable the dispatcher. Say `no tools` to skip routing, or use an exact built-in name such as `code_search`, `read_lines` or `browser_fetch` if automatic routing misses an intent.
@@ -65,5 +69,5 @@ Only local routing metadata is read on connect. Cube initializes matching server
 
 `cargo test --locked --features pc --lib -- --nocapture` uses loopback fixture catalogs and Responses streams. Run `cargo test --locked --features pc --lib javascript -- --ignored` for the headless JavaScript fixture. For live cache verification, explicitly run `cargo test --locked --lib live_cache -- --ignored --nocapture` with a fresh local `CUBE_JARVIS` or `CUBE_OMNI` key. It sends two small synthetic prompts and requires a positive cached token count on the second response. For a one-core context benchmark run `./bench.ps1`. GitHub Actions defines Windows and Android artifact builds. No provider credentials are required in CI.
 
-The gate uses local o200k token estimates over JSON. A maximum of two generations share 4000 input and 800 output tokens, with space reserved for a tool result. Actual provider tokenization and cache eligibility may differ. Check `usage.input_tokens_details.cached_tokens` in stored events. A retry can incur additional provider usage. Older notes are rolling extracts. Workspace search uses sparse term vectors over a bounded sample, not neural embeddings. Diff summaries use Git hunk headers. Static HTML extraction prefers the largest main/article. Android has no provisioned Chromium, Git or Cargo runtime. The Android Images screen explicitly requests the Responses image-generation tool using the selected model. Support depends on the provider. Imported photos stay in the local Library. Chat image input and live-provider validation are outstanding.
+The gate uses local o200k token estimates over JSON. A maximum of two generations share 4000 input and 800 output tokens, with space reserved for a tool result. Actual provider tokenization and cache eligibility may differ. Check `usage.input_tokens_details.cached_tokens` in stored events. A retry can incur additional provider usage. Older notes are rolling extracts. Workspace search uses sparse term vectors over a bounded sample, not neural embeddings. Diff summaries use Git hunk headers. Static HTML extraction prefers the largest main/article. Android has no provisioned Chromium, Git or Cargo runtime. Imported photos stay in the local Library. Chat image input and live-provider validation are outstanding.
 

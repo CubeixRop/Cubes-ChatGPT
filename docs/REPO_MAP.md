@@ -6,6 +6,8 @@ The user tutorial starts at [docs/README.md](README.md). [Portable setup](portab
 
 ## Android 1.2.3 and PC tutorial
 
+On `portable-shared-core`, 1.2.4 uses the same `portable/src/images.rs` route for Android's `ChatModel.generate` and the Windows `desktop` Images tab through `Cube.create_image`. The shared core selects the OmniAI image model independently of the saved chat model. `.github/workflows/portable.yml` builds and tests both clients; `tests/android_updates.py` exercises Android package replacement on a disposable emulator; `portable/sign-android.ps1` signs the unsigned release APK offline with the existing Android identity.
+
 [Android and PC setup](portable-1.2.3.md) covers the signed Android 1.2.3 APK and standalone Windows 1.2.2 EXE. `mobile-1.2.3/` contains annotated Android connection, model effort and Codex captures from run 52449600640, plus a Windows setup diagram. The 1.2.3 release tag identifies the Android build source. The PC executable comes from the versioned 1.2.2 release.
 
 ## Android 1.2.3 effort control

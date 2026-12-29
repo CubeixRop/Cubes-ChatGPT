@@ -1,17 +1,17 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-29)
 
 ## Corpus Check
-- 123 files · ~255,168 words
+- 121 files · ~256,791 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 49 file(s) not represented in the graph (top: .xml 36, (none) 5, .cmd 4)
+- Unclassified: 48 file(s) not represented in the graph (top: .xml 36, (none) 4, .cmd 4)
 
 ## Summary
-- 2175 nodes · 5192 edges · 114 communities (64 shown, 50 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 376 edges (avg confidence: 0.85)
+- 2201 nodes · 5240 edges · 108 communities (62 shown, 46 thin omitted)
+- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 378 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `be8eecd3`
+- Built from commit: `f447d774`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -31,7 +31,7 @@
 - WorkflowTests
 - AssemblyTests
 - ChunkTests
-- hashlib
+- test_bundle_store.py
 - BundleStoreTests
 - Session
 - Test-CompanyUpdater.ps1
@@ -47,7 +47,7 @@
 - RawZipTests
 - Program
 - test_dom.cjs
-- test_updates.cjs
+- test_bridge.cjs
 - RepairTests
 - Cube-GPT agent instructions
 - .keys
@@ -69,19 +69,19 @@
 - NativeSession
 - desktop.rs
 - Cube-GPT 1.1.9 release continuation
-- docs/README.md
-- ChatError
+- tutorial-1.1.7/README.md
+- test_updates.cjs
 - AgentConfigTests
 - .test_parallel_compaction_stays_on_ordered_primary
 - BrokerTests
-- Cube-GPT local request manager
+- Cube GPT on Android and Windows PC
 - ProviderTests
 - steps
 - UpdateUi.kt
 - portable.yml
 - Cube-GPT
-- response_sse
-- README.md
+- Cube GPT for Android and Windows PC
+- HANDOFF.md
 - .test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed
 - hashlib
 - tests.rs
@@ -92,32 +92,24 @@
 - with
 - Session
 - lib.rs
-- .turn
+- context.rs
 - Cube GPT 1.2.2 for Android and Windows
 - Pool
-- Cube GPT 1.2.0 portable preview
-- .pad
+- Cube GPT 1.2.0 for Windows and Android
 - CredentialStore
-- test_patch.py
-- Cube GPT portable preview
+- Cube GPT standalone clients
 - cube
 - Windows 1.1.9
-- Session
-- Company release publisher
 - android-emulator
 - AndroidUpdates.kt
 - MobileUi
 - DraftTests
-- Fixture
-- Cube GPT Android: chat and coding workspace
-- chart.md
 - android-update
 - NativeLauncherTests
-- mcp.rs
+- images.rs
 - tools.rs
 - Gallery.kt
-- Provider
-- Cube
+- .turn
 - Menu
 - Fixture
 
@@ -148,7 +140,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (114 total, 50 thin omitted)
+## Communities (108 total, 46 thin omitted)
 
 ### Community 0 - "CompanyCli"
 Cohesion: 0.06
@@ -156,7 +148,7 @@ Nodes (9): CubeGpt, ChatCounter, CompactionProof, CompactOperation, CompanyCli, 
 
 ### Community 2 - "raw_zip_release.py"
 Cohesion: 0.11
-Nodes (26): build(), check_overlay_bytes(), inventory(), main(), overlay_files(), assemble(), check_file(), cloud() (+18 more)
+Nodes (26): build(), check_overlay_bytes(), inventory(), main(), overlay_files(), main(), prepare(), assemble() (+18 more)
 
 ### Community 4 - "BundleStore"
 Cohesion: 0.06
@@ -175,8 +167,8 @@ Cohesion: 0.06
 Nodes (15): ChatModel, Sink, Page, CONNECT, CUSTOMIZE, EXPLORE, FILES, HOME (+7 more)
 
 ### Community 9 - "Cube"
-Cohesion: 0.19
-Nodes (4): ChatTurn, Cube, Session, ThreadEntry
+Cohesion: 0.13
+Nodes (10): ChatError, Disconnected, ImageUnavailable, NoCatalog, Unavailable, ChatTurn, Cube, runtime() (+2 more)
 
 ### Community 10 - "steps"
 Cohesion: 0.06
@@ -189,10 +181,6 @@ Nodes (32): if, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress
 ### Community 12 - "assemble_exe.py"
 Cohesion: 0.20
 Nodes (21): anonymous_download_target(), api_headers(), api_json(), assemble(), AssemblyError, check_file(), cloud(), download_asset() (+13 more)
-
-### Community 16 - "hashlib"
-Cohesion: 0.09
-Nodes (6): main(), NoRedirect, read_json(), unique_object(), verify_signature(), test_key()
 
 ### Community 17 - "BundleStoreTests"
 Cohesion: 0.27
@@ -207,7 +195,7 @@ Cohesion: 0.20
 Nodes (6): assert, fs, os, path, { spawn, spawnSync }, bootstrapDirectLaunch()
 
 ### Community 21 - "Workspaces.kt"
-Cohesion: 0.09
+Cohesion: 0.08
 Nodes (3): EffortBar, refreshEffortButton(), OnSeekBarChangeListener
 
 ### Community 22 - "Small uploads for root-only company updates"
@@ -223,12 +211,12 @@ Cohesion: 0.08
 Nodes (16): read(), read_startup(), counters(), main(), sha(), admin(), read(), rpc() (+8 more)
 
 ### Community 27 - "Repository map"
-Cohesion: 0.20
-Nodes (10): Android 1.2.3 effort control, Commands and prerequisites, Complete tracked path inventory, Final transport review checkpoint, Release evidence and limits, Repository map, Runtime and trust flow, Standalone 1.2.2 inventory (+2 more)
+Cohesion: 0.18
+Nodes (11): Android 1.2.3 and PC tutorial, Android 1.2.3 effort control, Commands and prerequisites, Complete tracked path inventory, Final transport review checkpoint, Release evidence and limits, Repository map, Runtime and trust flow (+3 more)
 
 ### Community 30 - "RawZipTests"
-Cohesion: 0.17
-Nodes (5): SafeGitHubRedirect, write_json(), package_manifest(), RawZipTests, sign_payload()
+Cohesion: 0.15
+Nodes (7): read_json(), SafeGitHubRedirect, verify_signed_manifest(), write_json(), package_manifest(), RawZipTests, sign_payload()
 
 ### Community 31 - "Program"
 Cohesion: 0.06
@@ -238,9 +226,9 @@ Nodes (16): Assignment, BrokerError, CapacityRule, CatalogProbe, KeyRecord, Libr
 Cohesion: 0.14
 Nodes (12): assert, broker(), { chromium }, clone(), fs, http, operations, path (+4 more)
 
-### Community 33 - "test_updates.cjs"
-Cohesion: 0.11
-Nodes (13): assert, { EventEmitter }, fs, path, source, vm, assert, { EventEmitter } (+5 more)
+### Community 33 - "test_bridge.cjs"
+Cohesion: 0.20
+Nodes (6): assert, { EventEmitter }, fs, path, source, vm
 
 ### Community 34 - "RepairTests"
 Cohesion: 0.16
@@ -263,44 +251,44 @@ Cohesion: 0.18
 Nodes (11): 1.1.9 audit continuation (December 17, 2026), 1.2.0 bug-fix build, Android signing identity - portable-shared-core after 6335b4f, Changes, Cube-GPT 1.1.8 handoff, On-demand tools for 1.2.0 (portable-shared-core, c4f86df), Portable 1.2.0 release preparation (portable-shared-core, after 554cf8b), Portable preview on portable-shared-core (+3 more)
 
 ### Community 43 - "mcp.rs"
-Cohesion: 0.25
-Nodes (4): read_reply(), Registry, Server, SessionState
+Cohesion: 0.14
+Nodes (7): CACHE_TTL, MAX_REPLY, PROTOCOL, read_reply(), Registry, Server, SessionState
 
 ### Community 44 - "keys-preload.js"
-Cohesion: 0.28
-Nodes (19): api(), attachMenu(), close(), confirmDelete(), discover(), error(), move(), mutate() (+11 more)
+Cohesion: 0.18
+Nodes (25): Administration contract, Credential storage, Cube-GPT local request manager, Isolated protocol tests, Parallel generation allocation (1.1.9), Provider transport and recovery, api(), attachMenu() (+17 more)
 
 ### Community 47 - "Upload-CompanyReleaseChunks.py"
-Cohesion: 0.24
-Nodes (7): bounded_read(), ChunkPublisher, transfer(), exact_fields(), GitHub, PreparedArchive, require()
+Cohesion: 0.14
+Nodes (12): bounded_read(), ChunkPublisher, transfer(), exact_fields(), GitHub, main(), NoRedirect, PreparedArchive (+4 more)
 
 ### Community 49 - "build-guide.cjs"
 Cohesion: 0.22
 Nodes (3): fs, pages, path
 
 ### Community 50 - "update-main.js"
-Cohesion: 0.22
-Nodes (5): cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule()
+Cohesion: 0.39
+Nodes (6): Verified package, cancelWorker(), check(), publish(), recoverCancelledQuit(), schedule()
 
 ### Community 53 - "NativeSession"
-Cohesion: 0.12
-Nodes (10): main(), call(), calls_sse(), do_GET(), do_POST(), reply(), CadenceSession, new_session() (+2 more)
+Cohesion: 0.05
+Nodes (21): Fixture, Build and publish, Company release publisher, GitHub token, Large ZIP upload fallback, Offline verification, Repository rename and older installations, Signing key (+13 more)
 
 ### Community 54 - "desktop.rs"
-Cohesion: 0.13
-Nodes (11): Chat, credentials_stay_in_the_form_until_connected(), Event, Connection, Finished, Models, Text, main() (+3 more)
+Cohesion: 0.10
+Nodes (14): Chat, credentials_stay_in_the_form_until_connected(), Event, Connection, Finished, Image, Models, Text (+6 more)
 
 ### Community 55 - "Cube-GPT 1.1.9 release continuation"
 Cohesion: 0.33
 Nodes (6): Cube-GPT 1.1.9 release continuation, Final candidate8 artifacts, Implementation, Publication and exact limits, Regression campaign, Verification scope
 
-### Community 57 - "ChatError"
-Cohesion: 0.25
-Nodes (7): ChatError, Disconnected, ImageUnavailable, NoCatalog, Unavailable, discover_models(), runtime()
+### Community 57 - "test_updates.cjs"
+Cohesion: 0.20
+Nodes (7): assert, { EventEmitter }, fs, NONCE, path, source, vm
 
-### Community 61 - "Cube-GPT local request manager"
-Cohesion: 0.29
-Nodes (6): Administration contract, Credential storage, Cube-GPT local request manager, Isolated protocol tests, Parallel generation allocation (1.1.9), Provider transport and recovery
+### Community 61 - "Cube GPT on Android and Windows PC"
+Cohesion: 0.25
+Nodes (8): Android, Another PC chat, Codex projects, Cube GPT on Android and Windows PC, Model effort, Troubleshooting, Verify your download, Windows PC
 
 ### Community 63 - "steps"
 Cohesion: 0.40
@@ -312,19 +300,23 @@ Nodes (7): name, on, push, workflow_dispatch, permissions, contents, paths
 
 ### Community 66 - "Cube-GPT"
 Cohesion: 0.18
-Nodes (11): 1.1.9 provider setup, Cube-GPT, Cube GPT 1.2.2 for Android and Windows, First launch, History, ownership and transport, Images, access and compaction, Managed Windows app 1.1.9, Picture tutorial (+3 more)
+Nodes (11): 1.1.9 provider setup, Cube-GPT, Cube GPT for Android and Windows PC, First launch, History, ownership and transport, Images, access and compaction, Managed Windows app 1.1.9, Picture tutorial (+3 more)
 
-### Community 69 - "README.md"
-Cohesion: 0.21
-Nodes (7): Android 1.2.3 — model effort, Standalone v1.2.0 published - December 28, 2026, Standalone v1.2.2 - Android and Windows, Tutorial update - December 28, 2026, Build verification, Model effort on Android 1.2.3, Automatic compaction
+### Community 67 - "Cube GPT for Android and Windows PC"
+Cohesion: 0.29
+Nodes (7): Android, Cube GPT for Android and Windows PC, Generate images, Model effort, Updates and tools, Verify downloads, Windows PC
+
+### Community 69 - "HANDOFF.md"
+Cohesion: 0.26
+Nodes (5): Standalone Android 1.2.3 and Windows setup, Standalone v1.2.0 published - December 28, 2026, Standalone v1.2.2 - Android and Windows, Tutorial update - December 28, 2026, Automatic compaction
 
 ### Community 71 - "hashlib"
-Cohesion: 0.13
-Nodes (8): main(), main(), sha(), validate_version(), main(), prepare(), Response, sha()
+Cohesion: 0.11
+Nodes (8): main(), main(), sha(), validate_version(), Response, sha(), fixture(), PatchTests
 
 ### Community 72 - "tests.rs"
-Cohesion: 0.13
-Nodes (17): catalog_picker_only_offers_returned_ids(), constrained_history(), either_provider_alone_uses_only_its_catalog(), endpoint(), failed_stream_preserves_buffered_text(), images_use_selected_catalog_and_no_chat_text(), lazy_builtin_menu_and_budget(), lazy_mcp_discovery_reuse_and_dispatch() (+9 more)
+Cohesion: 0.14
+Nodes (19): catalog_picker_only_offers_returned_ids(), constrained_history(), either_provider_alone_uses_only_its_catalog(), endpoint(), failed_stream_preserves_buffered_text(), images_use_selected_catalog_and_no_chat_text(), lazy_builtin_menu_and_budget(), lazy_mcp_discovery_reuse_and_dispatch() (+11 more)
 
 ### Community 73 - "with"
 Cohesion: 0.06
@@ -346,7 +338,7 @@ Nodes (16): with, api-level, arch, disable-animations, distribution, gradle-vers
 Cohesion: 0.12
 Nodes (4): Catalog, EFFORTS, NEXT, URLS
 
-### Community 81 - ".turn"
+### Community 81 - "context.rs"
 Cohesion: 0.17
 Nodes (6): clip(), count(), embed(), files(), prefix(), Session
 
@@ -354,25 +346,17 @@ Nodes (6): clip(), count(), embed(), files(), prefix(), Session
 Cohesion: 0.18
 Nodes (11): Android, Choose a different model or source folder on PC, Connect an MCP server, Cube GPT 1.2.2 for Android and Windows, Download, On-demand tools, Sidebar, Troubleshooting (+3 more)
 
-### Community 84 - "Cube GPT 1.2.0 portable preview"
+### Community 84 - "Cube GPT 1.2.0 for Windows and Android"
 Cohesion: 0.25
 Nodes (8): Android, Connect an MCP server, Cube GPT 1.2.0 for Windows and Android, Download, How keys and history work, On-demand tools, Troubleshooting, Windows
 
-### Community 85 - ".pad"
-Cohesion: 0.32
-Nodes (10): filters(), library(), searchBar(), showSaved(), connection(), customize(), explore(), plugins() (+2 more)
-
-### Community 88 - "Cube GPT portable preview"
-Cohesion: 0.29
-Nodes (7): Android, Android release APK, Build from source, Cube GPT standalone clients, On-demand tools and MCP, Verification and scope, Windows
+### Community 88 - "Cube GPT standalone clients"
+Cohesion: 0.25
+Nodes (8): Android, Android release APK, Build from source, Cube GPT standalone clients, Images, On-demand tools and MCP, Verification and scope, Windows
 
 ### Community 94 - "Windows 1.1.9"
 Cohesion: 0.29
 Nodes (7): 1. Open the app, 2. Add your first key, 3. Review where the key will go, 4. Choose a model and send a message, Cube-GPT setup guide, Earlier Windows controls, Windows 1.1.9
-
-### Community 96 - "Company release publisher"
-Cohesion: 0.25
-Nodes (7): Build and publish, Company release publisher, GitHub token, Large ZIP upload fallback, Offline verification, Repository rename and older installations, Signing key
 
 ### Community 97 - "android-emulator"
 Cohesion: 0.50
@@ -383,48 +367,48 @@ Cohesion: 0.09
 Nodes (6): AndroidRelease, AndroidUpdates, hex(), RateLimited, signer(), verify()
 
 ### Community 100 - "MobileUi"
-Cohesion: 0.30
-Nodes (6): effortButton(), showEffort(), MobileUi, answer(), sources(), userMessage()
-
-### Community 103 - "Cube GPT Android: chat and coding workspace"
-Cohesion: 0.50
-Nodes (3): Changes, Cube GPT Android: chat and coding workspace, Reference review
+Cohesion: 0.22
+Nodes (15): effortButton(), showEffort(), grid(), images(), showSaved(), MobileUi, answer(), connection() (+7 more)
 
 ### Community 105 - "android-update"
 Cohesion: 0.50
 Nodes (4): needs, runs-on, timeout-minutes, android-update
 
-### Community 107 - "mcp.rs"
-Cohesion: 0.15
-Nodes (3): CACHE_TTL, MAX_REPLY, PROTOCOL
+### Community 107 - "images.rs"
+Cohesion: 0.18
+Nodes (5): decode_image(), image_json(), OMNI, OMNI_IMAGE_MODEL, Session
 
 ### Community 108 - "tools.rs"
-Cohesion: 0.18
-Nodes (8): BUILTINS, compact(), dispatcher(), extract(), js(), page(), public(), Session
+Cohesion: 0.20
+Nodes (7): BUILTINS, compact(), extract(), js(), page(), public(), Session
 
 ### Community 109 - "Gallery.kt"
-Cohesion: 0.17
-Nodes (4): displayImage(), grid(), images(), tile()
+Cohesion: 0.36
+Nodes (5): displayImage(), filters(), library(), searchBar(), tile()
+
+### Community 112 - "Menu"
+Cohesion: 0.32
+Nodes (3): dispatcher(), Menu, normalize()
 
 ## Knowledge Gaps
 - **22 isolated node(s):** `Closed`, `CanRead`, `CanSeek`, `CanWrite`, `Length` (+17 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 683 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **50 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 696 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **46 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Program` connect `Program` to `CompanyCli`, `json`, `UpdateUi.kt`?**
-  _High betweenness centrality (0.204) - this node is a cross-community bridge._
+- **Why does `Program` connect `Program` to `CompanyCli`, `json`, `Workspaces.kt`?**
+  _High betweenness centrality (0.196) - this node is a cross-community bridge._
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _22 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
   _Cohesion score 0.06217858812529219 - nodes in this community are weakly interconnected._
-- **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**
-  _High betweenness centrality (0.138) - this node is a cross-community bridge._
+- **Why does `ChatModel` connect `ChatModel` to `AndroidUpdates.kt`?**
+  _High betweenness centrality (0.157) - this node is a cross-community bridge._
 - **Should `raw_zip_release.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.11320754716981132 - nodes in this community are weakly interconnected._
-- **Why does `Chat` connect `Chat` to `UpdateUi.kt`, `MobileUi`, `jobs`, `.pad`, `Workspaces.kt`?**
-  _High betweenness centrality (0.052) - this node is a cross-community bridge._
+  _Cohesion score 0.11250873515024458 - nodes in this community are weakly interconnected._
+- **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**
+  _High betweenness centrality (0.151) - this node is a cross-community bridge._
 - **Should `.admin` be split into smaller, more focused modules?**
   _Cohesion score 0.0967741935483871 - nodes in this community are weakly interconnected._

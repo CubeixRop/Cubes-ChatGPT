@@ -177,8 +177,14 @@ def test_update(previous, current):
               before_grant != adb('shell', 'pidof', APP))
         screenshot('18-android-installer')
         tap(installer(install))
-        wait_for(lambda ns: 'versionCode=10204 ' in adb('shell', 'dumpsys', 'package', APP), 'system package replacement', 85)
-        nodes = launch('Model effort: Medium', 'Ask ChatGPT')
+        def installed_open(ns):
+            return next((n for n in ns if 'packageinstaller' in n['package'] and
+                         n['text'] == 'Open' and n['enabled'] == 'true'), None)
+
+        finished = wait_for(installed_open, 'Android installer success', 85)
+        assert f'versionCode={CODE} ' in adb('shell', 'dumpsys', 'package', APP)
+        tap(installed_open(finished))
+        nodes = screen('Open sidebar', 'Model effort: Medium', 'Ask ChatGPT')
         assert not find(nodes, 'Install 1.2.4')
         settings(nodes)
         screen('Cube GPT 1.2.4', 'Check for updates')
