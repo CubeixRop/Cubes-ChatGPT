@@ -589,6 +589,7 @@ async fn omni_images_use_dedicated_model_and_leave_chat_pinned() -> Result<()> {
     s.pool.urls[1] = format!("http://{}/v1", omni.local_addr()?);
     s.pool.keys[1] = "omni-fixture".into();
     s.pool.models[1] = vec!["different-chat-model".into()];
+    s.pool.pin = 1;
     let server = thread::spawn(move || {
         let (socket, headers, body) = receive(&omni);
         assert!(headers.starts_with("post /v1/images/generations "));
@@ -634,6 +635,7 @@ async fn omni_image_http_failures_do_not_fall_back_or_send_to_jarvis() -> Result
     s.pool.urls[1] = format!("http://{}", omni.local_addr()?);
     s.pool.keys[1] = "omni-fixture".into();
     s.pool.models[1] = vec!["another-model".into()];
+    s.pool.pin = 1;
     let server = thread::spawn(move || {
         let (socket, headers, body) = receive(&omni);
         assert!(headers.contains("authorization: bearer omni-fixture"));

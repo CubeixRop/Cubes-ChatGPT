@@ -30,7 +30,7 @@ impl Session {
             !self.id.starts_with("codex-") && !prompt.trim().is_empty(),
             "Use Images in ChatGPT"
         );
-        if !self.pool.keys[OMNI].is_empty() {
+        if self.pool.pin == OMNI && !self.pool.keys[OMNI].is_empty() {
             let body = json!({ "model": OMNI_IMAGE_MODEL, "prompt": prompt });
             ensure!(
                 context::count(&body.to_string()) <= 4000,

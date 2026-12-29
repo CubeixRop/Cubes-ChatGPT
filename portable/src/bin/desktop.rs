@@ -117,15 +117,16 @@ impl Chat {
                 .create_image(prompt)
                 .map_err(|_| "Could not create an image. Check your connection and your provider’s image access.".to_owned())
                 .and_then(|bytes| {
-                    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes));
-                    reader.set_format(image::ImageFormat::Png);
+                    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                        .with_guessed_format()
+                        .map_err(|_| "Could not display the generated image.".to_owned())?;
                     let mut limits = image::Limits::default();
                     limits.max_image_width = Some(4096);
                     limits.max_image_height = Some(4096);
                     reader.limits(limits);
                     let rgba = reader.decode().map_err(|_| "Could not display the generated image.".to_owned())?.into_rgba8();
                     let size = [rgba.width() as usize, rgba.height() as usize];
-                    Ok(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
+                    Ok(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
                 });
             let _ = sender.send(Event::Image(result));
             ctx.request_repaint();
