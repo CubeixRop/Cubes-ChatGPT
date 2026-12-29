@@ -1,15 +1,15 @@
 [
   {
-    "tag_name": "v1.2.3",
+    "tag_name": "v1.2.4",
     "draft": false,
     "prerelease": false,
     "assets": [
       {
-        "name": "Cube-GPT-1.2.3-android-arm64.apk",
-        "size": 21579802,
+        "name": "Cube-GPT-1.2.4-android-arm64.apk",
+        "size": 21616722,
         "state": "uploaded",
-        "digest": "sha256:94e18ed775f6fddfe14b6ca78c7571916ac5ff59e4e9347bf2d20e09952c781c",
-        "browser_download_url": "https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.3/Cube-GPT-1.2.3-android-arm64.apk"
+        "digest": "sha256:aa1b591e3874276b97741becafd2735c971bea014899069ee9bca15cb5c1a69c",
+        "browser_download_url": "https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-android-arm64.apk"
       }
     ]
   }
