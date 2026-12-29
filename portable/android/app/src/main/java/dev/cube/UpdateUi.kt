@@ -80,7 +80,7 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
                     flex(label(message, 14, muted).apply { pad(if (running) 10 else 0, 6) })
                 })
                 addView(item("Check for updates", R.drawable.ic_effort_reset, blue) {
-                    updater.check(manual = true)
+                    updater.requestCheck(manual = true)
                 }.apply { isEnabled = !running })
             }
             if (release != null && !running) {

@@ -67,7 +67,7 @@ jobs:
           cargo build --locked --lib --bin bindings --features bindings
           target/debug/bindings generate --library target/debug/libcube.so --language kotlin --out-dir android/app/src/main/java --no-format
           cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build --locked --release --lib
-          gradle -p android assembleDebug assembleRelease --stacktrace
+          gradle -Dorg.gradle.jvmargs=-Xmx3g --max-workers=2 -p android assembleDebug assembleRelease --stacktrace
       - name: Verify APK signature, contents and architecture
         run: |
           apk=android/app/build/outputs/apk/debug/app-debug.apk
@@ -103,7 +103,7 @@ jobs:
           apk=android/app/build/outputs/apk/debug/app-debug.apk
           pin=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | awk '/ certificate SHA-256 digest: / {print $NF}' | sort -u)
           python3 ../tests/android_updates.py prepare android/app "$pin"
-          gradle -p android assembleDebug --stacktrace
+          gradle -Dorg.gradle.jvmargs=-Xmx3g --max-workers=2 -p android assembleDebug --stacktrace
           cp "$apk" "$RUNNER_TEMP/updater-test.apk"
       - uses: actions/upload-artifact@v4
         with:

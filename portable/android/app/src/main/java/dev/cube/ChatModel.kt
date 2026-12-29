@@ -82,7 +82,7 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         open(chat)
-        updater.check()
+        updater.requestCheck()
     }
 
     private fun folder(id: String): File {

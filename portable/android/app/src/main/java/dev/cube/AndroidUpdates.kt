@@ -25,6 +25,7 @@ import java.security.MessageDigest
 private const val MAX_APK = 128L * 1024 * 1024
 private val stable = Regex("v([1-9][0-9]{0,4})\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)")
 private val checksum = Regex("sha256:([0-9a-f]{64})")
+private class RateLimited : java.io.IOException()
 private val assetHosts = setOf("github.com", "release-assets.githubusercontent.com",
     "objects.githubusercontent.com", "github-releases.githubusercontent.com")
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
@@ -120,7 +121,7 @@ internal class AndroidUpdates(private val app: Context, private val scope: Corou
         if (!enabled && automatic) task?.cancel()
     }
 
-    fun check(manual: Boolean = false) {
+    fun requestCheck(manual: Boolean = false) {
         if (task?.isActive == true) return
         if (!manual && !prefs.getBoolean("auto", true)) {
             prefs.edit().putString("status", "idle").apply()
@@ -161,7 +162,7 @@ internal class AndroidUpdates(private val app: Context, private val scope: Corou
         repeat(5) {
             currentCoroutineContext().ensureActive()
             require(url.userInfo == null && ((url.protocol == "https" && url.port in listOf(-1, 443) &&
-                (url.host == "api.github.com" || url.host in assetHosts)) ||
+                (url.host == "api.github.com" || url.host == "raw.githubusercontent.com" || url.host in assetHosts)) ||
                 (BuildConfig.DEBUG && url.protocol == "http" && url.host == "127.0.0.1")))
             val conn = url.openConnection() as HttpURLConnection
             try {
@@ -177,6 +178,7 @@ internal class AndroidUpdates(private val app: Context, private val scope: Corou
                         require(conn.contentLengthLong <= limit)
                         return conn.inputStream.buffered().use { read(it) }
                     }
+                    403, 429 -> throw RateLimited()
                     else -> error("Update service unavailable")
                 }
             } finally { conn.disconnect() }
@@ -195,16 +197,25 @@ internal class AndroidUpdates(private val app: Context, private val scope: Corou
             output.write(buffer, 0, n)
         }
     }
+    private suspend fun feed(resource: Int): JSONArray {
+        val limit = 8L * 1024 * 1024
+        return fetch(app.getString(resource), limit) { input ->
+            val bytes = ByteArrayOutputStream()
+            copy(input, bytes, limit)
+            JSONArray(bytes.toString("UTF-8"))
+        }
+    }
     private suspend fun checkForUpdate(manual: Boolean) {
         val dir = File(app.cacheDir, "updates")
         val previous = ready()
         dir.listFiles()?.filter { it != previous?.file(app) }?.forEach { it.delete() }
         if (previous == null) prefs.edit().remove("ready").apply()
-        val limit = 8L * 1024 * 1024
-        val releases = fetch(app.getString(R.string.update_feed), limit) { input ->
-            val bytes = ByteArrayOutputStream()
-            copy(input, bytes, limit)
-            JSONArray(bytes.toString("UTF-8"))
+        // GitHub's anonymous API quota is shared across users on a network. The
+        // public mirror has the same schema and passes through the same verifier.
+        val releases = try {
+            feed(R.string.update_feed)
+        } catch (_: RateLimited) {
+            feed(R.string.update_fallback)
         }
         val next = AndroidRelease.newest(app, releases)
         currentCoroutineContext().ensureActive()

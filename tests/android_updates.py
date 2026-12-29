@@ -4,7 +4,6 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import subprocess
 import threading
 from time import monotonic
 
@@ -32,6 +31,7 @@ def prepare(project, signer):
     values.mkdir(parents=True, exist_ok=True)
     (values / 'updates.xml').write_text(f'''<resources>
         <string name="update_feed" translatable="false">{BASE}/releases</string>
+        <string name="update_fallback" translatable="false">{BASE}/fallback</string>
         <string name="update_assets" translatable="false">{BASE}/download</string>
         <string name="update_certificate" translatable="false">{signer}</string>
     </resources>''', encoding='utf8')
@@ -65,7 +65,10 @@ def test_update(previous, current):
         def do_GET(self):
             assert not self.headers.get('Authorization') and not self.headers.get('Cookie')
             requests.append(self.path)
-            if self.path == '/releases':
+            if self.path == '/releases' and mode == 'limited':
+                self.send_error(403, 'Anonymous quota exceeded')
+                return
+            if self.path in ('/releases', '/fallback'):
                 asset = {'name': NAME, 'browser_download_url': BASE + PATH, 'size': len(raw),
                          'digest': 'sha256:' + hashlib.sha256(raw).hexdigest(), 'state': 'uploaded'}
                 def release(v, **args):
@@ -110,7 +113,7 @@ def test_update(previous, current):
         click(current_page, 'Automatic updates')
         off = screen('Automatic updates', 'Back')
         assert find(off, 'Automatic updates')['checked'] == 'false'
-        mode = 'good'
+        mode = 'limited'
         # Disabled launches must not hit the release feed. Enabling affects the next launch.
         off = settings(launch('Ask ChatGPT'))
         assert find(off, 'Automatic updates')['checked'] == 'false' and requests.count('/releases') == 2
@@ -120,7 +123,9 @@ def test_update(previous, current):
         assert requests.count('/releases') == 2
         settings(launch('Ask ChatGPT'))
         ready = wait_for(lambda ns: find(ns, 'Install 1.2.4'), 'auto download on next launch')
-        assert requests == ['/releases', PATH, '/releases', '/releases', PATH], requests
+        assert requests == ['/releases', PATH, '/releases', '/releases', '/fallback', PATH], requests
+        print('PASS: GitHub rate limit recovered via fallback; verified the same APK identity')
+        mode = 'good'
         screenshot('17-updates-verified')
         click(ready, 'Back')
         click(screen('Install 1.2.4', 'Later'), 'Later')
