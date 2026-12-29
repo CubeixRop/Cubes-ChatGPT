@@ -58,18 +58,24 @@ async fn pooled_turns() -> Result<()> {
     p.pin = 0;
     let mut s = Session::init(p, ":memory:".into(), "no-workspace".into(), "one".into())?;
     let sink = Output(Mutex::new(String::new()));
-    let (body, n) = s.gate(&"你好 🦀".repeat(4000), &Default::default(), 2200, 800)?;
+    let (body, n) = s.gate(
+        &"你好 🦀".repeat(4000),
+        &Default::default(),
+        2200,
+        800,
+        None,
+    )?;
     assert!(n <= 2200);
     assert_eq!(body["store"], false);
     let static_tokens = context::count(&s.prefix);
     eprintln!("static tokens {static_tokens}");
     assert!(static_tokens >= 1024);
-    let (next, m) = s.gate("result", &Default::default(), 4000 - n, 600)?;
+    let (next, m) = s.gate("result", &Default::default(), 4000 - n, 600, None)?;
     assert!(n + m <= 4000);
     assert_eq!(body["instructions"], next["instructions"]);
     assert_eq!(body["tools"], next["tools"]);
     for _ in 0..2 {
-        s.turn("question".into(), &sink).await?;
+        s.turn("question".into(), &sink, None).await?;
         assert_eq!(s.pool.pin, 1)
     }
     assert_eq!(*sink.0.lock().unwrap(), "answeranswer");
@@ -85,7 +91,7 @@ async fn pooled_turns() -> Result<()> {
     );
     let start = std::time::Instant::now();
     for _ in 0..20 {
-        s.gate("short", &Default::default(), 2200, 800)?;
+        s.gate("short", &Default::default(), 2200, 800, None)?;
     }
     eprintln!("warm short gate mean: {:?}", start.elapsed() / 20);
     Ok(())
@@ -113,6 +119,7 @@ async fn live_cache() -> Result<()> {
             &Default::default(),
             2200,
             128,
+            None,
         )?;
         let response = s.pool.send(&body, &sink).await?;
         let usage = &response["usage"];
@@ -161,12 +168,12 @@ fn constrained_history() -> Result<()> {
     menu.add_builtins(query, &tools::normalize(query));
     let ctx = make_context()?;
     assert!(ctx.contains("User: question 994") && !ctx.contains("User: question 993"));
-    s.gate(&ctx, &menu, 2200, 800)?;
+    s.gate(&ctx, &menu, 2200, 800, None)?;
     let cold = start.elapsed();
     let mut times = Vec::new();
     for _ in 0..25 {
         let t = std::time::Instant::now();
-        let (_, tokens) = s.gate(&make_context()?, &menu, 2200, 800)?;
+        let (_, tokens) = s.gate(&make_context()?, &menu, 2200, 800, None)?;
         ensure!(tokens <= 2200);
         times.push(t.elapsed());
     }
@@ -285,10 +292,10 @@ async fn lazy_builtin_menu_and_budget() -> Result<()> {
     );
     let (name, args) = read.resolve(&call)?;
     assert!(s.dispatch(name, &args).await?.contains("use anyhow"));
-    let (a, plain) = s.gate("hello", &chat, 2200, 800)?;
-    let (b, with_tools) = s.gate("hello", &web, 2200, 800)?;
-    let (c, n) = s.gate(&"long input ".repeat(3000), &read, 2200, 800)?;
-    let (d, m) = s.gate(&"tool result ".repeat(3000), &chat, 4000 - n, 500)?;
+    let (a, plain) = s.gate("hello", &chat, 2200, 800, None)?;
+    let (b, with_tools) = s.gate("hello", &web, 2200, 800, None)?;
+    let (c, n) = s.gate(&"long input ".repeat(3000), &read, 2200, 800, None)?;
+    let (d, m) = s.gate(&"tool result ".repeat(3000), &chat, 4000 - n, 500, None)?;
     assert_eq!(a["tool_choice"], "none");
     assert_eq!(b["tool_choice"], "auto");
     assert_eq!(d["tool_choice"], "none");
@@ -351,6 +358,11 @@ async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
             let (socket, headers, body) = receive(&provider);
             assert!(headers.contains("authorization: bearer local"));
             assert!(!headers.contains("mcp-session-id"));
+            if i == 1 || i == 2 {
+                assert_eq!(body["reasoning"], json!({"effort":"high"}));
+            } else {
+                assert!(body.get("reasoning").is_none());
+            }
             let input = body["input"].as_str().unwrap();
             assert!(
                 !input.contains("127.0.0.1")
@@ -385,7 +397,7 @@ async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
                 <= 4000
         );
     });
-    s.turn("Tell me a joke".into(), &sink).await?;
+    s.turn("Tell me a joke".into(), &sink, None).await?;
     assert!(s.select_tools("No tools: local weather").await?.is_empty());
     mcp.set_nonblocking(true)?;
     assert_eq!(
@@ -445,7 +457,8 @@ async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
             }
         }
     });
-    s.turn("Check local weather in Oslo".into(), &sink).await?;
+    s.turn("Check local weather in Oslo".into(), &sink, Some("high"))
+        .await?;
     service.join().unwrap();
     // The fixture has shut down: rediscovering this tool would now fail.
     let cached = s
@@ -457,7 +470,7 @@ async fn lazy_mcp_discovery_reuse_and_dispatch() -> Result<()> {
             .resolve(&tool_call("mcp/weather/alerts", json!({})))
             .is_err()
     );
-    s.turn("Thanks".into(), &sink).await?;
+    s.turn("Thanks".into(), &sink, None).await?;
     model.join().unwrap();
     other.set_nonblocking(true)?;
     assert_eq!(
@@ -484,7 +497,7 @@ async fn mobile_modes_restore_history_and_isolate_source() -> Result<()> {
     assert_eq!(Session::recent(&s.db, false)?[0].chat, "default");
     let menu = s.select_tools("Explain this").await?;
     assert!(menu.needs_workspace());
-    let (code, n) = s.gate("Explain this", &menu, 2200, 800)?;
+    let (code, n) = s.gate("Explain this", &menu, 2200, 800, None)?;
     assert!(
         n <= 2200
             && code["input"]
@@ -504,7 +517,7 @@ async fn mobile_modes_restore_history_and_isolate_source() -> Result<()> {
     assert_eq!(Session::transcript(&s.db, &s.id)?[0].user, "general");
     let menu = s.select_tools("Explain this").await?;
     assert!(menu.is_empty());
-    let (chat, _) = s.gate("Explain this", &menu, 2200, 800)?;
+    let (chat, _) = s.gate("Explain this", &menu, 2200, 800, None)?;
     assert!(
         !chat.to_string().contains("Coding workspace:") && !chat.to_string().contains("lib.rs")
     );
@@ -651,7 +664,7 @@ async fn either_provider_alone_uses_only_its_catalog() -> Result<()> {
         session.switch_chat("codex-only".into(), "no-workspace".into())?;
         assert_eq!(session.pool.pin, active);
         session
-            .turn("hello".into(), &Output(Mutex::new(String::new())))
+            .turn("hello".into(), &Output(Mutex::new(String::new())), None)
             .await?;
         service.join().unwrap();
         eprintln!("PASS: provider {active} only; one matching catalog, pinned route restored");
@@ -703,6 +716,87 @@ fn catalog_picker_only_offers_returned_ids() -> Result<()> {
     assert!(catalog.models().is_empty());
     eprintln!(
         "PASS: only 6.3 Astra offered when 6.1 Sol absent; duplicate IDs collapsed; exclusive model routes to second provider"
+    );
+    Ok(())
+}
+
+#[test]
+fn mobile_effort_is_bounded_and_applies_only_to_eligible_routes() -> Result<()> {
+    let first = TcpListener::bind("127.0.0.1:0")?;
+    let other = TcpListener::bind("127.0.0.1:0")?;
+    let mut s = local_session(format!("http://{}", first.local_addr()?))?;
+    s.pool.urls[1] = format!("http://{}", other.local_addr()?);
+    s.pool.keys[1] = "other".into();
+    s.pool.models[0] = vec![ModelEntry::parse(&json!({
+        "id":"fixture", "supported_reasoning_levels":[{"effort":"medium"}, {"effort":"high"}, {"effort":"bad"}]
+    })).unwrap()];
+    s.pool.models[1] =
+        vec![ModelEntry::parse(&json!({
+        "id":"fixture", "supportedReasoningEfforts":[{"reasoningEffort":"high"},"persistent"]
+    })).unwrap()];
+    assert_eq!(s.pool.effort_levels(), ["medium", "high", "persistent"]);
+    s.pool.keys[1].clear();
+    assert_eq!(s.pool.effort_levels(), ["medium", "high"]);
+    s.pool.keys[1] = "other".into();
+    let cube = Cube(Mutex::new(Some(s)));
+    let send = |level: Option<&str>| {
+        cube.ask_with_effort(
+            "No tools: hello".into(),
+            level.map(str::to_owned),
+            Box::new(Output(Mutex::new(String::new()))),
+        )
+    };
+    assert!(send(Some("ultra")).contains("unavailable"));
+    assert!(send(Some("custom")).contains("unavailable"));
+    assert_eq!(
+        cube.0.lock().unwrap().as_ref().unwrap().db.query_row(
+            "SELECT COUNT(*) FROM turns",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    let provider = thread::spawn(move || {
+        for (index, (listener, effort)) in [
+            (&first, Some("medium")),
+            (&first, Some("high")),
+            (&other, Some("high")),
+            (&other, Some("persistent")),
+            (&other, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut socket, headers, body) = receive(listener);
+            assert_eq!(body["model"], "fixture");
+            assert_eq!(body["reasoning"]["effort"].as_str(), effort);
+            assert_eq!(body.get("reasoning").is_some(), effort.is_some());
+            assert_eq!(body["max_output_tokens"], 800);
+            assert!(context::count(&body.to_string()) <= 2200);
+            assert!(headers.contains(if index < 2 {
+                "authorization: bearer local"
+            } else {
+                "authorization: bearer other"
+            }));
+            if index == 1 {
+                write!(socket,"HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+            } else {
+                reply(
+                    socket,
+                    "text/event-stream",
+                    "",
+                    "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n",
+                );
+            }
+        }
+    });
+    for level in [Some("medium"), Some("high"), Some("persistent"), None] {
+        assert_eq!(send(level), "");
+    }
+    provider.join().unwrap();
+    assert_eq!(cube.0.lock().unwrap().as_ref().unwrap().pool.pin, 1);
+    eprintln!(
+        "PASS: model effort, same-model 429 retry, Persistent, reset, scoped capabilities and token budgets"
     );
     Ok(())
 }

@@ -19,11 +19,73 @@ mod tools;
 uniffi::setup_scaffolding!();
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const URLS: [&str; 2] = ["https://jarvisai.to/v1", "https://sub.omniai.cc/v1"];
+// A provider may list only IDs. Only an explicit capability list restricts a
+// manual override; an untouched slider never sends a reasoning parameter.
+const EFFORTS: [&str; 7] = [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
+];
+struct ModelEntry {
+    id: String,
+    efforts: Option<Vec<String>>,
+}
+impl From<&str> for ModelEntry {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            efforts: None,
+        }
+    }
+}
+impl ModelEntry {
+    fn parse(value: &V) -> Option<Self> {
+        let id = value["id"].as_str().filter(|s| !s.trim().is_empty())?;
+        let levels = [
+            "supported_reasoning_levels",
+            "supported_reasoning_efforts",
+            "supportedReasoningEfforts",
+            "reasoning_efforts",
+        ]
+        .iter()
+        .find_map(|key| value[*key].as_array());
+        let efforts = if value["supports_reasoning"] == false {
+            Some(vec![])
+        } else {
+            levels.map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        item.as_str()
+                            .or_else(|| item["effort"].as_str())
+                            .or_else(|| item["reasoning_effort"].as_str())
+                            .or_else(|| item["reasoningEffort"].as_str())
+                            .filter(|level| EFFORTS.contains(level))
+                            .map(String::from)
+                    })
+                    .collect()
+            })
+        };
+        Some(Self {
+            id: id.to_owned(),
+            efforts,
+        })
+    }
+    fn accepts(&self, effort: &str) -> bool {
+        self.efforts
+            .as_ref()
+            .is_none_or(|levels| levels.iter().any(|s| s == effort))
+    }
+}
 struct Pool {
     http: Client,
     urls: [String; 2],
     keys: [String; 2],
-    models: [Vec<String>; 2],
+    models: [Vec<ModelEntry>; 2],
     model: String,
     pin: usize,
 }
@@ -38,7 +100,21 @@ impl Pool {
     }
     fn supports(&self, i: usize, model: &str) -> bool {
         self.keys.get(i).is_some_and(|key| !key.is_empty())
-            && self.models[i].iter().any(|id| id == model)
+            && self.models[i].iter().any(|m| m.id == model)
+    }
+    fn supports_effort(&self, i: usize, effort: &str) -> bool {
+        !self.keys[i].is_empty()
+            && EFFORTS.contains(&effort)
+            && self.models[i]
+                .iter()
+                .any(|m| m.id == self.model && m.accepts(effort))
+    }
+    fn effort_levels(&self) -> Vec<String> {
+        EFFORTS
+            .into_iter()
+            .filter(|level| (0..2).any(|i| self.supports_effort(i, level)))
+            .map(String::from)
+            .collect()
     }
     fn catalog_models(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
@@ -46,7 +122,7 @@ impl Pool {
             .iter()
             .enumerate()
             .filter(|(i, _)| !self.keys[*i].is_empty())
-            .flat_map(|(_, ids)| ids)
+            .flat_map(|(_, ids)| ids.iter().map(|entry| &entry.id))
             .filter(|id| !id.trim().is_empty() && seen.insert(id.as_str()))
             .cloned()
             .collect()
@@ -72,7 +148,7 @@ impl Pool {
         };
         format!("{} | {ready}/{configured} {label}", self.model)
     }
-    async fn catalog(&self, i: usize) -> Result<Vec<String>> {
+    async fn catalog(&self, i: usize) -> Result<Vec<ModelEntry>> {
         // A blank field disables this provider, including model discovery.
         if self.keys[i].is_empty() {
             return Ok(Vec::new());
@@ -89,12 +165,7 @@ impl Pool {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|x| {
-                x["id"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(String::from)
-            })
+            .filter_map(ModelEntry::parse)
             .collect())
     }
     async fn open(urls: [String; 2], keys: [String; 2], requested: String) -> Result<Self> {
@@ -131,7 +202,7 @@ impl Pool {
             .next()
             .ok_or_else(|| anyhow::anyhow!("No catalog available"))?;
         let selection = if p.model.is_empty() {
-            first.clone()
+            first.id.clone()
         } else {
             p.model.clone()
         };
@@ -143,7 +214,11 @@ impl Pool {
             body["model"].as_str() == Some(self.model.as_str()),
             "Request model does not match conversation"
         );
-        if !self.supports(i, &self.model) {
+        if !self.supports(i, &self.model)
+            || body["reasoning"]["effort"]
+                .as_str()
+                .is_some_and(|level| !self.supports_effort(i, level))
+        {
             return Ok(None);
         }
         let req = self
@@ -152,6 +227,14 @@ impl Pool {
         match req.send().await {
             Ok(r) if r.status() == 429 || r.status().is_server_error() => Ok(None),
             Ok(r) if r.status().is_success() => Ok(Some(r)),
+            Ok(r)
+                if matches!(r.status().as_u16(), 400 | 422) && body.get("reasoning").is_some() =>
+            {
+                bail!(
+                    "Request rejected ({}). Try resetting model effort to Auto.",
+                    r.status()
+                )
+            }
             Ok(r) => bail!("Request rejected: {}", r.status()),
             Err(e) if e.is_timeout() || e.is_connect() => Ok(None),
             Err(_) => bail!("Transport failed"),
@@ -313,7 +396,13 @@ impl Session {
         items.reverse();
         Ok(items)
     }
-    async fn turn(&mut self, user: String, sink: &dyn Sink) -> Result<()> {
+    async fn turn(&mut self, user: String, sink: &dyn Sink, effort: Option<&str>) -> Result<()> {
+        if let Some(level) = effort {
+            ensure!(
+                (0..2).any(|i| self.pool.supports_effort(i, level)),
+                "Effort unavailable for this model. Reset model effort to Auto."
+            );
+        }
         let mut menu = self.select_tools(&user).await?;
         let mut ctx = self.context(&user)?;
         let chunks = if menu.needs_workspace() {
@@ -339,6 +428,7 @@ impl Session {
                 &menu,
                 if step == 0 { 2200 } else { remaining },
                 output,
+                effort,
             )?;
             remaining -= n;
             let capture = Capture(sink, Mutex::new(String::new()));
@@ -561,12 +651,28 @@ impl Cube {
     pub fn disconnect(&self) {
         self.0.lock().unwrap().take();
     }
+    pub fn effort_levels(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.pool.effort_levels())
+            .unwrap_or_default()
+    }
     pub fn ask(&self, message: String, sink: Box<dyn Sink>) -> String {
+        self.ask_with_effort(message, None, sink)
+    }
+    pub fn ask_with_effort(
+        &self,
+        message: String,
+        effort: Option<String>,
+        sink: Box<dyn Sink>,
+    ) -> String {
         let mut guard = self.0.lock().unwrap();
         let Some(s) = guard.as_mut() else {
             return "Connect first".into();
         };
-        match runtime().block_on(s.turn(message, &*sink)) {
+        match runtime().block_on(s.turn(message, &*sink, effort.as_deref())) {
             Ok(()) => String::new(),
             Err(e) => e.to_string(),
         }

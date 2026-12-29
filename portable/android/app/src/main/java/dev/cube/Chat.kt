@@ -28,6 +28,7 @@ class Chat : MobileUi() {
     private lateinit var composer: EditText
     private var streaming: TextView? = null
     private var menu: PopupWindow? = null
+    internal var effortDialog: android.app.Dialog? = null
     private var tts: TextToSpeech? = null
     private var speechReady = false
     private var speakAfter = false
@@ -106,6 +107,7 @@ class Chat : MobileUi() {
     }
     override fun onDestroy() {
         menu?.dismiss()
+        effortDialog?.dismiss()
         state.changed = null
         state.speak = null
         state.delta = null
@@ -211,6 +213,7 @@ class Chat : MobileUi() {
             click(if (night) soft else tint) { if (!state.busy) workspaceMenu(this) }
         }
         top.flex(row().apply { addView(pill, WRAP, WRAP) })
+        top.addView(effortButton(), WRAP, 48.dp)
         top.space(6)
         top.addView(circle("New chat", R.drawable.ic_bubble) { startChat() }, 48.dp, 48.dp)
         main.addView(top, MATCH, WRAP)
@@ -357,6 +360,7 @@ class Chat : MobileUi() {
         })
         if (state.coding) choice("Project files", R.drawable.ic_folder) { navigate(Page.FILES) }
         else choice("Create an image", R.drawable.ic_images) { navigate(Page.IMAGES) }
+        choice("Model effort", R.drawable.ic_customize) { showEffort() }
         choice("Search the web", R.drawable.ic_search) { preset("Search the web for ${state.draft}") }
         choice("Library", R.drawable.ic_library) { navigate(Page.LIBRARY) }
         choice("Plugins", R.drawable.ic_plugin) { navigate(Page.PLUGINS) }

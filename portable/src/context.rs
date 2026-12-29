@@ -216,12 +216,16 @@ impl Session {
         menu: &tools::Menu,
         remaining: usize,
         output: usize,
+        effort: Option<&str>,
     ) -> Result<(V, usize)> {
         let mut front = menu.render();
         if self.id.starts_with("codex-") {
             front.push_str("Coding workspace: inspect the selected source when relevant. Cite paths and lines, propose concrete changes in fenced code or unified diffs with validation steps. Files are read-only; never claim to have edited or run them.\n");
         }
         let mut body = json!({"model":self.pool.model,"instructions":self.prefix,"tools":tools::dispatcher(),"stream":true,"store":false,"tool_choice":if menu.is_empty(){"none"}else{"auto"},"max_output_tokens":output,"input":front});
+        if let Some(level) = effort {
+            body["reasoning"] = json!({"effort":level});
+        }
         let base = count(&body.to_string());
         let mut n = remaining.saturating_sub(base + 20);
         while n >= 16 {

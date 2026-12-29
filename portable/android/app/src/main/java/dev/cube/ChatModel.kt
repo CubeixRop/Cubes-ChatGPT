@@ -44,6 +44,21 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
     var catalogs = ""
         private set
     val connected get() = model.isNotEmpty()
+    var effortLevels = effortLabels.keys.toList()
+        private set
+    private val effortKey get() = "effort:$chat"
+    val effort: String? get() = prefs.getString(effortKey, null)?.takeIf { it in effortLevels }
+    fun selectEffort(level: String?) {
+        if (busy || (level != null && level !in effortLevels)) return
+        prefs.edit().putString(effortKey, level).apply()
+    }
+    private fun updateEfforts(levels: List<String>) {
+        effortLevels = if (connected) levels else effortLabels.keys.toList()
+        if (connected && prefs.contains(effortKey) && effort == null) {
+            prefs.edit().remove(effortKey).apply()
+            notice = "Saved effort unavailable for this model. Using Auto."
+        }
+    }
     var history: List<ThreadEntry> = emptyList()
     var turns: List<ChatTurn> = emptyList()
     var files: List<String> = emptyList()
@@ -93,7 +108,8 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private data class Snapshot(val chats: List<ThreadEntry>, val turns: List<ChatTurn>,
-                                val files: List<String>, val model: String, val servers: List<String>?, val saved: List<Saved>)
+                                val files: List<String>, val model: String, val efforts: List<String>,
+                                val servers: List<String>?, val saved: List<Saved>)
     private fun servers(): List<String>? {
         if (!config.isFile) return null
         return runCatching { org.json.JSONObject(config.readText()).getJSONObject("mcpServers").keys().asSequence().toList() }
@@ -109,7 +125,7 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
         val items = listSaved()
         // Switch last: a failed read or unavailable pin must leave the previous conversation active.
         val newModel = if (connected) cube.switchChat(id, root.path) else ""
-        return Snapshot(chats, transcript, names, newModel, plugins, items)
+        return Snapshot(chats, transcript, names, newModel, cube.effortLevels(), plugins, items)
     }
 
     fun open(id: String, next: Page = Page.HOME, name: String? = null) {
@@ -120,6 +136,7 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
             turns = s.turns
             files = s.files
             model = s.model
+            updateEfforts(s.efforts)
             configured = s.servers != null
             plugins = s.servers.orEmpty()
             saved = s.saved
@@ -159,20 +176,22 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
         availableModels = emptyList()
         runJob("Could not open this conversation. Load the catalog again.", {
             try {
-                cube.connect(loaded, selected, database, folder(chat).apply { mkdirs() }.path, chat)
+                cube.connect(loaded, selected, database, folder(chat).apply { mkdirs() }.path, chat) to cube.effortLevels()
             } finally { loaded.close() }
-        }) { result ->
+        }) { (result, levels) ->
             if (result.startsWith("Error:")) error = result.removePrefix("Error: ")
             else {
                 model = result.substringBeforeLast(" | ")
                 catalogs = result.substringAfterLast(" | ")
                 page = returnTo
                 notice = "$model · $catalogs"
+                updateEfforts(levels)
             }
         }
     }
     fun disconnect() = runJob("Unable to disconnect.", { cube.disconnect() }) {
         model = ""
+        updateEfforts(emptyList())
         catalogs = ""
         page = Page.HOME
         notice = "Disconnected"
@@ -180,11 +199,12 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
     fun send() {
         val request = draft.trim()
         if (!connected || busy || request.isEmpty()) return
+        val selectedEffort = effort
         pending = request
         draft = ""
         stream = ""
         runJob("Message interrupted. Check your connection and try again.", {
-            val status = cube.ask(request, object : Sink {
+            val status = cube.askWithEffort(request, selectedEffort, object : Sink {
                 override fun push(text: String) {
                     main.post {
                         if (!closed) {

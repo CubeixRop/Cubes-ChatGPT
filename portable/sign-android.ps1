@@ -18,10 +18,10 @@ foreach ($file in $Apk, $Keystore, $aapt, $align, $signer) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing input: $file" }
 }
 $inputApk = (Get-Item -LiteralPath $Apk).FullName
-$destination = Join-Path (Split-Path $inputApk) 'Cube-GPT-1.2.2-android-arm64.apk'
+$destination = Join-Path (Split-Path $inputApk) 'Cube-GPT-1.2.3-android-arm64.apk'
 if (Test-Path -LiteralPath $destination) { throw 'Move the previous signed APK before signing a new candidate.' }
 $info = & $aapt dump badging $inputApk
-if ($LASTEXITCODE -or !($info -match "^package: name='dev.cube.portable' versionCode='10202' versionName='1\.2\.2'")) { throw 'Wrong app or version.' }
+if ($LASTEXITCODE -or !($info -match "^package: name='dev.cube.portable' versionCode='10203' versionName='1\.2\.3'")) { throw 'Wrong app or version.' }
 if ($info -match 'application-debuggable|application-testOnly') { throw 'Expected a non-debug release build.' }
 if (!($info -match "^native-code: 'arm64-v8a'\s*$")) { throw 'Expected a standalone ARM64 APK.' }
 $tmp = New-Item -ItemType Directory -Path (Join-Path (Split-Path $inputApk) ([guid]::NewGuid().ToString()))

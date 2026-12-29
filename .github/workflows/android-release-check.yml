@@ -75,7 +75,7 @@ jobs:
           disable-animations: true
           script: |
             python3 -u tests/android_release_smoke.py "$RUNNER_TEMP/cube.apk" 1.2.0 10200
-            python3 -u tests/android_mobile.py "$RUNNER_TEMP/upgrade.apk"
+            python3 -u tests/android_mobile.py "$RUNNER_TEMP/upgrade.apk" --baseline-122
       - uses: actions/upload-artifact@v4
         if: always()
         with:

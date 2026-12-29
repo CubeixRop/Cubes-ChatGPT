@@ -1,4 +1,4 @@
-"""Pixel 3a API 30 acceptance for the 1.2.2 mobile UI. Never supplies a real key."""
+"""Pixel 3a API 30 acceptance for the 1.2.3 mobile UI. Never supplies a real key."""
 import argparse
 from pathlib import Path
 import re
@@ -246,18 +246,61 @@ def fixture_history():
     print('PASS: offline history, search, saved replies, code presentation and per-mode isolation')
 
 
-def main(apk, debug_fixture=False):
+def effort_sheet(nodes, initial='Auto'):
+    click(nodes, 'Model effort: ' + initial)
+    return screen('Model effort slider', 'Reset effort to Auto', 'Persistent effort', initial)
+
+
+def set_effort(nodes, fraction, name, start=None):
+    bar = find(nodes, 'Model effort slider')
+    left, top, right, bottom = map(int, re.findall(r'\d+', bar['bounds']))
+    def point(f):
+        return str(round(left + f * (right - left))), str((top + bottom) // 2)
+    if start is None:
+        adb('shell', 'input', 'tap', *point(fraction))
+    else:
+        adb('shell', 'input', 'swipe', *point(start), *point(fraction), '400')
+    return screen('Model effort slider', name)
+
+
+def check_effort(nodes):
+    sheet = effort_sheet(nodes)
+    sheet = set_effort(sheet, .25, 'Medium')
+    screenshot('14-effort-medium')
+    sheet = set_effort(sheet, .97, 'Ultra', start=.25)
+    sheet = set_effort(sheet, .58, 'Extra High')
+    sheet = set_effort(sheet, .76, 'Max')
+    sheet = set_effort(sheet, .41, 'High')
+    sheet = set_effort(sheet, .04, 'Low')
+    click(sheet, 'Persistent effort')
+    sheet = screen('Persistent', 'Model effort slider')
+    screenshot('15-effort-persistent')
+    click(sheet, 'Persistent effort')
+    click(screen('Low', 'Reset effort to Auto'), 'Reset effort to Auto')
+    sheet = set_effort(screen('Auto', 'Model effort slider'), .25, 'Medium')
+    click(sheet, 'Choose model')
+    click(screen('Choose a provider', 'Back'), 'Back')
+    screen('Model effort: Medium', 'Open sidebar')
+    nodes = launch('Model effort: Medium', 'Ask ChatGPT')
+    print('PASS: six effort stops, drag, Persistent toggle, Auto reset, provider link and cold restart')
+    return nodes
+
+
+def main(apk, debug_fixture=False, baseline_122=False):
     assert adb('shell', 'getprop', 'ro.kernel.qemu') == '1', 'Requires a disposable emulator'
     assert 'arm64-v8a' in adb('shell', 'getprop', 'ro.product.cpu.abilist')
     adb('shell', 'wm', 'dismiss-keyguard')
     adb('logcat', '-b', 'crash', '-c')
     assert 'Success' in adb('install', '-r', apk)
     info = adb('shell', 'dumpsys', 'package', APP)
-    assert 'versionName=1.2.2' in info and 'versionCode=10202 ' in info and 'primaryCpuAbi=arm64-v8a' in info
-    print('PASS: installed ARM64 1.2.2 (10202)')
+    name, code = ('1.2.2', 10202) if baseline_122 else ('1.2.3', 10203)
+    assert f'versionName={name}' in info and f'versionCode={code} ' in info and 'primaryCpuAbi=arm64-v8a' in info
+    print(f'PASS: installed ARM64 {name} ({code})')
     nodes = launch('Ask ChatGPT', 'Learn something', 'Write or edit', 'Voice chat', 'Dictate', 'More options')
     assert not any(n['password'] == 'true' for n in nodes)
     screenshot('01-home')
+    if not baseline_122:
+        nodes = check_effort(nodes)
     menu = sidebar(nodes)
     screenshot('02-drawer')
     click(menu, 'Images')
@@ -289,9 +332,13 @@ def main(apk, debug_fixture=False):
     nodes = workspace(screen('Open sidebar'), 'ChatGPT', 'Codex', '05-workspace')
     assert find(nodes, 'Ask Codex') and not find(nodes, 'Teach me about ')
     screenshot('codex')
+    if not baseline_122:
+        assert find(nodes, 'Model effort: Auto'), 'Effort leaked from ChatGPT into Codex'
     nodes = source(nodes)
     nodes = workspace(nodes, 'Codex', 'ChatGPT')
     assert find(nodes, 'Teach me about ') and not find(nodes, 'Example.py')
+    if not baseline_122:
+        assert find(nodes, 'Model effort: Medium')
     click(nodes, 'Send')
     click(screen('Choose a provider', 'Back'), 'Back')
     nodes = screen('Teach me about ')
@@ -306,7 +353,12 @@ def main(apk, debug_fixture=False):
     adb('shell', 'cmd', 'uimode', 'night', 'yes')
     nodes = launch('Project files (1)')
     screenshot('07-night')
-    workspace(nodes, 'Codex', 'ChatGPT', '08-night-menu')
+    nodes = workspace(nodes, 'Codex', 'ChatGPT', '08-night-menu')
+    if not baseline_122:
+        effort_sheet(nodes, 'Medium')
+        screenshot('16-effort-night')
+        adb('shell', 'input', 'keyevent', 'BACK')
+        screen('Model effort: Medium', 'Open sidebar')
     adb('shell', 'settings', 'put', 'system', 'font_scale', '1.30')
     nodes = launch('Ask ChatGPT', 'Open sidebar')
     screenshot('09-large-text')
@@ -319,6 +371,14 @@ def main(apk, debug_fixture=False):
     print('PASS: isolated projects, cold restart, night mode and large text')
     assert 'Success' in adb('install', '-r', apk)
     nodes = launch('Ask ChatGPT')
+    if not baseline_122:
+        click(nodes, 'More options')
+        click(screen('Model effort'), 'Model effort')
+        click(screen('Medium', 'Reset effort to Auto'), 'Reset effort to Auto')
+        screen('Auto', 'Model effort slider')
+        adb('shell', 'input', 'keyevent', 'BACK')
+        nodes = screen('Model effort: Auto', 'Open sidebar')
+        print('PASS: effort scoped to chat, retained through reinstall and reset through composer menu')
     nodes = workspace(nodes, 'ChatGPT', 'Codex')
     click(nodes, 'Project files (1)')
     click(screen('Remove Example.py'), 'Remove Example.py')
@@ -337,6 +397,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('apk')
     parser.add_argument('--debug-fixture', action='store_true')
+    parser.add_argument('--baseline-122', action='store_true', help='Exercise the previous signed 1.2.2 build')
     try:
         main(**vars(parser.parse_args()))
     except Exception:
