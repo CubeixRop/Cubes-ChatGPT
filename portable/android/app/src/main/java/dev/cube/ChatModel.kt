@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -77,7 +78,12 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
     var pickerChat: String? = null
     private var closed = false
 
-    init { open(chat) }
+    val updater = AndroidUpdates(app, viewModelScope)
+
+    init {
+        open(chat)
+        updater.check()
+    }
 
     private fun folder(id: String): File {
         require(id.matches(Regex("[a-zA-Z0-9_-]{1,128}")))

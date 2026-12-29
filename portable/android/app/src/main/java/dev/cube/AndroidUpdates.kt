@@ -5,16 +5,15 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.work.Constraints
-import androidx.work.Data
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequest
-import androidx.work.PeriodicWorkRequest
-import androidx.work.WorkManager
-import androidx.work.Worker
-import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -22,7 +21,6 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 private const val MAX_APK = 128L * 1024 * 1024
 private val stable = Regex("v([1-9][0-9]{0,4})\\.(0|[1-9][0-9]?)\\.(0|[1-9][0-9]?)")
@@ -107,53 +105,61 @@ internal fun AndroidRelease.verify(context: Context, file: File) {
     require(BuildConfig.DEBUG || appFlags and ApplicationInfo.FLAG_DEBUGGABLE == 0)
 }
 
-internal object AndroidUpdates {
-    private const val PERIODIC = "cube.android.periodic"
-    private const val OPEN = "cube.android.open"
-    private const val MANUAL = "cube.android.manual"
-    val lock = Any()
-    fun prefs(context: Context) = context.getSharedPreferences("android-updates", Context.MODE_PRIVATE)
-    fun ready(context: Context) = AndroidRelease.decode(prefs(context).getString("ready", null))
-        ?.takeIf { it.file(context).length() == it.bytes }
+// Owned by the chat ViewModel: one launch check, no work scheduled on resume or rotation.
+internal class AndroidUpdates(private val app: Context, private val scope: CoroutineScope) {
+    val prefs = app.getSharedPreferences("android-updates", Context.MODE_PRIVATE)
+    private val lock = Mutex()
+    private var task: Job? = null
+    private var automatic = false
 
-    fun schedule(context: Context) {
-        val prefs = prefs(context)
-        val manager = WorkManager.getInstance(context)
-        if (!prefs.getBoolean("auto", true)) {
-            manager.cancelUniqueWork(PERIODIC)
-            manager.cancelUniqueWork(OPEN)
+    fun ready() = AndroidRelease.decode(prefs.getString("ready", null))
+        ?.takeIf { it.file(app).length() == it.bytes }
+
+    fun setAutomatic(enabled: Boolean) {
+        prefs.edit().putBoolean("auto", enabled).apply()
+        if (!enabled && automatic) task?.cancel()
+    }
+
+    fun check(manual: Boolean = false) {
+        if (task?.isActive == true) return
+        if (!manual && !prefs.getBoolean("auto", true)) {
+            prefs.edit().putString("status", "idle").apply()
             return
         }
-        val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-        manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequest.Builder(AndroidUpdateWorker::class.java, 12, TimeUnit.HOURS)
-                .setInitialDelay(12, TimeUnit.HOURS).setConstraints(connected).build())
-        if (due(context)) manager.enqueueUniqueWork(OPEN, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequest.Builder(AndroidUpdateWorker::class.java).setConstraints(connected).build())
+        automatic = !manual
+        task = scope.launch(Dispatchers.IO) {
+            lock.withLock {
+                prefs.edit().putString("status", "checking").apply()
+                try {
+                    checkForUpdate(manual)
+                } catch (e: CancellationException) {
+                    prefs.edit().putString("status", "idle").apply()
+                    throw e
+                } catch (_: Exception) {
+                    prefs.edit().putString("status", "failed").apply()
+                }
+            }
+        }
     }
-    fun due(context: Context): Boolean {
-        val p = prefs(context)
-        if (p.contains("ready") && ready(context) == null) return true
-        return p.getInt("checkedCode", 0) != BuildConfig.VERSION_CODE ||
-            System.currentTimeMillis() - p.getLong("checkedAt", 0) !in 0L until TimeUnit.HOURS.toMillis(6)
-    }
-    fun manual(context: Context) {
-        WorkManager.getInstance(context).enqueueUniqueWork(MANUAL, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequest.Builder(AndroidUpdateWorker::class.java)
-                .setInputData(Data.Builder().putBoolean("manual", true).build()).build())
-    }
-}
 
-class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(context, args) {
-    private val app = applicationContext
-    private val prefs = AndroidUpdates.prefs(app)
-    private val manual = inputData.getBoolean("manual", false)
+    suspend fun verifyForInstall(release: AndroidRelease): Boolean = lock.withLock {
+        if (ready() != release) return@withLock false
+        val file = release.file(app)
+        try {
+            release.verify(app, file)
+            true
+        } catch (_: Exception) {
+            file.delete()
+            prefs.edit().remove("ready").putString("status", "failed").apply()
+            false
+        }
+    }
 
     // A new connection for each hop keeps chat credentials completely out of updater requests.
-    private fun <T> fetch(address: String, limit: Long, read: (InputStream) -> T): T {
+    private suspend fun <T> fetch(address: String, limit: Long, read: suspend (InputStream) -> T): T {
         var url = URL(address)
         repeat(5) {
-            check(!isStopped)
+            currentCoroutineContext().ensureActive()
             require(url.userInfo == null && ((url.protocol == "https" && url.port in listOf(-1, 443) &&
                 (url.host == "api.github.com" || url.host in assetHosts)) ||
                 (BuildConfig.DEBUG && url.protocol == "http" && url.host == "127.0.0.1")))
@@ -169,7 +175,7 @@ class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(con
                     301, 302, 303, 307, 308 -> url = URL(url, requireNotNull(conn.getHeaderField("Location")))
                     200 -> {
                         require(conn.contentLengthLong <= limit)
-                        return conn.inputStream.buffered().use(read)
+                        return conn.inputStream.buffered().use { read(it) }
                     }
                     else -> error("Update service unavailable")
                 }
@@ -177,11 +183,11 @@ class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(con
         }
         error("Too many redirects")
     }
-    private fun copy(input: InputStream, output: java.io.OutputStream, limit: Long) {
+    private suspend fun copy(input: InputStream, output: java.io.OutputStream, limit: Long) {
         val buffer = ByteArray(65536)
         var count = 0L
         while (true) {
-            check(!isStopped)
+            currentCoroutineContext().ensureActive()
             val n = input.read(buffer)
             if (n < 0) break
             count += n
@@ -189,9 +195,9 @@ class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(con
             output.write(buffer, 0, n)
         }
     }
-    private fun checkForUpdate() {
+    private suspend fun checkForUpdate(manual: Boolean) {
         val dir = File(app.cacheDir, "updates")
-        val previous = AndroidUpdates.ready(app)
+        val previous = ready()
         dir.listFiles()?.filter { it != previous?.file(app) }?.forEach { it.delete() }
         if (previous == null) prefs.edit().remove("ready").apply()
         val limit = 8L * 1024 * 1024
@@ -201,7 +207,7 @@ class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(con
             JSONArray(bytes.toString("UTF-8"))
         }
         val next = AndroidRelease.newest(app, releases)
-        check(!isStopped)
+        currentCoroutineContext().ensureActive()
         if (next == null) {
             previous?.file(app)?.delete()
             prefs.edit().remove("ready").remove("later").putString("status", "current").apply()
@@ -217,7 +223,8 @@ class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(con
                 }
                 prefs.edit().putString("status", "verifying").apply()
                 next.verify(app, stage)
-                check(!isStopped && stage.renameTo(next.file(app)))
+                currentCoroutineContext().ensureActive()
+                check(stage.renameTo(next.file(app)))
                 if (previous != null && previous.name != next.name) previous.file(app).delete()
             } finally { stage.delete() }
         } else {
@@ -230,20 +237,5 @@ class AndroidUpdateWorker(context: Context, args: WorkerParameters) : Worker(con
         val changes = prefs.edit().putString("ready", next.encode()).putString("status", "ready")
         if (manual || next != previous) changes.remove("later")
         changes.apply()
-    }
-    override fun doWork(): Result = synchronized(AndroidUpdates.lock) {
-        if (isStopped || (!manual && (!prefs.getBoolean("auto", true) || !AndroidUpdates.due(app))))
-            return@synchronized Result.success()
-        prefs.edit().putString("status", "checking").apply()
-        try {
-            checkForUpdate()
-            prefs.edit().putLong("checkedAt", System.currentTimeMillis())
-                .putInt("checkedCode", BuildConfig.VERSION_CODE).apply()
-            Result.success()
-        } catch (e: Exception) {
-            prefs.edit().putString("status", if (isStopped) "idle" else "failed").apply()
-            if (!manual && !isStopped && e is java.io.IOException && runAttemptCount < 2) Result.retry()
-            else Result.success()
-        }
     }
 }

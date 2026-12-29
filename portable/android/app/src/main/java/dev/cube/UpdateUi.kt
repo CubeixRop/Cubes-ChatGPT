@@ -19,7 +19,8 @@ import java.util.concurrent.TimeUnit
 
 // Update only this panel. Rebuilding the entire chat would drop focus and clear the key form.
 internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPreferenceChangeListener {
-    private val prefs get() = AndroidUpdates.prefs(chat)
+    private val updater get() = chat.state.updater
+    private val prefs get() = updater.prefs
     private val permission = chat.registerForActivityResult(StartActivityForResult()) {
         if (chat.packageManager.canRequestPackageInstalls()) install()
         else chat.toast("Allow installs from Cube GPT to finish the update.")
@@ -27,7 +28,6 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
     private var verifying = false
     fun start() {
         prefs.registerOnSharedPreferenceChangeListener(this)
-        AndroidUpdates.schedule(chat)
         update()
     }
     fun stop() = prefs.unregisterOnSharedPreferenceChangeListener(this)
@@ -42,7 +42,7 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
     private fun render(panel: LinearLayout): Unit = with(chat) {
         panel.removeAllViews()
         val settings = state.page == Page.CUSTOMIZE
-        val release = AndroidUpdates.ready(chat)
+        val release = updater.ready()
         val status = prefs.getString("status", "idle")
         val running = verifying || status in listOf("checking", "downloading", "verifying")
         val deferred = prefs.getLong("later", 0) > System.currentTimeMillis()
@@ -60,10 +60,10 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
                     isChecked = prefs.getBoolean("auto", true)
                     pad(10, 8); minimumHeight = 48.dp
                     setOnCheckedChangeListener { _, enabled ->
-                        prefs.edit().putBoolean("auto", enabled).apply()
-                        AndroidUpdates.schedule(chat)
+                        updater.setAutomatic(enabled)
                     }
                 }, MATCH, WRAP)
+                addView(label("Check and download when the app launches.", 14, muted).apply { pad(10, 4) })
                 val message = when {
                     verifying -> "Verifying update…"
                     status == "checking" -> "Checking for updates…"
@@ -72,7 +72,7 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
                     status == "failed" -> "Update check or verification failed. Try again."
                     release != null -> "Verified update ready: ${release.version}"
                     status == "current" -> "You’re up to date."
-                    else -> "Checks for new versions and downloads updates. Android confirms installation."
+                    else -> "Android confirms installation."
                 }
                 addView(row().apply {
                     pad(10, 2)
@@ -80,8 +80,8 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
                     flex(label(message, 14, muted).apply { pad(if (running) 10 else 0, 6) })
                 })
                 addView(item("Check for updates", R.drawable.ic_effort_reset, blue) {
-                    AndroidUpdates.manual(chat)
-                }.apply { isEnabled = !verifying })
+                    updater.check(manual = true)
+                }.apply { isEnabled = !running })
             }
             if (release != null && !running) {
                 addView(row().apply {
@@ -98,7 +98,7 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
     }
     private fun install() {
         if (verifying || chat.state.busy) return
-        val release = AndroidUpdates.ready(chat) ?: return
+        val release = updater.ready() ?: return
         if (!chat.packageManager.canRequestPackageInstalls()) {
             try {
                 permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${chat.packageName}")))
@@ -111,19 +111,7 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
         update()
         chat.lifecycleScope.launch {
             val file = release.file(chat)
-            val valid = withContext(Dispatchers.IO) {
-                synchronized(AndroidUpdates.lock) {
-                    if (AndroidUpdates.ready(chat) != release) return@synchronized false
-                    try {
-                        release.verify(chat, file)
-                        true
-                    } catch (_: Exception) {
-                        file.delete()
-                        prefs.edit().remove("ready").putString("status", "failed").apply()
-                        false
-                    }
-                }
-            }
+            val valid = withContext(Dispatchers.IO) { updater.verifyForInstall(release) }
             verifying = false
             update()
             if (!valid) {

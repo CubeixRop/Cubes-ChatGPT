@@ -23,7 +23,6 @@ android {
 dependencies {
     implementation("net.java.dev.jna:jna:5.16.0@aar")
     implementation("androidx.core:core:1.13.1")
-    implementation("androidx.work:work-runtime:2.9.1")
     implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

@@ -1,4 +1,4 @@
-"""Exercise WorkManager, verification and the Android package installer on a disposable AVD."""
+"""Exercise launch checks, verification and the Android package installer on a disposable AVD."""
 import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -111,25 +111,36 @@ def test_update(previous, current):
         off = screen('Automatic updates', 'Back')
         assert find(off, 'Automatic updates')['checked'] == 'false'
         mode = 'good'
-        # Move the previous success outside the throttle window, then prove opt-out survives restart.
-        adb('shell', 'am', 'force-stop', APP)
-        adb('shell', 'run-as', APP, 'sed', '-i', "'s/checkedAt/expiredAt/g'", 'shared_prefs/android-updates.xml')
+        # Disabled launches must not hit the release feed. Enabling affects the next launch.
         off = settings(launch('Ask ChatGPT'))
         assert find(off, 'Automatic updates')['checked'] == 'false' and requests.count('/releases') == 2
         click(off, 'Automatic updates')
-        ready = wait_for(lambda ns: find(ns, 'Install 1.2.4'), 'auto download when re-enabled')
-        assert requests.count(PATH) == 2
+        on = screen('Automatic updates', 'Check for updates')
+        assert find(on, 'Automatic updates')['checked'] == 'true'
+        assert requests.count('/releases') == 2
+        settings(launch('Ask ChatGPT'))
+        ready = wait_for(lambda ns: find(ns, 'Install 1.2.4'), 'auto download on next launch')
+        assert requests == ['/releases', PATH, '/releases', '/releases', PATH], requests
         screenshot('17-updates-verified')
         click(ready, 'Back')
         click(screen('Install 1.2.4', 'Later'), 'Later')
         nodes = launch('Ask ChatGPT')
-        assert not find(nodes, 'Install 1.2.4') and requests.count('/releases') == 3
+        assert not find(nodes, 'Install 1.2.4')
+        wait_for(lambda ns: requests.count('/releases') == 4 and find(ns, 'Model effort: Auto'),
+                 'launch rechecks immediately after success, without re-downloading the cached APK')
+        adb('shell', 'am', 'start', '-a', 'android.settings.SETTINGS')
+        wait_for(lambda ns: any(n['package'] == 'com.android.settings' for n in ns), 'leave app')
+        adb('shell', 'input', 'keyevent', 'BACK')
+        nodes = screen('Open sidebar', 'Model effort: Auto')
+        assert not find(nodes, 'Install 1.2.4') and requests.count('/releases') == 4
+        print('PASS: launch-only checks, immediate cold relaunch, no cooldown or extra check on resume')
         click(nodes, 'Model effort: Auto')
         from android_mobile import set_effort
         set_effort(screen('Model effort slider'), .25, 'Medium')
         adb('shell', 'input', 'keyevent', 'BACK')
         nodes = settings(screen('Open sidebar', 'Model effort: Medium'))
-        assert find(nodes, 'Install 1.2.4') and requests.count(PATH) == 2
+        nodes = wait_for(lambda ns: find(ns, 'Install 1.2.4'), 'cached verified update')
+        assert requests.count(PATH) == 2 and requests.count('/releases') == 4
         print('PASS: manual current check, opt-out, automatic download, signer verification, Later and cache reuse')
         # The disposable AVD grants the per-source permission. The test still confirms Android's own installer.
         adb('shell', 'appops', 'set', APP, 'REQUEST_INSTALL_PACKAGES', 'allow')
