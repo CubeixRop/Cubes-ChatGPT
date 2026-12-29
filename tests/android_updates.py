@@ -147,13 +147,31 @@ def test_update(previous, current):
         nodes = wait_for(lambda ns: find(ns, 'Install 1.2.4'), 'cached verified update')
         assert requests.count(PATH) == 2 and requests.count('/releases') == 4
         print('PASS: manual current check, opt-out, automatic download, signer verification, Later and cache reuse')
-        # The disposable AVD grants the per-source permission. The test still confirms Android's own installer.
-        adb('shell', 'appops', 'set', APP, 'REQUEST_INSTALL_PACKAGES', 'allow')
+        # Exercise Android Settings instead of changing app-ops under a running process.
+        # On Android 11 a permission change can restart the source app.
+        def permission(ns):
+            return find(ns, 'Allow from this source', 'com.android.settings')
+
         click(nodes, 'Install 1.2.4')
+        prompt = wait_for(permission, 'install permission for Cube GPT')
+        assert find(prompt, 'Cube GPT', 'com.android.settings')
+        screenshot('17a-install-permission')
+        adb('shell', 'input', 'keyevent', 'BACK')
+        nodes = screen('Install 1.2.4', 'Check for updates')
+        assert requests.count('/releases') == 4 and 'versionCode=10203 ' in adb('shell', 'dumpsys', 'package', APP)
+        click(nodes, 'Install 1.2.4')
+        prompt = wait_for(permission, 'second permission prompt after declining')
+        tap(permission(prompt))
+        wait_for(lambda ns: any(n['package'] == 'com.android.settings' and n['checked'] == 'true'
+                                for n in ns), 'allow installs from Cube GPT')
+        adb('shell', 'input', 'keyevent', 'BACK')
+        print('PASS: declined and then granted per-source install permission in Android Settings')
+
         def installer(ns):
             return next((n for n in ns if 'packageinstaller' in n['package'] and
                          n['text'].lower() in ('install', 'update') and n['enabled'] == 'true'), None)
         install = wait_for(installer, 'Android install confirmation')
+        assert requests.count(PATH) == 2, 'Permission flow downloaded another APK'
         screenshot('18-android-installer')
         tap(installer(install))
         wait_for(lambda ns: 'versionCode=10204 ' in adb('shell', 'dumpsys', 'package', APP), 'system package replacement', 85)
@@ -166,6 +184,10 @@ def test_update(previous, current):
         screenshot('update-failure')
         print('Update fixture requests:', requests)
         print(adb('logcat', '-b', 'crash', '-d', '-t', '45'))
+        events = adb('logcat', '-d', '-s', 'ActivityManager:I', 'ActivityTaskManager:I',
+                     'PackageInstaller:I', 'PackageInstallerSession:I', 'PackageManager:W')
+        print('Installer events:', '\n'.join(line for line in events.splitlines() if any(
+            s in line.lower() for s in (APP, 'packageinstaller', 'install_packages', 'unknown_app_sources')))[-4000:])
         raise
     finally:
         server.shutdown()
