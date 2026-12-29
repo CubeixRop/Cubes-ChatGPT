@@ -4,6 +4,10 @@ Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 
 
 The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.2.md) covers the standalone Windows and Android 1.2.2 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
 
+## Android 1.2.3 and PC tutorial
+
+[Android and PC setup](portable-1.2.3.md) covers the signed Android 1.2.3 APK and standalone Windows 1.2.2 EXE. `mobile-1.2.3/` contains annotated Android connection, model effort and Codex captures from run 52449600640, plus a Windows setup diagram. The 1.2.3 release tag identifies the Android build source. The PC executable comes from the versioned 1.2.2 release.
+
 ## Standalone 1.2.2 inventory
 
 This branch has 151 tracked files at the guide update. Both branches add the 1.2.0 and 1.2.2 setup guides and four illustrations under `docs/mobile-1.2.2/` to the 145-file baseline below. The standalone application source and emulator workflows are on `portable-shared-core`.

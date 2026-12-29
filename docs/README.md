@@ -1,11 +1,12 @@
 # Cube-GPT setup guide
 
-[Download Cube GPT 1.2.2](portable-1.2.2.md#download) or choose the tutorial that matches your file.
+[Android and PC picture guide](portable-1.2.3.md) · [Verify a download](portable-1.2.3.md#verify-your-download)
 
 | File | Illustrated steps |
 | --- | --- |
+| `Cube-GPT-1.2.3-android-arm64.apk` | [Android 1.2.3](portable-1.2.3.md#android) · [Model effort](portable-1.2.3.md#model-effort) · [Codex projects](portable-1.2.3.md#codex-projects) |
+| `Cube-GPT-1.2.2-windows-x64.exe` | [Windows PC 1.2.2](portable-1.2.3.md#windows-pc) · [Separate chats](portable-1.2.3.md#another-pc-chat) |
 | `Cube-GPT-1.2.2-android-arm64.apk` | [Android 1.2.2](portable-1.2.2.md#android) · [Codex projects](portable-1.2.2.md#work-with-code) |
-| `Cube-GPT-1.2.2-windows-x64.exe` | [Windows PC 1.2.2](portable-1.2.2.md#windows) |
 | `Cube-GPT-1.2.0-windows-x64.exe` or `Cube-GPT-1.2.0-android-arm64.apk` | [Previous 1.2.0 setup](portable-1.2.0.md) |
 | `Cube-GPT-1.1.9-win-x64.exe` or the full installation ZIP | [Managed Windows 1.1.9](#windows-119) |
 
