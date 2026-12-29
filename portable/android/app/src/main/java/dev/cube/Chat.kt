@@ -21,6 +21,7 @@ import androidx.drawerlayout.widget.DrawerLayout
 
 class Chat : MobileUi() {
     internal val state by viewModels<ChatModel>()
+    internal val updates = UpdateUi(this)
     private lateinit var drawer: DrawerLayout
     private lateinit var main: LinearLayout
     private lateinit var sidebar: LinearLayout
@@ -104,6 +105,14 @@ class Chat : MobileUi() {
             else toast("Speech playback is unavailable on this device.")
         }
         draw()
+    }
+    override fun onStart() {
+        super.onStart()
+        updates.start()
+    }
+    override fun onStop() {
+        updates.stop()
+        super.onStop()
     }
     override fun onDestroy() {
         menu?.dismiss()
@@ -217,6 +226,7 @@ class Chat : MobileUi() {
         top.space(6)
         top.addView(circle("New chat", R.drawable.ic_bubble) { startChat() }, 48.dp, 48.dp)
         main.addView(top, MATCH, WRAP)
+        main.addView(updates.panel(), LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(14.dp, 0, 14.dp, 0) })
         if (state.connected || state.project != null) main.addView(label(
             listOfNotNull(state.project, state.model.takeIf { it.isNotEmpty() }).joinToString("  ·  "), 14, muted
         ).apply {

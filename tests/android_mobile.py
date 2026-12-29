@@ -1,4 +1,4 @@
-"""Pixel 3a API 30 acceptance for the 1.2.3 mobile UI. Never supplies a real key."""
+"""Pixel 3a API 30 acceptance for the 1.2.4 mobile UI. Never supplies a real key."""
 import argparse
 from pathlib import Path
 import re
@@ -293,7 +293,7 @@ def main(apk, debug_fixture=False, baseline_122=False):
     adb('logcat', '-b', 'crash', '-c')
     assert 'Success' in adb('install', '-r', apk)
     info = adb('shell', 'dumpsys', 'package', APP)
-    name, code = ('1.2.2', 10202) if baseline_122 else ('1.2.3', 10203)
+    name, code = ('1.2.2', 10202) if baseline_122 else ('1.2.4', 10204)
     assert f'versionName={name}' in info and f'versionCode={code} ' in info and 'primaryCpuAbi=arm64-v8a' in info
     print(f'PASS: installed ARM64 {name} ({code})')
     nodes = launch('Ask ChatGPT', 'Learn something', 'Write or edit', 'Voice chat', 'Dictate', 'More options')

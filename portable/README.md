@@ -12,6 +12,10 @@ The default empty workspace is under `%LOCALAPPDATA%/CubePortable`. Only point `
 
 ## Android
 
+**Updates since 1.2.4:** Install this signed APK once over an older standalone installation. The app checks public stable releases at startup (at most once per six hours after a successful check) and schedules a network-connected check every 12 hours. Android may defer background work. Use **Customize → Check for updates** for an immediate check or switch off **Automatic updates**. Updates download to private cache. Tap **Install** after verification, allow installs from Cube GPT if asked, and confirm in Android. Reopen Cube GPT after installation. **Later** hides the home prompt for one day; Customize still offers the download.
+
+For publishers: use a stable `vMAJOR.MINOR.PATCH` release, `versionCode = major * 10000 + minor * 100 + patch` (two digits each for minor and patch), and `Cube-GPT-MAJOR.MINOR.PATCH-android-arm64.apk` with its GitHub SHA-256 asset digest. Android does not use the managed Windows Latest pointer. The package, increasing version, original release certificate and digest must all match. No provider key is involved.
+
 **Android 1.2.3:** In ChatGPT Work or Codex tap **Effort** in the header or **+ → Model effort**. Tap a stop or drag between Low, Medium, High, Extra High, Max and Ultra. Tap **∞** for Persistent; the reset arrow returns to **Auto**. Tap outside to dismiss. This is saved per chat on the device. The model link opens connection settings. This control changes the next text or voice request, including any tool follow-up, without changing the pinned model or the 800-output-token cap.
 
 Auto lets the provider decide and omits `reasoning.effort`. Catalog entries with explicit supported levels restrict the available controls and eligible routes. For ID-only entries, manual levels are requests, not a guarantee of model support. If the provider rejects an override, reset to Auto before sending again.
@@ -20,11 +24,11 @@ See the [mobile walkthrough](../docs/portable-1.2.2.md#android). The first scree
 
 ### Build from source
 
-Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME` and `ANDROID_NDK_HOME`, and run `rustup target add aarch64-linux-android` and `cargo install cargo-ndk --version 4.1.2 --locked`. From Windows run `./android.ps1`. This generates Kotlin bindings, builds the arm64 library and assembles `android/app/build/outputs/apk/debug/app-debug.apk`. Enter your API key on the device. The installable debug APK is for testing. The CI artifact `cube-android-arm64-unsigned-1.2.3` is the non-debug release build for offline signing. Do not install or distribute that unsigned file.
+Install JDK 17, Gradle 8.9, Android SDK 35 and NDK r27d, configure `ANDROID_HOME` and `ANDROID_NDK_HOME`, and run `rustup target add aarch64-linux-android` and `cargo install cargo-ndk --version 4.1.2 --locked`. From Windows run `./android.ps1`. This generates Kotlin bindings, builds the arm64 library and assembles `android/app/build/outputs/apk/debug/app-debug.apk`. Enter your API key on the device. The installable debug APK is for testing. The CI artifact `cube-android-arm64-unsigned-1.2.4` is the non-debug release build for offline signing. Do not install or distribute that unsigned file.
 
 ### Android release APK
 
-The release file is a standalone `Cube-GPT-1.2.3-android-arm64.apk` for Android 8.0 or later. On the signing machine, download the **unsigned** candidate from a successful build, verify the extracted SHA-256 against that run and use Android SDK Build Tools 35.0.0. Use the same private Android release keystore and alias for every upgrade. Keep the keystore outside the repository. The original Windows signing account can use its DPAPI-protected password file. For a recovered keystore, omit `-PasswordFile` and enter the recovery password at the `apksigner` prompt.
+The release file is a standalone `Cube-GPT-1.2.4-android-arm64.apk` for Android 8.0 or later. On the signing machine, download the **unsigned** candidate from a successful build, verify the extracted SHA-256 against that run and use Android SDK Build Tools 35.0.0. Use the same private Android release keystore and alias for every upgrade. Keep the keystore outside the repository. The original Windows signing account can use its DPAPI-protected password file. For a recovered keystore, omit `-PasswordFile` and enter the recovery password at the `apksigner` prompt.
 
 ```powershell
 $publisher = Join-Path $env:LOCALAPPDATA 'CubePortable-Publisher'

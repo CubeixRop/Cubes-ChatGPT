@@ -233,6 +233,7 @@ internal fun Chat.customize(host: LinearLayout) {
         })
         addView(item(if (state.connected) "Connection" else "Connect", R.drawable.ic_customize) { connectPage() })
         addView(item("Plugins", R.drawable.ic_plugin) { navigate(Page.PLUGINS) })
+        addView(updates.panel(), MATCH, WRAP)
     }))
 }
 

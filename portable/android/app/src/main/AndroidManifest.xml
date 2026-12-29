@@ -1,10 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <queries>
     <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
   </queries>
   <application android:label="Cube GPT" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/CubeTheme">
+    <provider android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
+    </provider>
     <activity android:name=".Chat" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
