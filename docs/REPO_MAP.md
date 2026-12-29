@@ -2,7 +2,11 @@
 
 Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 tree extends the read-only repository map with the new catalog, renderer patch, two current 1.1.9 desktop captures and five historical 1.1.8 captures. Check the current branch and inventory with `git ls-files` before using a path.
 
-The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.0.md) covers the standalone Windows and Android 1.2.0 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
+The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.2.md) covers the standalone Windows and Android 1.2.2 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
+
+## Standalone 1.2.2 inventory
+
+This branch has 151 tracked files at the guide update. Both branches add the 1.2.0 and 1.2.2 setup guides and four illustrations under `docs/mobile-1.2.2/` to the 145-file baseline below. The standalone application source and emulator workflows are on `portable-shared-core`.
 
 ## Tracked files in the 1.1.9 tree
 

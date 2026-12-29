@@ -1,5 +1,7 @@
 # Cube GPT 1.2.0 for Windows and Android
 
+> Using 1.2.2? Open the new [Android tutorial](portable-1.2.2.md#android) or [Windows PC tutorial](portable-1.2.2.md#windows). The steps below are for 1.2.0.
+
 [Windows](#windows) | [Android](#android) | [Try a tool](#on-demand-tools) | [Connect an MCP server](#connect-an-mcp-server) | [Troubleshooting](#troubleshooting)
 
 ## Download
