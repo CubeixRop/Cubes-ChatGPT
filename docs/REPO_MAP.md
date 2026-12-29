@@ -4,6 +4,10 @@ Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 
 
 The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.2.md) covers the standalone Windows and Android 1.2.2 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
 
+## Android 1.2.3 effort control
+
+[Effort walkthrough](portable-1.2.3.md) shows `Effort.kt`, the header and composer entry points in `Chat.kt`, and the per-chat setting in `ChatModel.kt`. `portable/src/lib.rs` filters catalog capabilities and eligible routes; `portable/src/context.rs` includes the override when calculating the request budget. `portable/src/tests.rs` checks the request values, and `tests/android_mobile.py` exercises the controls.
+
 ## Standalone 1.2.2 inventory
 
 This branch has 216 tracked files at the guide update. Both branches add the 1.2.0 and 1.2.2 setup guides and four illustrations under `docs/mobile-1.2.2/` to the 145-file baseline below. The additional 65 files on `portable-shared-core` are the 61 files under `portable/`, two Android emulator scripts under `tests/` and the `portable.yml` and `android-release-check.yml` workflows.

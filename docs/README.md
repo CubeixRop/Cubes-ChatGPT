@@ -11,6 +11,8 @@
 
 Already connected? [Try a tool](portable-1.2.2.md#on-demand-tools) or [add an MCP server](portable-1.2.2.md#connect-an-mcp-server).
 
+Using the Android 1.2.3 build? [Change model effort in ChatGPT Work or Codex](portable-1.2.3.md).
+
 ## Windows 1.1.9
 
 ### 1. Open the app
