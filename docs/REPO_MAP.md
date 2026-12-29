@@ -2,7 +2,15 @@
 
 Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 tree extends the read-only repository map with the new catalog, renderer patch, two current 1.1.9 desktop captures and five historical 1.1.8 captures. Check the current branch and inventory with `git ls-files` before using a path.
 
-The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.2.md) covers the standalone Windows and Android 1.2.2 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
+Start with the [setup index](README.md), [standalone 1.2.4 guide](portable-1.2.4.md) or [MCP configuration](portable-1.2.2.md#connect-an-mcp-server). The detailed managed Windows inventory below describes the 1.1.9 release tree.
+
+## Standalone 1.2.4 guide on main
+
+Both binaries in [v1.2.4](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.4) come from [`6bc940f`](https://github.com/CubeixRop/Cubes-ChatGPT/commit/6bc940f3998bfd82a977ac4184d3cb051f8ad5e4). The [standalone repository map](https://github.com/CubeixRop/Cubes-ChatGPT/blob/portable-shared-core/docs/REPO_MAP.md) covers the Rust and Android code, build jobs, signing and emulator tests. Android reads [the fallback feed on portable-shared-core](https://raw.githubusercontent.com/CubeixRop/Cubes-ChatGPT/portable-shared-core/docs/android-updates.json) if GitHub rate-limits release discovery. Managed Windows uses GitHub Latest, which remains `v1.1.9`.
+
+[Android and Windows setup](portable-1.2.4.md) covers the session-only **Add API key** dialogs, provider-specific image generation, Android update controls and manual Windows upgrades. `docs/mobile-1.2.4/` contains signed Android connection captures, a workspace and Images walkthrough from [run 52538799648](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52538799648) with the signed app’s update panel, and a Windows setup diagram.
+
+At the 1.2.4 guide update, `git ls-files` lists 160 files on `main`: root 4, `.github/` 2, `broker/` 11, `client/` 14, `docs/` 61, `graphify-out/` 3, `launcher/` 10, `publisher/` 18, `tests/` 16, `tools/` 10 and `ui/` 11. The three graph outputs are the JSON graph, HTML viewer and report. The 43 PNGs comprise 32 managed guide images and captures, four 1.2.2, four 1.2.3 and three 1.2.4 illustrations.
 
 ## Android 1.2.3 and PC tutorial
 

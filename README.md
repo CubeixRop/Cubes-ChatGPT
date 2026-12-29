@@ -1,15 +1,17 @@
 # Cube-GPT
 
-## Cube GPT for Android and Windows PC
+## Standalone Cube GPT 1.2.4 for Android and Windows PC
 
 | Device | Download | Illustrated tutorial |
 | --- | --- | --- |
-| Android 8.0+ · ARM64 | [Android 1.2.3 APK](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.3/Cube-GPT-1.2.3-android-arm64.apk) | [Connect on Android](docs/portable-1.2.3.md#android) · [Model effort](docs/portable-1.2.3.md#model-effort) · [Codex projects](docs/portable-1.2.3.md#codex-projects) |
-| Windows PC · x64 | [Windows 1.2.2 EXE](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.2/Cube-GPT-1.2.2-windows-x64.exe) | [Connect on PC](docs/portable-1.2.3.md#windows-pc) · [Use another chat](docs/portable-1.2.3.md#another-pc-chat) |
+| Android 8.0+ · ARM64 | [Android 1.2.4 APK](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-android-arm64.apk) | [Connect on Android](docs/portable-1.2.4.md#android) · [Generate images](docs/portable-1.2.4.md#generate-images) · [Model effort](docs/portable-1.2.4.md#model-effort) |
+| Windows PC · x64 | [Windows 1.2.4 EXE](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-windows-x64.exe) | [Connect on PC](docs/portable-1.2.4.md#windows-pc) · [Generate images](docs/portable-1.2.4.md#generate-images) |
 
-Enter one **JarvisAI** or **OmniAI** key, select **Load models**, pick a model from your catalog and choose **Connect**. On Android, tap **+ → Connect** to open the key form. The PC app opens on that form.
+On Android, tap **+ → Connect**. On Windows, start at sign-in. Choose **Add API key**, select **JarvisAI** or **OmniAI**, enter one key and confirm **Add API key**. Select **Load models**, pick an ID from **Model catalog** and choose **Connect**. Keys stay in memory for the session.
 
-[Android release notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.3) · [Windows release notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.2) · [Check your download](docs/portable-1.2.3.md#verify-your-download) · [Tools and MCP](docs/portable-1.2.2.md#on-demand-tools)
+Install the signed APK over the previous standalone version to keep your data. The standalone EXE is **not Authenticode-signed**. [Check your download](docs/portable-1.2.4.md#verify-your-download) before opening it.
+
+[Release notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.4) · [SHA256SUMS.txt](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/SHA256SUMS.txt) · [Android updates](docs/portable-1.2.4.md#android-updates) · [Tools and MCP](docs/portable-1.2.2.md#on-demand-tools)
 
 ## Managed Windows app 1.1.9
 
@@ -17,11 +19,11 @@ Cube-GPT is a Windows company distribution with an in-app API key manager, signe
 
 **Version 1.1.9** adds catalog-based provider setup and startup/update repairs. [Release downloads and verification notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.1.9).
 
-**Setup tutorials:** [Windows 1.1.9 with screenshots](docs/README.md) | [Android and Windows 1.2.2](docs/portable-1.2.2.md) | [Older 1.2.0 guide](docs/portable-1.2.0.md)
+**Setup tutorials:** [Managed Windows 1.1.9 with screenshots](docs/README.md#windows-119) | [Standalone Android and Windows 1.2.4](docs/portable-1.2.4.md) | [All versions](docs/README.md)
 
 For development, read [AGENTS.md](AGENTS.md), the [repository map](docs/REPO_MAP.md), and the [handoff](docs/HANDOFF.md).
 
-## First launch
+## Managed Windows first launch
 
 1. Download the Windows x64 EXE from the release page and open it. It prepares the bundled app and runtime under `%LOCALAPPDATA%/Cube-GPT`. Allow several GiB of free disk space.
 2. The app opens without a credential prompt. Use **Manage API keys...** to set up a key. On an empty managed profile, that setup button is available before any models are listed.

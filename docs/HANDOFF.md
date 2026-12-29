@@ -1,8 +1,24 @@
+## Standalone Android and Windows 1.2.4 — published December 29, 2026
+
+[Release v1.2.4](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.4) went public at `2026-12-29T15:23:33Z`. The tag points to [`6bc940f3998bfd82a977ac4184d3cb051f8ad5e4`](https://github.com/CubeixRop/Cubes-ChatGPT/commit/6bc940f3998bfd82a977ac4184d3cb051f8ad5e4) on `portable-shared-core`. All five jobs in [run 52538799648](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52538799648) passed. This `main` update publishes [the illustrated setup guide](portable-1.2.4.md) and download links. The standalone code and [Android fallback feed](https://raw.githubusercontent.com/CubeixRop/Cubes-ChatGPT/portable-shared-core/docs/android-updates.json) stay on `portable-shared-core`. Managed Windows `v1.1.9` remains GitHub Latest.
+
+At `2026-12-29T15:26:32Z` the release page and all three downloads returned HTTP 200 without GitHub authentication. The downloads were byte-identical to the staged files. All 41 earlier assets across 13 releases retained their original metadata.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [Cube-GPT-1.2.4-android-arm64.apk](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-android-arm64.apk) | 21616722 | `aa1b591e3874276b97741becafd2735c971bea014899069ee9bca15cb5c1a69c` |
+| [Cube-GPT-1.2.4-windows-x64.exe](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/Cube-GPT-1.2.4-windows-x64.exe) | 26077184 | `b96b5aba2c0ddb787620e5deaa47bf5af1b13ec8126de5fbe0cc7c43862b803b` |
+| [SHA256SUMS.txt](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.4/SHA256SUMS.txt) | 196 | `7e21de700b309e7635c5aae9b257679cd5c64a283c6702bfa4f544f9081d2236` |
+
+The signed Android 1.2.2 → 1.2.3 → 1.2.4 emulator upgrade retained install identity, the Codex project and Medium effort. After [the feed update](https://github.com/CubeixRop/Cubes-ChatGPT/commit/0e08ab20116fd80fb1c8e0dd78e883cf92cc26b6), the signed 1.2.4 app reported “You’re up to date.” at launch and on manual check. Isolated Windows launches and a cold restart preserved synthetic offline history. The Windows EXE is not Authenticode-signed. See the [standalone verification record](https://github.com/CubeixRop/Cubes-ChatGPT/blob/portable-shared-core/docs/HANDOFF.md).
+
+Android uses **+ → Connect → Add API key**. Windows uses **Add API key** at sign-in and retains the standalone catalog, composer and **Chat** and **Images** tabs. The model-menu library with named keys and Primary/Fallback settings remains specific to managed Windows. The OmniAI image endpoint applies only when OmniAI is selected; JarvisAI uses the Responses image tool. Live OmniAI and JarvisAI image generation remains unverified because usable credentials were unavailable. Local tests cannot confirm account access, permissions, billing, capacity or image entitlement.
+
 ## Standalone Android 1.2.3 and Windows setup
 
 [Android 1.2.3](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.3) uses `07937193aba40bedca59c8320a12176463876a3f` on `portable-shared-core`. [All four jobs](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52449600640) passed. The signed APK (`dev.cube.portable`, version code 10203) has SHA-256 `94e18ed775f6fddfe14b6ca78c7571916ac5ff59e4e9347bf2d20e09952c781c`. Its 153 payload entries match the unsigned CI artifact, and v2/v3 signatures match the 1.2.2 certificate. A separate local Android 11 emulator installed signed 1.2.2, imported `Example.py` in Codex and upgraded in place to signed 1.2.3. The install identity and project survived. Effort routing, same-model retries and either-provider setup used local fixtures. Live provider effort, images and caching were not checked.
 
-[The new walkthrough](portable-1.2.3.md) covers Android 1.2.3 and the existing Windows x64 1.2.2 download. Android 1.2.3 upgrades manually. Keep managed Windows Latest at v1.1.9. The launch updater belongs to the separate 1.2.4 development work.
+[The 1.2.3 walkthrough](portable-1.2.3.md) covers Android 1.2.3 and Windows x64 1.2.2. Android 1.2.3 upgrades manually. Launch checks began in 1.2.4.
 
 ## Standalone v1.2.2 - Android and Windows
 
