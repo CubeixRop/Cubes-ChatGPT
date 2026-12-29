@@ -1,10 +1,12 @@
 # Cube-GPT
 
-## Cube GPT 1.2.0 - Windows and Android
+## Cube GPT 1.2.2 for Android and Windows
 
-[Download Windows x64](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.0/Cube-GPT-1.2.0-windows-x64.exe) | [Download Android ARM64 APK](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.0/Cube-GPT-1.2.0-android-arm64.apk) | [Setup tutorial](docs/portable-1.2.0.md) | [Release notes and checksums](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.0)
+[Download Android ARM64 APK](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.2/Cube-GPT-1.2.2-android-arm64.apk) | [Download Windows x64 EXE](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.2/Cube-GPT-1.2.2-windows-x64.exe) | [Release notes and checksums](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.2)
 
-Open the standalone app, enter your own JarvisAI and OmniAI API keys, then choose **Connect both providers**. Both fields start blank. [Built-in tools and MCP servers](docs/portable-1.2.0.md#on-demand-tools) load on demand.
+**[Android tutorial](docs/portable-1.2.2.md#android)** · Tap **+ → Connect** and enter one provider key. Choose **Load models**, pick a model and tap **Connect**. Use the workspace menu to switch between ChatGPT Work and [Codex projects](docs/portable-1.2.2.md#work-with-code).
+
+**[Windows PC tutorial](docs/portable-1.2.2.md#windows)** · Enter your JarvisAI **or** OmniAI key and click **Load models**. Pick a catalog model, then **Connect**. [Tools and MCP setup](docs/portable-1.2.2.md#on-demand-tools)
 
 ## Managed Windows app 1.1.9
 
@@ -12,7 +14,7 @@ Cube-GPT is a Windows company distribution with an in-app API key manager, signe
 
 **Version 1.1.9** adds catalog-based provider setup and startup/update repairs. [Release downloads and verification notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.1.9).
 
-**Setup tutorials:** [Windows 1.1.9 with screenshots](docs/README.md) | [1.2.0 for Windows and Android](docs/portable-1.2.0.md) | [On-demand tools and MCP](docs/portable-1.2.0.md#on-demand-tools)
+**Setup tutorials:** [Windows 1.1.9 with screenshots](docs/README.md) | [Android and Windows 1.2.2](docs/portable-1.2.2.md) | [Older 1.2.0 guide](docs/portable-1.2.0.md)
 
 For development, read [AGENTS.md](AGENTS.md), the [repository map](docs/REPO_MAP.md), and the [handoff](docs/HANDOFF.md).
 

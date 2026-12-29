@@ -2,7 +2,11 @@
 
 Read [../AGENTS.md](../AGENTS.md) and [HANDOFF.md](HANDOFF.md) first. The 1.1.9 tree extends the read-only repository map with the new catalog, renderer patch, two current 1.1.9 desktop captures and five historical 1.1.8 captures. Check the current branch and inventory with `git ls-files` before using a path.
 
-The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.0.md) covers the standalone Windows and Android 1.2.0 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
+The user tutorial starts at [docs/README.md](README.md). [Portable setup](portable-1.2.2.md) covers the standalone Windows and Android 1.2.2 release from `portable-shared-core`, including the MCP configuration format. The inventory below describes the 1.1.9 release tree.
+
+## Standalone 1.2.2 inventory
+
+This branch has 216 tracked files at the guide update. Both branches add the 1.2.0 and 1.2.2 setup guides and four illustrations under `docs/mobile-1.2.2/` to the 145-file baseline below. The additional 65 files on `portable-shared-core` are the 61 files under `portable/`, two Android emulator scripts under `tests/` and the `portable.yml` and `android-release-check.yml` workflows.
 
 ## Tracked files in the 1.1.9 tree
 
@@ -143,9 +147,9 @@ Current transport changes preserve explicit native catalogs through a dedicated 
 
 The two screenshots/1.1.9-*.png files are actual packaged candidate4 UI captures from an isolated empty synthetic profile: empty manager and unchecked provider-consent editor. No key was entered. The app ASAR/UI bytes are unchanged in the later startup-script-only rebuild; source and screenshot provenance are recorded in the release handoff.
 
-## Portable preview
-portable/README.md covers the Rust session, context and tool modules, Android UniFFI build and Windows desktop. .github/workflows/portable.yml builds the preview without release credentials. This target does not consume broker credentials or signed update metadata.
+## Standalone clients
+portable/README.md covers the Rust session, context and tool modules, Android UniFFI build and Windows desktop. .github/workflows/portable.yml builds the standalone clients without release credentials. This target does not consume broker credentials or signed update metadata.
 
-The 1.2.0 portable clients share `portable/src/instructions.txt` and a stable dispatcher in `portable/src/tools.rs`. `portable/src/mcp.rs` reads a private `mcp.json` beside the database, selects configured operations using only the current message, and manages bounded Streamable HTTP discovery and session reuse. Android `Chat.kt` imports the optional file. `portable/src/tests.rs` exercises provider and MCP isolation, selective loading, dispatch, disabled follow-ups and budgets with loopback fixtures.
+The 1.2.2 portable clients share `portable/src/instructions.txt` and a stable dispatcher in `portable/src/tools.rs`. `portable/src/mcp.rs` reads a private `mcp.json` beside the database, selects configured operations using only the current message, and manages bounded Streamable HTTP discovery and session reuse. On Android, `Chat.kt` handles navigation, `ChatModel.kt` owns session state and document imports, `Workspaces.kt` handles provider settings and projects, and `Gallery.kt` displays images. `tests/android_mobile.py` checks real navigation, import, history and reinstall on an emulator. `portable/src/tests.rs` exercises provider and MCP isolation, selective loading, dispatch, disabled follow-ups and budgets with loopback fixtures.
 
-Portable distribution: `portable/src/bin/desktop.rs` and Android `Chat.kt` provide empty masked API key fields. `.github/workflows/portable.yml` builds both the installable Android debug APK and the unsigned non-debug candidate. `portable/sign-android.ps1` performs local signing and signature checks using the publisher's Android release keystore. Only the verified, release-signed APK is intended for distribution.
+Portable distribution: `portable/src/bin/desktop.rs` and Android `Workspaces.kt` accept either provider key. `discover_models` in `portable/src/lib.rs` queries only configured providers. Both pickers use returned IDs and preserve the saved model for each conversation. `.github/workflows/portable.yml` builds both the installable Android debug APK and the unsigned non-debug candidate. `portable/sign-android.ps1` performs local signing and signature checks using the publisher's Android release keystore. Only the verified, release-signed APK is intended for distribution.

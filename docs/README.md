@@ -1,14 +1,15 @@
 # Cube-GPT setup guide
 
-[Download 1.2.0](portable-1.2.0.md#download) or choose the guide that matches your file.
+[Download Cube GPT 1.2.2](portable-1.2.2.md#download) or choose the tutorial that matches your file.
 
-| File | Start here |
+| File | Illustrated steps |
 | --- | --- |
-| `Cube-GPT-1.1.9-win-x64.exe` or the full installation ZIP | [Windows 1.1.9](#windows-119) |
-| `Cube-GPT-1.2.0-windows-x64.exe` | [Windows 1.2.0](portable-1.2.0.md#windows) |
-| `Cube-GPT-1.2.0-android-arm64.apk` | [Android 1.2.0](portable-1.2.0.md#android) |
+| `Cube-GPT-1.2.2-android-arm64.apk` | [Android 1.2.2](portable-1.2.2.md#android) · [Codex projects](portable-1.2.2.md#work-with-code) |
+| `Cube-GPT-1.2.2-windows-x64.exe` | [Windows PC 1.2.2](portable-1.2.2.md#windows) |
+| `Cube-GPT-1.2.0-windows-x64.exe` or `Cube-GPT-1.2.0-android-arm64.apk` | [Previous 1.2.0 setup](portable-1.2.0.md) |
+| `Cube-GPT-1.1.9-win-x64.exe` or the full installation ZIP | [Managed Windows 1.1.9](#windows-119) |
 
-Already connected to 1.2.0? [Try a built-in tool or connect an MCP server](portable-1.2.0.md#on-demand-tools).
+Already connected? [Try a tool](portable-1.2.2.md#on-demand-tools) or [add an MCP server](portable-1.2.2.md#connect-an-mcp-server).
 
 ## Windows 1.1.9
 
