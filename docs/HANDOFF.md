@@ -1,3 +1,11 @@
+## Standalone Android 1.2.4 and Windows setup
+
+Current release candidate: `3e6e436b3e56f0d940ef7936b972ab5370d7d98d` on `portable-shared-core`. The two OmniAI image tests now retain the selected Omni provider pin (`1`), matching the selected-provider routing behavior. Portable clients CI run `52534362103` is the final-source verification run; benchmark and Android jobs are in progress, and publication remains blocked until all required jobs and final artifact checks pass. The earlier final-source run `52524150885` passed benchmark, Android build, Android updater and Android emulator, but its build job failed on those stale assertions.
+
+The local `cargo fmt --all -- --check` passed. Local Rust tests remain unavailable because this machine resolves the MSVC `link.exe` name to the unrelated GNU linker shipped in the desktop bundle; CI is the authoritative native build/test environment for this candidate. No `v1.2.4` GitHub release exists yet. Managed Windows Latest remains v1.1.9.
+
+Required next steps after a green run: download and hash the run-matched Windows EXE and unsigned ARM64 APK, sign the APK with the existing certificate, verify package contents and upgrade continuity, inspect the isolated Windows executable, publish `v1.2.4`, refresh `docs/android-updates.json`, and anonymously verify the public release assets. Live OmniAI image generation remains unverified because no live OmniAI/JarvisAI credential is available in this environment.
+
 ## Standalone Android 1.2.3 and Windows setup
 
 [Android 1.2.3](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.3) uses `07937193aba40bedca59c8320a12176463876a3f` on `portable-shared-core`. [All four jobs](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52449600640) passed. The signed APK (`dev.cube.portable`, version code 10203) has SHA-256 `94e18ed775f6fddfe14b6ca78c7571916ac5ff59e4e9347bf2d20e09952c781c`. Its 153 payload entries match the unsigned CI artifact, and v2/v3 signatures match the 1.2.2 certificate. A separate local Android 11 emulator installed signed 1.2.2, imported `Example.py` in Codex and upgraded in place to signed 1.2.3. The install identity and project survived. Effort routing, same-model retries and either-provider setup used local fixtures. Live provider effort, images and caching were not checked.
