@@ -1,7 +1,7 @@
 # Graph Report - Cubes-ChatGPT  (2026-12-29)
 
 ## Corpus Check
-- 121 files · ~256,791 words
+- 121 files · ~256,808 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 48 file(s) not represented in the graph (top: .xml 36, (none) 4, .cmd 4)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f447d774`
+- Built from commit: `21d7a932`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -399,13 +399,13 @@ Nodes (3): dispatcher(), Menu, normalize()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Program` connect `Program` to `CompanyCli`, `json`, `Workspaces.kt`?**
-  _High betweenness centrality (0.196) - this node is a cross-community bridge._
+  _High betweenness centrality (0.198) - this node is a cross-community bridge._
 - **What connects `Closed`, `CanRead`, `CanSeek` to the rest of the system?**
   _22 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `CompanyCli` be split into smaller, more focused modules?**
   _Cohesion score 0.06217858812529219 - nodes in this community are weakly interconnected._
 - **Why does `ChatModel` connect `ChatModel` to `AndroidUpdates.kt`?**
-  _High betweenness centrality (0.157) - this node is a cross-community bridge._
+  _High betweenness centrality (0.156) - this node is a cross-community bridge._
 - **Should `raw_zip_release.py` be split into smaller, more focused modules?**
   _Cohesion score 0.11250873515024458 - nodes in this community are weakly interconnected._
 - **Why does `BrokerTests` connect `BrokerTests` to `.admin`, `.keys`, `.start`, `.test_multiple_queued_requests_preserve_fifo_while_cancelled_waiter_is_removed`, `.test_discovery_failure_does_not_mark_replacement_credential_invalid`, `.raw`, `.test_fallback_returned_container_reuse_is_pinned_after_restart`, `json`, `.test_parallel_compaction_stays_on_ordered_primary`?**

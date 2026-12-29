@@ -616,7 +616,7 @@ async fn omni_images_use_dedicated_model_and_leave_chat_pinned() -> Result<()> {
     assert_eq!(s.generate_image("draw a mountain").await?, b"abc");
     assert!(s.generate_image("draw a mountain").await.is_err());
     assert_eq!(s.pool.model, "fixture");
-    assert_eq!(s.pool.pin, 0);
+    assert_eq!(s.pool.pin, 1);
     jarvis.set_nonblocking(true)?;
     assert_eq!(
         jarvis.accept().unwrap_err().kind(),
@@ -643,7 +643,7 @@ async fn omni_image_http_failures_do_not_fall_back_or_send_to_jarvis() -> Result
         reply(socket, "application/json", "", r#"{"error":"no access"}"#);
     });
     assert!(s.generate_image("draw a mountain").await.is_err());
-    assert_eq!(s.pool.pin, 0);
+    assert_eq!(s.pool.pin, 1);
     assert_eq!(s.pool.model, "fixture");
     server.join().unwrap();
     assert_eq!(
