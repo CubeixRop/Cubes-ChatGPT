@@ -94,7 +94,11 @@ class Chat : MobileUi() {
                 else -> moveTaskToBack(true)
             }
         }
-        state.changed = { draw() }
+        lifecycle.addObserver(updates)
+        state.changed = {
+            draw()
+            updates.resumeInstall()
+        }
         state.delta = { part ->
             val follow = !messages.canScrollVertically(1)
             streaming?.append(part)
@@ -105,14 +109,6 @@ class Chat : MobileUi() {
             else toast("Speech playback is unavailable on this device.")
         }
         draw()
-    }
-    override fun onStart() {
-        super.onStart()
-        updates.start()
-    }
-    override fun onStop() {
-        updates.stop()
-        super.onStop()
     }
     override fun onDestroy() {
         menu?.dismiss()

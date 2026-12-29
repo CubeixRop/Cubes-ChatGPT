@@ -8,9 +8,10 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Switch
-import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.core.content.FileProvider
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -18,19 +19,17 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 // Update only this panel. Rebuilding the entire chat would drop focus and clear the key form.
-internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPreferenceChangeListener {
+internal class UpdateUi(private val chat: Chat) : DefaultLifecycleObserver,
+    SharedPreferences.OnSharedPreferenceChangeListener {
     private val updater get() = chat.state.updater
     private val prefs get() = updater.prefs
-    private val permission = chat.registerForActivityResult(StartActivityForResult()) {
-        if (chat.packageManager.canRequestPackageInstalls()) install()
-        else chat.toast("Allow installs from Cube GPT to finish the update.")
-    }
     private var verifying = false
-    fun start() {
+    override fun onStart(owner: LifecycleOwner) {
         prefs.registerOnSharedPreferenceChangeListener(this)
         update()
     }
-    fun stop() = prefs.unregisterOnSharedPreferenceChangeListener(this)
+    override fun onStop(owner: LifecycleOwner) = prefs.unregisterOnSharedPreferenceChangeListener(this)
+    override fun onResume(owner: LifecycleOwner) = resumeInstall()
     override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) = update()
     private fun update() {
         chat.window.decorView.findViewWithTag<LinearLayout>("android-updates")?.let { render(it) }
@@ -98,13 +97,27 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
     }
     private fun install() {
         if (verifying || chat.state.busy) return
-        val release = updater.ready() ?: return
-        if (!chat.packageManager.canRequestPackageInstalls()) {
+        chat.state.pendingInstall = updater.ready() ?: return
+        if (chat.packageManager.canRequestPackageInstalls()) {
+            resumeInstall()
+        } else {
             try {
-                permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${chat.packageName}")))
+                chat.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${chat.packageName}")))
             } catch (_: android.content.ActivityNotFoundException) {
+                chat.state.pendingInstall = null
                 chat.toast("Open Android settings and allow installs from Cube GPT.")
             }
+        }
+    }
+
+    // The task may be restored before its chat finishes loading, or vice versa.
+    // Only the user's Install action can create a continuation. Never check the feed here.
+    fun resumeInstall() {
+        val release = chat.state.pendingInstall ?: return
+        if (verifying || chat.state.busy || !chat.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (!chat.packageManager.canRequestPackageInstalls()) {
+            chat.state.pendingInstall = null
+            chat.toast("Allow installs from Cube GPT to finish the update.")
             return
         }
         verifying = true
@@ -115,10 +128,12 @@ internal class UpdateUi(private val chat: Chat) : SharedPreferences.OnSharedPref
             verifying = false
             update()
             if (!valid) {
+                chat.state.pendingInstall = null
                 chat.toast("Update verification failed. Check for updates again.")
                 return@launch
             }
-            if (!chat.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || chat.state.busy) return@launch
+            if (!chat.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || chat.state.busy) return@launch
+            chat.state.pendingInstall = null
             try {
                 val uri = FileProvider.getUriForFile(chat, "${chat.packageName}.updates", file)
                 chat.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")

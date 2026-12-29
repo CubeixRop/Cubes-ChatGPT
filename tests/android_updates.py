@@ -161,6 +161,7 @@ def test_update(previous, current):
         assert requests.count('/releases') == 4 and 'versionCode=10203 ' in adb('shell', 'dumpsys', 'package', APP)
         click(nodes, 'Install 1.2.4')
         prompt = wait_for(permission, 'second permission prompt after declining')
+        before_grant = adb('shell', 'pidof', APP)
         tap(permission(prompt))
         wait_for(lambda ns: any(n['package'] == 'com.android.settings' and n['checked'] == 'true'
                                 for n in ns), 'allow installs from Cube GPT')
@@ -171,7 +172,9 @@ def test_update(previous, current):
             return next((n for n in ns if 'packageinstaller' in n['package'] and
                          n['text'].lower() in ('install', 'update') and n['enabled'] == 'true'), None)
         install = wait_for(installer, 'Android install confirmation')
-        assert requests.count(PATH) == 2, 'Permission flow downloaded another APK'
+        assert requests.count(PATH) == 2 and requests.count('/releases') == 4, requests
+        print('PASS: resumed the selected APK without a new check or download; process restarted:',
+              before_grant != adb('shell', 'pidof', APP))
         screenshot('18-android-installer')
         tap(installer(install))
         wait_for(lambda ns: 'versionCode=10204 ' in adb('shell', 'dumpsys', 'package', APP), 'system package replacement', 85)

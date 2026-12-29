@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.util.UUID
@@ -18,7 +19,7 @@ internal data class Saved(val key: String, val title: String, val image: File?, 
 
 /** Only the last workspace and local content survive process death. The provider pool lives here
  * across rotations. Every call into Rust and every document read runs on the same worker. */
-internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
+internal class ChatModel(private val app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val cube by lazy { Cube() }
@@ -80,9 +81,15 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
 
     val updater = AndroidUpdates(app, viewModelScope)
 
+    // Android 11 can kill the caller when the user grants install permission. Bind the
+    // continuation to this task and the exact verified asset the user selected.
+    var pendingInstall: AndroidRelease?
+        get() = AndroidRelease.decode(savedState.get<String>("pendingInstall"))
+        set(value) { savedState["pendingInstall"] = value?.encode() }
+
     init {
         open(chat)
-        updater.requestCheck()
+        if (pendingInstall == null) updater.requestCheck()
     }
 
     private fun folder(id: String): File {
