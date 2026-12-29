@@ -10,7 +10,7 @@ Use a JarvisAI **or** OmniAI API key. Keys stay in memory and each device keeps 
 ## Android
 
 1. Install the signed APK over your existing Cube GPT app to retain its data.
-2. Tap **+ → Connect**. Enter your key in its matching JarvisAI or OmniAI field and tap **Load models**.
+2. Tap **+ → Connect**. Use **Add API key** to choose JarvisAI or OmniAI and enter the key in the existing connection screen, then tap **Load models**.
 3. Select an ID from **Model catalog**, tap **Connect**, and send a message.
 
 ## Windows PC

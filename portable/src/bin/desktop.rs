@@ -56,6 +56,9 @@ struct Chat {
     image_prompt: String,
     image: Option<egui::TextureHandle>,
     image_error: String,
+    add_key_open: bool,
+    add_key_provider: usize,
+    add_key_value: String,
 }
 fn var(name: &str) -> String {
     env::var(name).unwrap_or_default()
@@ -75,6 +78,9 @@ impl Chat {
             image_prompt: String::new(),
             image: None,
             image_error: String::new(),
+            add_key_open: false,
+            add_key_provider: 0,
+            add_key_value: String::new(),
         }
     }
     fn load_models(&mut self, ctx: egui::Context, [jarvis, omni]: [String; 2]) {
@@ -223,6 +229,7 @@ impl Chat {
         };
         let mut request = None;
         let mut choice = None;
+        let mut open_add_key = false;
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(24.0);
@@ -261,6 +268,9 @@ impl Chat {
                                 );
                                 ui.add_space(8.0);
                             }
+                            if ui.button("Add API key").clicked() {
+                                open_add_key = true;
+                            }
                             if ui.button("Load models").clicked() {
                                 if let Some(keys) = form.credentials() {
                                     request = Some(keys);
@@ -289,6 +299,46 @@ impl Chat {
                 });
             });
         });
+        if open_add_key {
+            self.add_key_open = true;
+        }
+        if self.add_key_open {
+            let mut open = self.add_key_open;
+            let mut add = false;
+            egui::Window::new("Add API key")
+                .open(&mut open)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    egui::ComboBox::from_id_salt("api-key-provider")
+                        .selected_text(if self.add_key_provider == 0 {
+                            "JarvisAI"
+                        } else {
+                            "OmniAI"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.add_key_provider, 0, "JarvisAI");
+                            ui.selectable_value(&mut self.add_key_provider, 1, "OmniAI");
+                        });
+                    ui.add(egui::TextEdit::singleline(&mut self.add_key_value).password(true));
+                    if ui.button("Add API key").clicked() {
+                        add = true;
+                    }
+                });
+            if add {
+                if !self.add_key_value.trim().is_empty() {
+                    let value = std::mem::take(&mut self.add_key_value);
+                    if let Some(form) = &mut self.sign_in {
+                        if self.add_key_provider == 0 {
+                            form.jarvis = value;
+                        } else {
+                            form.omni = value;
+                        }
+                        open = false;
+                    }
+                }
+            }
+            self.add_key_open = open;
+        }
         if let Some(keys) = request {
             self.load_models(ctx.clone(), keys);
         } else if let Some((catalog, model)) = choice {
@@ -391,6 +441,7 @@ mod tests {
         let frame = ctx.run(Default::default(), |ctx| app.login_panel(ctx));
         let rendered = format!("{:?}", frame.shapes);
         assert!(!rendered.contains("first-fixture") && !rendered.contains("second-fixture"));
+        assert!(rendered.contains("Add API key"));
         app.handle(
             &ctx,
             Event::Connection("Error: No catalog available".into()),

@@ -20,7 +20,7 @@ For publishers: use a stable `vMAJOR.MINOR.PATCH` release, `versionCode = major 
 
 Auto lets the provider decide and omits `reasoning.effort`. Catalog entries with explicit supported levels restrict the available controls and eligible routes. For ID-only entries, manual levels are requests, not a guarantee of model support. If the provider rejects an override, reset to Auto before sending again.
 
-See the [mobile walkthrough](../docs/portable-1.2.2.md#android). The first screen is the chat. Use the workspace name at the top to switch between **ChatGPT Work** and **Codex**. Use **+ → Connect** to supply a JarvisAI or OmniAI API key. One is enough. The drawer shows local chats before connecting.
+See the [mobile walkthrough](../docs/portable-1.2.2.md#android). The first screen is the chat. Use the workspace name at the top to switch between **ChatGPT Work** and **Codex**. Use **+ → Connect → Add API key** to supply a JarvisAI or OmniAI API key in the existing connection flow. One is enough. The drawer shows local chats before connecting.
 
 ### Build from source
 

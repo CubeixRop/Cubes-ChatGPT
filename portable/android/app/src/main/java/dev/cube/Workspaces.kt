@@ -64,7 +64,7 @@ internal fun Chat.answer(thread: LinearLayout, value: String) {
 }
 
 internal fun Chat.connection(host: LinearLayout) {
-    host.addView(bar(if (state.connected) "Connection" else "Connect", ::back))
+    host.addView(bar(if (state.connected) "Connection" else "API keys", ::back))
     val body = column().apply { pad(24, 18) }
     host.flex(scroller(body))
     with(body) {
@@ -115,6 +115,10 @@ internal fun Chat.connection(host: LinearLayout) {
         val first = field("JarvisAI API key")
         val second = field("OmniAI API key")
         space(12)
+        addView(button("Add API key", Color.TRANSPARENT, blue) {
+            addApiKey(first, second)
+        })
+        space(8)
         val status = label(state.error, 15, danger).apply {
             isVisible = state.error.isNotEmpty()
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -142,6 +146,47 @@ internal fun Chat.connection(host: LinearLayout) {
         if (state.busy) connect.text = "Checking available models…"
         addView(connect)
     }
+}
+
+private fun Chat.addApiKey(jarvis: EditText, omni: EditText) {
+    val providers = arrayOf("JarvisAI", "OmniAI")
+    val provider = Spinner(this).apply {
+        contentDescription = "API key provider"
+        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, providers).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+    }
+    val key = entry("API key").apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+    val body = column().apply {
+        pad(20, 8)
+        addView(label("Provider", 14, ink, true))
+        space(6)
+        addView(provider, MATCH, WRAP)
+        space(14)
+        addView(key, MATCH, WRAP)
+    }
+    val dialog = AlertDialog.Builder(this)
+        .setTitle("Add API key")
+        .setView(body)
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("Add API key", null)
+        .create()
+    dialog.setOnShowListener {
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value = key.text.toString().trim()
+            if (value.isEmpty()) {
+                key.error = "Enter an API key."
+                return@setOnClickListener
+            }
+            if (provider.selectedItemPosition == 0) jarvis.setText(value) else omni.setText(value)
+            hideKeyboard()
+            dialog.dismiss()
+        }
+    }
+    dialog.show()
+    key.post { focus(key) }
 }
 
 internal fun Chat.projects(host: LinearLayout) {

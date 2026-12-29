@@ -81,12 +81,13 @@ def sidebar(nodes):
 
 def check_connect(nodes, invalid=False):
     click(sidebar(nodes), 'Connect')
-    nodes = screen('Choose a provider', 'Import MCP config (optional)')
+    nodes = screen('API keys', 'Choose a provider', 'Add API key', 'Import MCP config (optional)')
     keys = [n for n in nodes if n['password'] == 'true' and n['class'] == 'android.widget.EditText']
     assert button(nodes, 'Load models')['enabled'] == 'true'
     assert any('One is enough' in node['text'] for node in nodes)
     assert len([n for n in nodes if n['class'] == 'android.widget.EditText']) == 2, 'Model IDs must come from discovery'
     assert len(keys) == 2 and all(n['text'] in ('', 'JarvisAI API key', 'OmniAI API key') for n in keys)
+    assert button(nodes, 'Add API key')['enabled'] == 'true'
     if invalid:
         screenshot('04-connect')
         tap(button(nodes, 'Load models'))
