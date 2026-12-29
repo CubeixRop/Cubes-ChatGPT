@@ -1,6 +1,10 @@
-## Android 1.2.3 — model effort
+## Standalone Android 1.2.3 and Windows setup
 
-`07937193aba40bedca59c8320a12176463876a3f` on `portable-shared-core` adds the [per-chat effort control](portable-1.2.3.md). [Build 52449600640](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52449600640) passed Android, emulator, Windows and benchmark checks. Signed ARM64 APK SHA-256: `94e18ed775f6fddfe14b6ca78c7571916ac5ff59e4e9347bf2d20e09952c781c`. Version code 10203 and v2/v3 signer match the 1.2.2 upgrade path. The emulator exercised the 1.2.3 debug build; [the signed baseline](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52449600730) covers 1.2.0 to 1.2.2 only. Before publishing a new release, test the signed 1.2.2 to 1.2.3 upgrade. Provider effort routing used local fixtures. The Windows standalone release is 1.2.2.
+[Android 1.2.3](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.3) uses `07937193aba40bedca59c8320a12176463876a3f` on `portable-shared-core`. [All four jobs](https://github.com/CubeixRop/Cubes-ChatGPT/actions/runs/52449600640) passed. The signed APK (`dev.cube.portable`, version code 10203) has SHA-256 `94e18ed775f6fddfe14b6ca78c7571916ac5ff59e4e9347bf2d20e09952c781c`. Its 153 payload entries match the unsigned CI artifact, and v2/v3 signatures match the 1.2.2 certificate. A separate local Android 11 emulator installed signed 1.2.2, imported `Example.py` in Codex and upgraded in place to signed 1.2.3. The install identity and project survived. Effort routing, same-model retries and either-provider setup used local fixtures. Live provider effort, images and caching were not checked.
+
+[The new walkthrough](portable-1.2.3.md) covers Android 1.2.3 and the existing Windows x64 1.2.2 download. Android 1.2.3 upgrades manually. Keep managed Windows Latest at v1.1.9. The launch updater belongs to the separate 1.2.4 development work.
+
+Published 2026-12-29T06:12:20Z. The anonymous APK and checksum downloads were byte-identical to the signed local delivery. The Android fallback now mirrors that stable GitHub asset. [Public tutorial commit](https://github.com/CubeixRop/Cubes-ChatGPT/commit/c495a5237cd34917f810ed756607b89a456f5250) includes the four new illustrations.
 
 ## Standalone v1.2.2 - Android and Windows
 

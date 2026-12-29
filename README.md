@@ -1,12 +1,15 @@
 # Cube-GPT
 
-## Cube GPT 1.2.2 for Android and Windows
+## Cube GPT for Android and Windows PC
 
-[Download Android ARM64 APK](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.2/Cube-GPT-1.2.2-android-arm64.apk) | [Download Windows x64 EXE](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.2/Cube-GPT-1.2.2-windows-x64.exe) | [Release notes and checksums](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.2)
+| Device | Download | Illustrated tutorial |
+| --- | --- | --- |
+| Android 8.0+ · ARM64 | [Android 1.2.3 APK](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.3/Cube-GPT-1.2.3-android-arm64.apk) | [Connect on Android](docs/portable-1.2.3.md#android) · [Model effort](docs/portable-1.2.3.md#model-effort) · [Codex projects](docs/portable-1.2.3.md#codex-projects) |
+| Windows PC · x64 | [Windows 1.2.2 EXE](https://github.com/CubeixRop/Cubes-ChatGPT/releases/download/v1.2.2/Cube-GPT-1.2.2-windows-x64.exe) | [Connect on PC](docs/portable-1.2.3.md#windows-pc) · [Use another chat](docs/portable-1.2.3.md#another-pc-chat) |
 
-**[Android tutorial](docs/portable-1.2.2.md#android)** · Tap **+ → Connect** and enter one provider key. Choose **Load models**, pick a model and tap **Connect**. Use the workspace menu to switch between ChatGPT Work and [Codex projects](docs/portable-1.2.2.md#work-with-code).
+Enter one **JarvisAI** or **OmniAI** key, select **Load models**, pick a model from your catalog and choose **Connect**. On Android, tap **+ → Connect** to open the key form. The PC app opens on that form.
 
-**[Windows PC tutorial](docs/portable-1.2.2.md#windows)** · Enter your JarvisAI **or** OmniAI key and click **Load models**. Pick a catalog model, then **Connect**. [Tools and MCP setup](docs/portable-1.2.2.md#on-demand-tools)
+[Android release notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.3) · [Windows release notes](https://github.com/CubeixRop/Cubes-ChatGPT/releases/tag/v1.2.2) · [Check your download](docs/portable-1.2.3.md#verify-your-download) · [Tools and MCP](docs/portable-1.2.2.md#on-demand-tools)
 
 ## Managed Windows app 1.1.9
 
